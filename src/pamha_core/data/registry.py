@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import uuid
+from typing import Any
+
+APPROVAL_STATUSES = ("pending", "approved", "rejected", "restricted", "expired", "reassessment_required")
+CATEGORIES = (
+	"general_language", "mental_health_education", "psychology_behavioural_science",
+	"emotional_wellbeing", "stress_anxiety_education", "mindfulness_relaxation",
+	"healthy_relationships", "self_awareness_emotional_literacy", "youth_wellbeing_education",
+	"african_cultural_linguistic_wellbeing",
+)
+
+
+class DatasetRegistry:
+	"""SQLite source, document, legal-review, and processing audit registry."""
+
+	def __init__(self, path: Path):
+		self.path = path.resolve()
+		self.path.parent.mkdir(parents=True, exist_ok=True)
+		self._initialize()
+
+	def _connect(self) -> sqlite3.Connection:
+		connection = sqlite3.connect(self.path)
+		connection.row_factory = sqlite3.Row
+		connection.execute("PRAGMA foreign_keys = ON")
+		return connection
+
+	def _initialize(self) -> None:
+		with self._connect() as connection:
+			connection.executescript("""
+			CREATE TABLE IF NOT EXISTS sources (
+				source_id TEXT PRIMARY KEY,
+				dataset_name TEXT NOT NULL,
+				original_source TEXT NOT NULL,
+				publisher TEXT NOT NULL,
+				source_url TEXT NOT NULL DEFAULT '',
+				author_rightsholder TEXT NOT NULL DEFAULT 'unknown',
+				license_name TEXT NOT NULL,
+				license_version TEXT NOT NULL,
+				commercial_ml_training_permission INTEGER,
+				modification_restrictions TEXT NOT NULL,
+				redistribution_restrictions TEXT NOT NULL,
+				attribution_requirements TEXT NOT NULL,
+				date_acquired TEXT NOT NULL,
+				category TEXT NOT NULL,
+				health_content_review_status TEXT NOT NULL DEFAULT 'not_applicable',
+				registered_at TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS documents (
+				document_id TEXT PRIMARY KEY,
+				source_id TEXT NOT NULL REFERENCES sources(source_id),
+				document_name TEXT NOT NULL,
+				raw_path TEXT NOT NULL,
+				document_sha256 TEXT NOT NULL,
+				metadata_json TEXT NOT NULL DEFAULT '{}',
+				approval_status TEXT NOT NULL DEFAULT 'pending',
+				reviewed_at TEXT,
+				reviewer TEXT,
+				evidence_ref TEXT,
+				evidence_sha256 TEXT,
+				review_details TEXT NOT NULL DEFAULT '{}',
+				approval_expires_at TEXT,
+				processing_status TEXT NOT NULL DEFAULT 'unprocessed',
+				processing_reason TEXT,
+				processed_sha256 TEXT,
+				language TEXT,
+				assigned_split TEXT,
+				UNIQUE(source_id, document_sha256)
+			);
+			CREATE TABLE IF NOT EXISTS approval_history (
+				review_id TEXT PRIMARY KEY,
+				document_id TEXT NOT NULL REFERENCES documents(document_id),
+				status TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				reviewed_at TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL,
+				details_json TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS processing_events (
+				event_id TEXT PRIMARY KEY,
+				document_id TEXT NOT NULL REFERENCES documents(document_id),
+				run_id TEXT NOT NULL,
+				status TEXT NOT NULL,
+				reason TEXT NOT NULL DEFAULT '',
+				processed_sha256 TEXT NOT NULL DEFAULT '',
+				language TEXT NOT NULL DEFAULT 'unknown',
+				assigned_split TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS documents_approval_idx ON documents(approval_status);
+			CREATE INDEX IF NOT EXISTS processing_events_run_idx ON processing_events(run_id);
+			""")
+
+	@staticmethod
+	def sha256_file(path: Path) -> str:
+		digest = hashlib.sha256()
+		with path.open("rb") as stream:
+			for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+				digest.update(chunk)
+		return digest.hexdigest()
+
+	def register_source(self, *, dataset_name: str, original_source: str, publisher: str,
+					source_url: str = "", author_rightsholder: str = "unknown",
+					license_name: str, license_version: str,
+					commercial_ml_training_permission: bool | None,
+					modification_restrictions: str, redistribution_restrictions: str,
+					attribution_requirements: str, date_acquired: str,
+					category: str, health_content_review_status: str = "not_applicable") -> str:
+		for name, value in (("dataset_name", dataset_name), ("original_source", original_source),
+						("publisher", publisher), ("license_name", license_name),
+						("license_version", license_version), ("modification_restrictions", modification_restrictions),
+						("redistribution_restrictions", redistribution_restrictions),
+						("attribution_requirements", attribution_requirements), ("date_acquired", date_acquired)):
+			if not isinstance(value, str) or not value.strip():
+				raise ValueError(f"{name} must be documented")
+		if category not in CATEGORIES:
+			raise ValueError(f"category must be one of: {', '.join(CATEGORIES)}")
+		if health_content_review_status not in ("pending", "approved", "restricted", "not_applicable"):
+			raise ValueError("health_content_review_status must be pending, approved, restricted, or not_applicable")
+		try:
+			date.fromisoformat(date_acquired)
+		except ValueError as exc:
+			raise ValueError("date_acquired must use ISO date format YYYY-MM-DD") from exc
+		if commercial_ml_training_permission not in (True, False, None):
+			raise ValueError("commercial_ml_training_permission must be true, false, or unknown")
+		source_id = str(uuid.uuid4())
+		with self._connect() as connection:
+			connection.execute("""INSERT INTO sources (
+				source_id, dataset_name, original_source, publisher, source_url, author_rightsholder,
+				license_name, license_version, commercial_ml_training_permission,
+				modification_restrictions, redistribution_restrictions, attribution_requirements,
+				date_acquired, category, health_content_review_status, registered_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
+				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip(),
+				license_version.strip(), None if commercial_ml_training_permission is None else int(commercial_ml_training_permission),
+				modification_restrictions.strip(), redistribution_restrictions.strip(),
+				attribution_requirements.strip(), date_acquired, category, health_content_review_status,
+				datetime.now(timezone.utc).isoformat(),
+			))
+		return source_id
+
+	def register_document(self, source_id: str, path: Path, document_name: str | None = None,
+					  text_field: str | None = None, name_field: str | None = None) -> str:
+		path = path.resolve(strict=True)
+		if not path.is_file():
+			raise ValueError("document path must be a regular file")
+		document_id = str(uuid.uuid4())
+		with self._connect() as connection:
+			if connection.execute("SELECT 1 FROM sources WHERE source_id = ?", (source_id,)).fetchone() is None:
+				raise ValueError(f"Unknown source_id: {source_id}")
+			try:
+				connection.execute("""INSERT INTO documents
+				(document_id, source_id, document_name, raw_path, document_sha256, metadata_json)
+				VALUES (?, ?, ?, ?, ?, ?)""", (
+					document_id, source_id, document_name or path.name, str(path), self.sha256_file(path),
+					json.dumps({"text_field": text_field, "name_field": name_field}, sort_keys=True),
+				))
+			except sqlite3.IntegrityError as exc:
+				raise ValueError("Document is already registered for this source") from exc
+		return document_id
+
+	def review_document(self, document_id: str, *, status: str, reviewer: str,
+					reviewed_at: str, evidence_ref: str, evidence_sha256: str,
+					details: dict[str, Any], approval_expires_at: str | None = None) -> None:
+		if status not in APPROVAL_STATUSES:
+			raise ValueError(f"status must be one of: {', '.join(APPROVAL_STATUSES)}")
+		if not isinstance(reviewer, str) or not reviewer.strip() or not isinstance(evidence_ref, str) or not evidence_ref.strip():
+			raise ValueError("A reviewer and evidence_ref are required for every review decision")
+		if not isinstance(details, dict):
+			raise ValueError("Review details must be a JSON object")
+		if len(evidence_sha256) != 64 or any(char not in "0123456789abcdef" for char in evidence_sha256.casefold()):
+			raise ValueError("evidence_sha256 must be a 64-character SHA-256 hex digest")
+		evidence_path = Path(evidence_ref)
+		if not evidence_path.is_absolute():
+			evidence_path = self.path.parent / evidence_path
+		if evidence_path.is_file():
+			actual_evidence_sha256 = self.sha256_file(evidence_path)
+			if actual_evidence_sha256 != evidence_sha256.casefold():
+				raise ValueError("Evidence file checksum does not match evidence_sha256")
+		elif not evidence_ref.startswith(("https://", "http://")):
+			raise ValueError("evidence_ref must identify a local evidence file or an HTTP(S) source")
+		try:
+			date.fromisoformat(reviewed_at[:10])
+			if approval_expires_at:
+				date.fromisoformat(approval_expires_at)
+		except ValueError as exc:
+			raise ValueError("reviewed_at and approval_expires_at must use ISO dates") from exc
+		if status == "approved":
+			required_checks = ("copyright_and_ownership", "license_compatibility",
+						   "commercial_training_permission", "attribution_requirements",
+						   "modification_and_redistribution", "privacy_and_data_protection",
+						   "private_user_content_excluded", "minors_personal_information_excluded")
+			if any(details.get(check) is not True for check in required_checks):
+				raise ValueError("Approval requires affirmative documented review of every legal/privacy check")
+			review_notes = details.get("review_notes")
+			if not isinstance(review_notes, str) or not review_notes.strip():
+				raise ValueError("Approved documents require review_notes and evidence_ref")
+		with self._connect() as connection:
+			row = connection.execute("""SELECT s.commercial_ml_training_permission
+				FROM documents d JOIN sources s USING(source_id) WHERE d.document_id = ?""",
+				(document_id,)).fetchone()
+			if row is None:
+				raise ValueError(f"Unknown document_id: {document_id}")
+			if status == "approved" and row["commercial_ml_training_permission"] != 1:
+				raise ValueError("Source registry does not record explicit commercial ML-training permission")
+			connection.execute("""UPDATE documents SET approval_status = ?, reviewed_at = ?, reviewer = ?,
+				evidence_ref = ?, evidence_sha256 = ?, review_details = ?, approval_expires_at = ?
+				WHERE document_id = ?""", (status, reviewed_at, reviewer.strip(), evidence_ref.strip(),
+				evidence_sha256.casefold(), json.dumps(details, sort_keys=True), approval_expires_at, document_id))
+			connection.execute("""INSERT INTO approval_history VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (
+				str(uuid.uuid4()), document_id, status, reviewer.strip(), reviewed_at,
+				evidence_ref.strip(), evidence_sha256.casefold(), json.dumps(details, sort_keys=True),
+			))
+
+	def get_document(self, document_id: str) -> dict[str, Any] | None:
+		with self._connect() as connection:
+			row = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
+				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
+				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
+				s.category, s.health_content_review_status
+				FROM documents d JOIN sources s USING(source_id) WHERE d.document_id = ?""",
+				(document_id,)).fetchone()
+			return dict(row) if row else None
+
+	def all_documents(self) -> list[dict[str, Any]]:
+		with self._connect() as connection:
+			rows = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
+				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
+				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
+				s.category, s.health_content_review_status
+				FROM documents d JOIN sources s USING(source_id) ORDER BY d.document_id""").fetchall()
+			return [dict(row) for row in rows]
+
+	def approved_documents(self) -> list[dict[str, Any]]:
+		today = date.today().isoformat()
+		with self._connect() as connection:
+			rows = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
+				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
+				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
+				s.category, s.health_content_review_status
+				FROM documents d JOIN sources s USING(source_id)
+				WHERE d.approval_status = 'approved'""").fetchall()
+			approved: list[dict[str, Any]] = []
+			for row in rows:
+				item = dict(row)
+				if item["approval_expires_at"] and item["approval_expires_at"] < today:
+					connection.execute("UPDATE documents SET approval_status = 'expired' WHERE document_id = ?",
+								   (item["document_id"],))
+					continue
+				approved.append(item)
+			return approved
+
+	def record_processing(self, document_id: str, run_id: str, status: str, reason: str = "",
+					  processed_sha256: str = "", language: str = "unknown",
+					  assigned_split: str = "") -> None:
+		if status not in ("accepted", "quarantined", "rejected", "duplicate", "failed"):
+			raise ValueError("invalid processing status")
+		with self._connect() as connection:
+			if connection.execute("SELECT 1 FROM documents WHERE document_id = ?", (document_id,)).fetchone() is None:
+				raise ValueError(f"Unknown document_id: {document_id}")
+			connection.execute("""UPDATE documents SET processing_status = ?, processing_reason = ?,
+				processed_sha256 = ?, language = ?, assigned_split = ? WHERE document_id = ?""",
+				(status, reason, processed_sha256, language, assigned_split, document_id))
+			connection.execute("""INSERT INTO processing_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				str(uuid.uuid4()), document_id, run_id, status, reason, processed_sha256,
+				language, assigned_split, datetime.now(timezone.utc).isoformat(),
+			))

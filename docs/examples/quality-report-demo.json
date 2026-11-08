@@ -1,0 +1,11 @@
+{
+  "demonstration_only": true,
+  "status": "not_run",
+  "dataset_version": null,
+  "note": "Template only. No corpus was acquired, ingested, reviewed, or measured. Replace with a generated quality_report.json; do not treat these fields as dataset statistics.",
+  "counts": null,
+  "language_distribution": null,
+  "split_source_document_counts": null,
+  "manifest_sha256": null,
+  "documents": []
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peptok.example/schemas/pamha-prepared-dataset-v1.json",
+  "title": "PAMHA-Core Prepared Dataset Manifest",
+  "type": "object",
+  "required": ["schema_version", "dataset_name", "dataset_version", "dataset_identity", "status", "training_eligible", "source_inventory", "documents", "counts", "processing_configuration", "versions", "tokenizer", "file_sha256", "manifest_sha256"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "dataset_name": {"type": "string", "minLength": 1},
+    "dataset_version": {"type": "string", "minLength": 1},
+    "dataset_identity": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "status": {"enum": ["complete", "failed"]},
+    "training_eligible": {"type": "boolean"},
+    "created_at": {"type": "string", "format": "date-time"},
+    "seed": {"type": "integer"},
+    "source_inventory": {"type": "array", "items": {"type": "object", "required": ["source_id", "dataset_name", "original_source", "publisher", "license_name", "license_version", "commercial_ml_training_permission", "modification_restrictions", "redistribution_restrictions", "attribution_requirements", "date_acquired", "category"], "properties": {"source_id": {"type": "string"}, "license_name": {"type": "string"}, "license_version": {"type": "string"}, "commercial_ml_training_permission": {"type": "boolean"}, "category": {"type": "string"}}}},
+    "documents": {"type": "array", "items": {"type": "object", "required": ["document_id", "status"], "properties": {"document_id": {"type": "string"}, "status": {"enum": ["accepted", "rejected", "quarantined", "duplicate", "failed"]}, "approval_status": {"enum": ["pending", "approved", "rejected", "restricted", "expired"]}, "approval_evidence_ref": {"type": ["string", "null"]}, "approval_evidence_sha256": {"type": ["string", "null"]}}}},
+    "counts": {"type": "object"},
+    "language_distribution": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "split_source_document_counts": {"type": "object"},
+    "processing_configuration": {"type": "object"},
+    "versions": {"type": "object"},
+    "tokenizer": {"type": "object", "required": ["type", "vocabulary_size", "dataset_version", "training_corpus_sha256"]},
+    "file_sha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

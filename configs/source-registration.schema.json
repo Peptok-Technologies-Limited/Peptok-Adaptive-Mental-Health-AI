@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA-Core Source Registry Entry",
+  "type": "object",
+  "required": ["dataset_name", "original_source", "publisher", "license_name", "license_version", "commercial_ml_training_permission", "modification_restrictions", "redistribution_restrictions", "attribution_requirements", "date_acquired", "category"],
+  "properties": {
+    "dataset_name": {"type": "string", "minLength": 1},
+    "original_source": {"type": "string", "minLength": 1},
+    "publisher": {"type": "string", "minLength": 1},
+    "source_url": {"type": "string"},
+    "author_rightsholder": {"type": "string"},
+    "license_name": {"type": "string", "minLength": 1},
+    "license_version": {"type": "string", "minLength": 1},
+    "commercial_ml_training_permission": {"type": ["boolean", "null"]},
+    "modification_restrictions": {"type": "string", "minLength": 1},
+    "redistribution_restrictions": {"type": "string", "minLength": 1},
+    "attribution_requirements": {"type": "string", "minLength": 1},
+    "date_acquired": {"type": "string", "format": "date"},
+    "category": {"enum": ["general_language", "mental_health_education", "psychology_behavioural_science", "emotional_wellbeing", "stress_anxiety_education", "mindfulness_relaxation", "healthy_relationships", "self_awareness_emotional_literacy", "youth_wellbeing_education", "african_cultural_linguistic_wellbeing"]},
+    "health_content_review_status": {"enum": ["pending", "approved", "restricted", "not_applicable"]}
+  },
+  "additionalProperties": false
+}

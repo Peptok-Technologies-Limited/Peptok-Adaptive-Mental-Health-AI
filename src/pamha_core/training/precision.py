@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+import torch
+
+
+def precision_settings(precision: str, device: torch.device) -> tuple[torch.dtype, bool, bool]:
+	if precision == "fp32":
+		return torch.float32, False, False
+	if precision not in ("fp16", "bf16"):
+		raise ValueError("precision must be one of: fp32, fp16, bf16")
+	if device.type != "cuda":
+		raise ValueError(f"{precision} training requires a CUDA device; use fp32 on {device.type}")
+	if precision == "bf16":
+		if not hasattr(torch.cuda, "is_bf16_supported") or not torch.cuda.is_bf16_supported():
+			raise ValueError("bf16 training requires a CUDA device with bfloat16 support")
+		return torch.bfloat16, True, False
+	return torch.float16, True, True

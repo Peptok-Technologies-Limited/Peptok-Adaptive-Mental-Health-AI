@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .preparation import prepare_corpus, verify_prepared_dataset
+from .registry import APPROVAL_STATUSES, CATEGORIES, DatasetRegistry
+
+
+def _json_object(path: Path) -> dict:
+	value = json.loads(path.read_text(encoding="utf-8"))
+	if not isinstance(value, dict):
+		raise ValueError(f"Expected a JSON object in {path}")
+	return value
+
+
+def main() -> None:
+	parser = argparse.ArgumentParser(description="Register, review, prepare, and verify PAMHA-Core datasets")
+	commands = parser.add_subparsers(dest="command", required=True)
+
+	command = commands.add_parser("init", help="Create the SQLite registry")
+	command.add_argument("--registry", type=Path, required=True)
+
+	command = commands.add_parser("register-source", help="Register source rights and provenance metadata")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--metadata-json", type=Path, required=True,
+					 help="JSON source metadata; see configs/registry-demonstration.json")
+
+	command = commands.add_parser("register-document", help="Register and checksum a local source document")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--path", type=Path, required=True)
+	command.add_argument("--name")
+	command.add_argument("--text-field", help="Required for JSON/JSONL/CSV structured inputs")
+	command.add_argument("--name-field", help="Optional display-name field for structured inputs")
+
+	command = commands.add_parser("review-document", help="Record a human legal/privacy review decision")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--document-id", required=True)
+	command.add_argument("--status", choices=APPROVAL_STATUSES, required=True)
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--reviewed-at", required=True, help="ISO date")
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or source URL")
+	command.add_argument("--evidence-sha256", required=True)
+	command.add_argument("--details-json", type=Path, required=True)
+	command.add_argument("--approval-expires-at", help="Optional ISO reassessment date")
+
+	command = commands.add_parser("prepare", help="Build an approved, versioned corpus")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--output", type=Path, required=True)
+	command.add_argument("--dataset-name", required=True)
+	command.add_argument("--dataset-version")
+	command.add_argument("--seed", type=int, default=42)
+	command.add_argument("--validation-fraction", type=float, default=0.1)
+	command.add_argument("--test-fraction", type=float, default=0.1)
+	command.add_argument("--vocab-size", type=int, default=8000)
+	command.add_argument("--min-characters", type=int, default=80)
+	command.add_argument("--near-duplicate-threshold", type=float, default=0.9)
+
+	command = commands.add_parser("verify", help="Verify a prepared dataset before training")
+	command.add_argument("--dataset-dir", type=Path, required=True)
+
+	command = commands.add_parser("show-document", help="Show a document's approval and processing state")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--document-id", required=True)
+
+	args = parser.parse_args()
+	if args.command == "init":
+		DatasetRegistry(args.registry)
+		print(f"Initialized registry: {args.registry.resolve()}")
+	elif args.command == "register-source":
+		registry = DatasetRegistry(args.registry)
+		metadata = _json_object(args.metadata_json)
+		if metadata.pop("demonstration_only", False):
+			parser.error("Demonstration metadata cannot be registered; create a real source record after review")
+		allowed = {
+			"dataset_name", "original_source", "publisher", "source_url", "author_rightsholder",
+			"license_name", "license_version", "commercial_ml_training_permission",
+			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
+			"date_acquired", "category", "health_content_review_status",
+		}
+		unknown = set(metadata) - allowed
+		if unknown:
+			parser.error(f"Unknown source metadata fields: {', '.join(sorted(unknown))}")
+		source_id = registry.register_source(**metadata)
+		print(source_id)
+	elif args.command == "register-document":
+		document_id = DatasetRegistry(args.registry).register_document(
+			args.source_id, args.path, args.name, args.text_field, args.name_field)
+		print(document_id)
+	elif args.command == "review-document":
+		DatasetRegistry(args.registry).review_document(
+			args.document_id, status=args.status, reviewer=args.reviewer,
+			reviewed_at=args.reviewed_at, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256, details=_json_object(args.details_json),
+			approval_expires_at=args.approval_expires_at)
+		print(f"Recorded {args.status} review for {args.document_id}")
+	elif args.command == "prepare":
+		result = prepare_corpus(
+			args.registry, args.output, dataset_name=args.dataset_name, seed=args.seed,
+			validation_fraction=args.validation_fraction, test_fraction=args.test_fraction,
+			vocab_size=args.vocab_size, min_characters=args.min_characters,
+			near_duplicate_threshold=args.near_duplicate_threshold, dataset_version=args.dataset_version)
+		print(result)
+	elif args.command == "verify":
+		manifest = verify_prepared_dataset(args.dataset_dir)
+		print(f"Verified {manifest['dataset_name']} {manifest['dataset_version']} ({manifest['dataset_identity']})")
+	elif args.command == "show-document":
+		result = DatasetRegistry(args.registry).get_document(args.document_id)
+		if result is None:
+			parser.error(f"Unknown document_id: {args.document_id}")
+			return
+		print(json.dumps(result, indent=2, default=str))
+
+
+if __name__ == "__main__":
+	main()
