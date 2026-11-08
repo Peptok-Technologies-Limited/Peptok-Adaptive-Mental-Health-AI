@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:schemas:assessment:v1",
+  "title": "PAMHA Assessment Contract v1",
+  "$defs": {
+    "jsonValue": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "number"},
+        {"type": "boolean"},
+        {"type": "null"},
+        {"type": "array", "items": {"$ref": "#/$defs/jsonValue"}},
+        {"type": "object", "additionalProperties": {"$ref": "#/$defs/jsonValue"}}
+      ]
+    },
+    "assessmentRequest": {
+      "type": "object",
+      "required": ["contract_version", "subject_ref", "observed_at", "capabilities", "signals"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "subject_ref": {"type": "string", "minLength": 1},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "capabilities": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "signals": {"type": "object", "additionalProperties": {"$ref": "#/$defs/jsonValue"}}
+      },
+      "additionalProperties": false
+    },
+    "wellnessOutput": {
+      "type": "object",
+      "required": ["capability", "value", "explanations", "confidence", "safety_flags"],
+      "properties": {
+        "capability": {"type": "string", "minLength": 1},
+        "value": {"$ref": "#/$defs/jsonValue"},
+        "explanations": {"type": "array", "items": {"type": "string"}},
+        "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "safety_flags": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "assessmentResponse": {
+      "type": "object",
+      "required": ["contract_version", "assessment_id", "subject_ref", "generated_at", "outputs"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "assessment_id": {"type": "string", "minLength": 1},
+        "subject_ref": {"type": "string", "minLength": 1},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "outputs": {"type": "array", "items": {"$ref": "#/$defs/wellnessOutput"}}
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/assessmentRequest"},
+    {"$ref": "#/$defs/assessmentResponse"}
+  ]
+}

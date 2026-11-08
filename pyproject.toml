@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pamha-core"
 version = "0.1.0"
-description = "A compact, auditable decoder-only language model toolkit"
+description = "Platform-agnostic mental-wellness intelligence core and auditable model/data tooling"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.0"]

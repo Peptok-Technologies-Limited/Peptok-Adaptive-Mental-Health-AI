@@ -31,7 +31,7 @@ def approved_review_details() -> dict:
 
 
 def test_document_requires_explicit_review_evidence(tmp_path):
-	registry = DatasetRegistry(tmp_path / "registry.sqlite")
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry)
 	document_path = tmp_path / "fixture.txt"
 	document_path.write_text("Synthetic text used only for a registry unit test.", encoding="utf-8")
@@ -53,7 +53,7 @@ def test_document_requires_explicit_review_evidence(tmp_path):
 
 
 def test_approval_rejected_when_source_lacks_commercial_permission(tmp_path):
-	registry = DatasetRegistry(tmp_path / "registry.sqlite")
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry, commercial_permission=None)
 	document_path = tmp_path / "fixture.txt"
 	document_path.write_text("Synthetic source content that cannot be approved.", encoding="utf-8")
@@ -67,22 +67,41 @@ def test_approval_rejected_when_source_lacks_commercial_permission(tmp_path):
 
 
 def test_pending_document_is_not_exported_to_training_corpus(tmp_path):
-	registry = DatasetRegistry(tmp_path / "registry.sqlite")
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry)
 	document_path = tmp_path / "pending.txt"
 	document_path.write_text(("Synthetic pending text. " * 20), encoding="utf-8")
 	document_id = registry.register_document(source_id, document_path)
 	output = tmp_path / "prepared"
 	with pytest.raises(ValueError, match="At least three source documents"):
-		prepare_corpus(registry.path, output, dataset_name="synthetic-test", min_characters=20)
+		prepare_corpus(registry.path, output, tenant_id="local", dataset_name="synthetic-test", min_characters=20)
 	assert not list(output.rglob("train.jsonl"))
 	assert registry.get_document(document_id)["approval_status"] == "pending"
 	assert registry.get_document(document_id)["processing_status"] == "rejected"
-	reports = list((output / ".preparation-runs").glob("*/quality_report.json"))
+	reports = list(output.rglob("quality_report.json"))
 	assert len(reports) == 1
 	report = json.loads(reports[0].read_text(encoding="utf-8"))
 	assert report["status"] == "failed"
 	assert report["documents"][0]["reason"] == "approval_status_pending"
+
+
+def test_registry_isolates_tenants(tmp_path):
+	registry_path = tmp_path / "shared-registry.sqlite"
+	first_tenant = DatasetRegistry(registry_path, tenant_id="platform-one")
+	second_tenant = DatasetRegistry(registry_path, tenant_id="platform-two")
+	source_id = register_source(first_tenant)
+	document_path = tmp_path / "tenant-document.txt"
+	document_path.write_text("Tenant-private synthetic fixture.", encoding="utf-8")
+	document_id = first_tenant.register_document(source_id, document_path)
+
+	assert first_tenant.get_document(document_id)["tenant_id"] == "platform-one"
+	assert second_tenant.get_document(document_id) is None
+	assert second_tenant.all_documents() == []
+	assert second_tenant.approved_documents() == []
+	with pytest.raises(ValueError, match="Unknown source_id"):
+		second_tenant.register_document(source_id, document_path)
+	with pytest.raises(ValueError, match="Unknown document_id"):
+		second_tenant.record_processing(document_id, "run", "rejected")
 
 
 def test_split_groups_are_reproducible_and_disjoint():

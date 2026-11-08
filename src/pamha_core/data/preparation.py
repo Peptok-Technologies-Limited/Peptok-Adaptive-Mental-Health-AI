@@ -23,7 +23,7 @@ from .. import __version__
 from ..tokenizer import make_tokenizer
 
 HEALTH_CATEGORIES = set(CATEGORIES) - {"general_language"}
-PREPARED_SCHEMA_VERSION = 1
+PREPARED_SCHEMA_VERSION = 2
 
 
 def _sha256_file(path: Path) -> str:
@@ -115,7 +115,7 @@ def _approval_fields(document: dict[str, Any]) -> dict[str, Any]:
 	}
 
 
-def prepare_corpus(registry_path: Path, output_root: Path, *, dataset_name: str,
+def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, dataset_name: str,
 				   seed: int = 42, validation_fraction: float = 0.1, test_fraction: float = 0.1,
 				   vocab_size: int = 8000, min_characters: int = 80,
 				   near_duplicate_threshold: float = 0.9, dataset_version: str | None = None) -> Path:
@@ -129,11 +129,14 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, dataset_name: str,
 		raise ValueError("validation_fraction and test_fraction must be positive and sum to less than 1")
 	if not 0 < near_duplicate_threshold <= 1:
 		raise ValueError("near_duplicate_threshold must be in (0, 1]")
-	registry = DatasetRegistry(registry_path)
+	registry = DatasetRegistry(registry_path, tenant_id=tenant_id)
 	output_root = output_root.resolve()
 	output_root.mkdir(parents=True, exist_ok=True)
+	tenant_scope = hashlib.sha256(registry.tenant_id.encode("utf-8")).hexdigest()[:32]
+	tenant_output = output_root / tenant_scope
+	tenant_output.mkdir(exist_ok=True)
 	run_id = str(uuid.uuid4())
-	run_dir = output_root / ".preparation-runs"
+	run_dir = tenant_output / ".preparation-runs"
 	run_dir.mkdir(exist_ok=True)
 	approved = {item["document_id"] for item in registry.approved_documents()}
 	documents = registry.all_documents()
@@ -307,7 +310,8 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, dataset_name: str,
 			outcome.update(_approval_fields(registered_by_id[parent_id]))
 
 	version_payload = {
-		"dataset_name": dataset_name, "seed": seed, "fractions": [validation_fraction, test_fraction],
+		"tenant_scope": tenant_scope, "dataset_name": dataset_name, "seed": seed,
+		"fractions": [validation_fraction, test_fraction],
 		"min_characters": min_characters, "near_duplicate_threshold": near_duplicate_threshold,
 		"sources": sorted((item["source_id"], item["document_sha256"], item["license_name"],
 							item["license_version"], item["commercial_ml_training_permission"])
@@ -321,10 +325,10 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, dataset_name: str,
 	resolved_version = dataset_version or f"v1-{version_digest[:16]}"
 	if not re.fullmatch(r"[A-Za-z0-9._-]+", resolved_version):
 		raise ValueError("dataset_version may only contain letters, numbers, dot, underscore, and hyphen")
-	final_dir = output_root / resolved_version
+	final_dir = tenant_output / resolved_version
 	if final_dir.exists():
 		raise FileExistsError(f"Dataset version already exists: {final_dir}")
-	staging = Path(tempfile.mkdtemp(prefix=f".{resolved_version}-", dir=output_root))
+	staging = Path(tempfile.mkdtemp(prefix=f".{resolved_version}-", dir=tenant_output))
 	try:
 		by_split: dict[str, list[dict[str, Any]]] = {"train": [], "validation": [], "test": []}
 		for item in accepted:
@@ -373,7 +377,8 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, dataset_name: str,
 			"estimated_tokens": accepted_tokens,
 		}
 		manifest = {
-			"schema_version": PREPARED_SCHEMA_VERSION, "dataset_name": dataset_name,
+			"schema_version": PREPARED_SCHEMA_VERSION, "tenant_scope": tenant_scope,
+			"dataset_name": dataset_name,
 			"dataset_version": resolved_version, "dataset_identity": version_digest,
 			"status": "complete", "training_eligible": True,
 			"created_at": datetime.now(timezone.utc).isoformat(), "seed": seed,
@@ -425,6 +430,9 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 	if manifest.get("schema_version") != PREPARED_SCHEMA_VERSION or manifest.get("status") != "complete":
 		raise ValueError("Unsupported or incomplete prepared dataset manifest")
+	tenant_scope = manifest.get("tenant_scope")
+	if not isinstance(tenant_scope, str) or not re.fullmatch(r"[0-9a-f]{32}", tenant_scope):
+		raise ValueError("Prepared dataset tenant scope is missing or invalid")
 	if manifest.get("training_eligible") is not True:
 		raise ValueError("Dataset is not marked training-eligible")
 	claimed_manifest_hash = manifest.get("manifest_sha256")

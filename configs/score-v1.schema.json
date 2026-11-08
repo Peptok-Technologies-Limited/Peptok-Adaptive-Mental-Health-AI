@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:schemas:score:v1",
+  "title": "PAMHA-Score Contract v1",
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "required": ["observation_id", "indicator_code", "value", "observed_at", "origin"],
+      "properties": {
+        "observation_id": {"type": "string", "minLength": 1},
+        "indicator_code": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "origin": {"enum": ["direct_report", "platform_derived", "model_inferred"]},
+        "evidence_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "scoreRequest": {
+      "type": "object",
+      "required": ["contract_version", "subject_ref", "consent_ref", "as_of", "period_days", "observations"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "subject_ref": {"type": "string", "minLength": 1},
+        "consent_ref": {"type": "string", "minLength": 1},
+        "as_of": {"type": "string", "format": "date-time"},
+        "period_days": {"enum": [1, 7, 30]},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/observation"}}
+      },
+      "additionalProperties": false
+    },
+    "dimensionScore": {
+      "type": "object",
+      "required": ["dimension", "score", "observed_indicators", "expected_indicators", "coverage"],
+      "properties": {
+        "dimension": {"type": "string"},
+        "score": {"type": "number", "minimum": 0, "maximum": 100},
+        "observed_indicators": {"type": "integer", "minimum": 0},
+        "expected_indicators": {"type": "integer", "minimum": 1},
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "additionalProperties": false
+    },
+    "scoreResponse": {
+      "type": "object",
+      "required": ["contract_version", "score_id", "tenant_id", "subject_ref", "consent_ref", "status", "overall_score", "dimensions", "period_start", "period_end", "period_days", "observed_indicators", "expected_indicators", "observation_days", "data_coverage", "temporal_coverage", "coverage_confidence", "excluded_non_self_report_count", "methodology_version", "calculated_at", "previous_score_id", "previous_overall_score", "overall_change"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "score_id": {"type": ["string", "null"]},
+        "tenant_id": {"type": ["string", "null"]},
+        "subject_ref": {"type": "string"},
+        "consent_ref": {"type": "string"},
+        "status": {"enum": ["scored", "insufficient_data"]},
+        "overall_score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "dimensions": {"type": "array", "items": {"$ref": "#/$defs/dimensionScore"}},
+        "period_start": {"type": "string", "format": "date-time"},
+        "period_end": {"type": "string", "format": "date-time"},
+        "period_days": {"enum": [1, 7, 30]},
+        "observed_indicators": {"type": "integer", "minimum": 0},
+        "expected_indicators": {"type": "integer", "minimum": 1},
+        "observation_days": {"type": "integer", "minimum": 0},
+        "data_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "temporal_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "coverage_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "excluded_non_self_report_count": {"type": "integer", "minimum": 0},
+        "methodology_version": {"type": "string"},
+        "calculated_at": {"type": "string", "format": "date-time"},
+        "previous_score_id": {"type": ["string", "null"]},
+        "previous_overall_score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "overall_change": {"type": ["number", "null"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/scoreRequest"},
+    {"$ref": "#/$defs/scoreResponse"}
+  ]
+}

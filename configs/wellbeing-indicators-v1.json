@@ -1,0 +1,21 @@
+{
+  "methodology_version": "provisional-self-report-v1",
+  "status": "provisional_unvalidated",
+  "clinical_use": false,
+  "score_scale": {"minimum": 0, "maximum": 100, "higher_is_more_favourable": true},
+  "indicators": [
+    {"code": "mood_valence", "dimension": "emotional_wellbeing", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "stress_level", "dimension": "stress", "minimum": 0, "maximum": 4, "higher_is_more_favourable": false, "origin": "direct_report"},
+    {"code": "stress_manageability", "dimension": "stress", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "worry_frequency", "dimension": "anxiety_indicators", "minimum": 0, "maximum": 4, "higher_is_more_favourable": false, "origin": "direct_report"},
+    {"code": "anxiety_impact", "dimension": "anxiety_indicators", "minimum": 0, "maximum": 4, "higher_is_more_favourable": false, "origin": "direct_report"},
+    {"code": "sleep_quality", "dimension": "sleep_energy", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "energy_level", "dimension": "sleep_energy", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "perceived_support", "dimension": "social_connection", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "loneliness_frequency", "dimension": "social_connection", "minimum": 0, "maximum": 4, "higher_is_more_favourable": false, "origin": "direct_report"},
+    {"code": "daily_functioning", "dimension": "daily_functioning", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "concentration", "dimension": "daily_functioning", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "coping_confidence", "dimension": "coping_resilience", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"},
+    {"code": "recovery_confidence", "dimension": "coping_resilience", "minimum": 1, "maximum": 5, "higher_is_more_favourable": true, "origin": "direct_report"}
+  ]
+}

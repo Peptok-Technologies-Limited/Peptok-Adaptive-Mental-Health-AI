@@ -20,8 +20,11 @@ CATEGORIES = (
 class DatasetRegistry:
 	"""SQLite source, document, legal-review, and processing audit registry."""
 
-	def __init__(self, path: Path):
+	def __init__(self, path: Path, *, tenant_id: str):
+		if not isinstance(tenant_id, str) or not tenant_id.strip():
+			raise ValueError("tenant_id must be a non-empty string")
 		self.path = path.resolve()
+		self.tenant_id = tenant_id.strip()
 		self.path.parent.mkdir(parents=True, exist_ok=True)
 		self._initialize()
 
@@ -35,6 +38,7 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			connection.executescript("""
 			CREATE TABLE IF NOT EXISTS sources (
+				tenant_id TEXT NOT NULL,
 				source_id TEXT PRIMARY KEY,
 				dataset_name TEXT NOT NULL,
 				original_source TEXT NOT NULL,
@@ -53,6 +57,7 @@ class DatasetRegistry:
 				registered_at TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS documents (
+				tenant_id TEXT NOT NULL,
 				document_id TEXT PRIMARY KEY,
 				source_id TEXT NOT NULL REFERENCES sources(source_id),
 				document_name TEXT NOT NULL,
@@ -74,6 +79,7 @@ class DatasetRegistry:
 				UNIQUE(source_id, document_sha256)
 			);
 			CREATE TABLE IF NOT EXISTS approval_history (
+				tenant_id TEXT NOT NULL,
 				review_id TEXT PRIMARY KEY,
 				document_id TEXT NOT NULL REFERENCES documents(document_id),
 				status TEXT NOT NULL,
@@ -84,6 +90,7 @@ class DatasetRegistry:
 				details_json TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS processing_events (
+				tenant_id TEXT NOT NULL,
 				event_id TEXT PRIMARY KEY,
 				document_id TEXT NOT NULL REFERENCES documents(document_id),
 				run_id TEXT NOT NULL,
@@ -94,8 +101,17 @@ class DatasetRegistry:
 				assigned_split TEXT NOT NULL DEFAULT '',
 				created_at TEXT NOT NULL
 			);
-			CREATE INDEX IF NOT EXISTS documents_approval_idx ON documents(approval_status);
-			CREATE INDEX IF NOT EXISTS processing_events_run_idx ON processing_events(run_id);
+			""")
+			for table in ("sources", "documents", "approval_history", "processing_events"):
+				columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+				if "tenant_id" not in columns:
+					connection.execute(
+						f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local'")
+			connection.executescript("""
+			CREATE INDEX IF NOT EXISTS documents_tenant_approval_idx
+				ON documents(tenant_id, approval_status);
+			CREATE INDEX IF NOT EXISTS processing_events_tenant_run_idx
+				ON processing_events(tenant_id, run_id);
 			""")
 
 	@staticmethod
@@ -133,12 +149,12 @@ class DatasetRegistry:
 		source_id = str(uuid.uuid4())
 		with self._connect() as connection:
 			connection.execute("""INSERT INTO sources (
-				source_id, dataset_name, original_source, publisher, source_url, author_rightsholder,
+				tenant_id, source_id, dataset_name, original_source, publisher, source_url, author_rightsholder,
 				license_name, license_version, commercial_ml_training_permission,
 				modification_restrictions, redistribution_restrictions, attribution_requirements,
 				date_acquired, category, health_content_review_status, registered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
-				source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				self.tenant_id, source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
 				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip(),
 				license_version.strip(), None if commercial_ml_training_permission is None else int(commercial_ml_training_permission),
 				modification_restrictions.strip(), redistribution_restrictions.strip(),
@@ -154,13 +170,14 @@ class DatasetRegistry:
 			raise ValueError("document path must be a regular file")
 		document_id = str(uuid.uuid4())
 		with self._connect() as connection:
-			if connection.execute("SELECT 1 FROM sources WHERE source_id = ?", (source_id,)).fetchone() is None:
+			if connection.execute("SELECT 1 FROM sources WHERE source_id = ? AND tenant_id = ?",
+									   (source_id, self.tenant_id)).fetchone() is None:
 				raise ValueError(f"Unknown source_id: {source_id}")
 			try:
 				connection.execute("""INSERT INTO documents
-				(document_id, source_id, document_name, raw_path, document_sha256, metadata_json)
-				VALUES (?, ?, ?, ?, ?, ?)""", (
-					document_id, source_id, document_name or path.name, str(path), self.sha256_file(path),
+				(tenant_id, document_id, source_id, document_name, raw_path, document_sha256, metadata_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?)""", (
+					self.tenant_id, document_id, source_id, document_name or path.name, str(path), self.sha256_file(path),
 					json.dumps({"text_field": text_field, "name_field": name_field}, sort_keys=True),
 				))
 			except sqlite3.IntegrityError as exc:
@@ -205,18 +222,23 @@ class DatasetRegistry:
 				raise ValueError("Approved documents require review_notes and evidence_ref")
 		with self._connect() as connection:
 			row = connection.execute("""SELECT s.commercial_ml_training_permission
-				FROM documents d JOIN sources s USING(source_id) WHERE d.document_id = ?""",
-				(document_id,)).fetchone()
+				FROM documents d JOIN sources s USING(source_id)
+				WHERE d.document_id = ? AND d.tenant_id = ? AND s.tenant_id = ?""",
+				(document_id, self.tenant_id, self.tenant_id)).fetchone()
 			if row is None:
 				raise ValueError(f"Unknown document_id: {document_id}")
 			if status == "approved" and row["commercial_ml_training_permission"] != 1:
 				raise ValueError("Source registry does not record explicit commercial ML-training permission")
 			connection.execute("""UPDATE documents SET approval_status = ?, reviewed_at = ?, reviewer = ?,
 				evidence_ref = ?, evidence_sha256 = ?, review_details = ?, approval_expires_at = ?
-				WHERE document_id = ?""", (status, reviewed_at, reviewer.strip(), evidence_ref.strip(),
-				evidence_sha256.casefold(), json.dumps(details, sort_keys=True), approval_expires_at, document_id))
-			connection.execute("""INSERT INTO approval_history VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (
-				str(uuid.uuid4()), document_id, status, reviewer.strip(), reviewed_at,
+				WHERE document_id = ? AND tenant_id = ?""", (status, reviewed_at, reviewer.strip(), evidence_ref.strip(),
+				evidence_sha256.casefold(), json.dumps(details, sort_keys=True), approval_expires_at,
+				document_id, self.tenant_id))
+			connection.execute("""INSERT INTO approval_history (
+				tenant_id, review_id, document_id, status, reviewer, reviewed_at,
+				evidence_ref, evidence_sha256, details_json
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				self.tenant_id, str(uuid.uuid4()), document_id, status, reviewer.strip(), reviewed_at,
 				evidence_ref.strip(), evidence_sha256.casefold(), json.dumps(details, sort_keys=True),
 			))
 
@@ -227,8 +249,9 @@ class DatasetRegistry:
 				s.commercial_ml_training_permission, s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
-				FROM documents d JOIN sources s USING(source_id) WHERE d.document_id = ?""",
-				(document_id,)).fetchone()
+				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
+				WHERE d.document_id = ? AND d.tenant_id = ?""",
+				(document_id, self.tenant_id)).fetchone()
 			return dict(row) if row else None
 
 	def all_documents(self) -> list[dict[str, Any]]:
@@ -238,7 +261,8 @@ class DatasetRegistry:
 				s.commercial_ml_training_permission, s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
-				FROM documents d JOIN sources s USING(source_id) ORDER BY d.document_id""").fetchall()
+				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
+				WHERE d.tenant_id = ? ORDER BY d.document_id""", (self.tenant_id,)).fetchall()
 			return [dict(row) for row in rows]
 
 	def approved_documents(self) -> list[dict[str, Any]]:
@@ -249,14 +273,16 @@ class DatasetRegistry:
 				s.commercial_ml_training_permission, s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
-				FROM documents d JOIN sources s USING(source_id)
-				WHERE d.approval_status = 'approved'""").fetchall()
+				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
+				WHERE d.tenant_id = ? AND d.approval_status = 'approved'""",
+				(self.tenant_id,)).fetchall()
 			approved: list[dict[str, Any]] = []
 			for row in rows:
 				item = dict(row)
 				if item["approval_expires_at"] and item["approval_expires_at"] < today:
-					connection.execute("UPDATE documents SET approval_status = 'expired' WHERE document_id = ?",
-								   (item["document_id"],))
+					connection.execute("""UPDATE documents SET approval_status = 'expired'
+						WHERE document_id = ? AND tenant_id = ?""",
+						(item["document_id"], self.tenant_id))
 					continue
 				approved.append(item)
 			return approved
@@ -267,12 +293,17 @@ class DatasetRegistry:
 		if status not in ("accepted", "quarantined", "rejected", "duplicate", "failed"):
 			raise ValueError("invalid processing status")
 		with self._connect() as connection:
-			if connection.execute("SELECT 1 FROM documents WHERE document_id = ?", (document_id,)).fetchone() is None:
+			if connection.execute("SELECT 1 FROM documents WHERE document_id = ? AND tenant_id = ?",
+								   (document_id, self.tenant_id)).fetchone() is None:
 				raise ValueError(f"Unknown document_id: {document_id}")
 			connection.execute("""UPDATE documents SET processing_status = ?, processing_reason = ?,
-				processed_sha256 = ?, language = ?, assigned_split = ? WHERE document_id = ?""",
-				(status, reason, processed_sha256, language, assigned_split, document_id))
-			connection.execute("""INSERT INTO processing_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
-				str(uuid.uuid4()), document_id, run_id, status, reason, processed_sha256,
+				processed_sha256 = ?, language = ?, assigned_split = ?
+				WHERE document_id = ? AND tenant_id = ?""",
+				(status, reason, processed_sha256, language, assigned_split, document_id, self.tenant_id))
+			connection.execute("""INSERT INTO processing_events (
+				tenant_id, event_id, document_id, run_id, status, reason,
+				processed_sha256, language, assigned_split, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				self.tenant_id, str(uuid.uuid4()), document_id, run_id, status, reason, processed_sha256,
 				language, assigned_split, datetime.now(timezone.utc).isoformat(),
 			))

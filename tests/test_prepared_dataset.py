@@ -45,7 +45,8 @@ def create_fixture_dataset(root, approval_status="approved"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 1, "dataset_name": "synthetic", "dataset_version": "v1-synthetic",
+		"schema_version": 2, "tenant_scope": "c" * 32,
+		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
 		"source_inventory": [{"source_id": "source-1", "commercial_ml_training_permission": True}],
 		"documents": [{
@@ -78,4 +79,16 @@ def test_prepared_dataset_rejects_nonapproved_documents(tmp_path):
 	root = tmp_path / "dataset"
 	create_fixture_dataset(root, approval_status="pending")
 	with pytest.raises(ValueError, match="without recorded approval evidence"):
+		verify_prepared_dataset(root)
+
+
+def test_prepared_dataset_requires_tenant_scope(tmp_path):
+	root = tmp_path / "dataset"
+	manifest = create_fixture_dataset(root)
+	manifest.pop("tenant_scope")
+	manifest.pop("manifest_sha256")
+	manifest["manifest_sha256"] = _sha256(json.dumps(
+		manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	(root / "dataset_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+	with pytest.raises(ValueError, match="tenant scope is missing or invalid"):
 		verify_prepared_dataset(root)

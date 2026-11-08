@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:schemas:insights:v1",
+  "title": "PAMHA-Insights Contract v1",
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "required": ["observation_id", "indicator_code", "value", "observed_at", "origin"],
+      "properties": {
+        "observation_id": {"type": "string", "minLength": 1},
+        "indicator_code": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "origin": {"enum": ["direct_report", "platform_derived", "model_inferred"]},
+        "evidence_ref": {"type": ["string", "null"]},
+        "topic_codes": {"type": "array", "items": {"type": "string", "maxLength": 64}}
+      },
+      "additionalProperties": false
+    },
+    "insightRequest": {
+      "type": "object",
+      "required": ["contract_version", "subject_ref", "consent_ref", "as_of", "period_days", "observations"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "subject_ref": {"type": "string", "minLength": 1},
+        "consent_ref": {"type": "string", "minLength": 1},
+        "as_of": {"type": "string", "format": "date-time"},
+        "period_days": {"enum": [7, 30]},
+        "observations": {"type": "array", "items": {"$ref": "#/$defs/observation"}}
+      },
+      "additionalProperties": false
+    },
+    "insight": {
+      "type": "object",
+      "required": ["insight_id", "category", "observation", "evidence_summary", "evidence_refs", "period_start", "period_end", "classification", "confidence", "confidence_basis", "limitations", "suggested_next_steps", "methodology_version"],
+      "properties": {
+        "insight_id": {"type": "string"},
+        "category": {"type": "string"},
+        "observation": {"type": "string"},
+        "evidence_summary": {"type": "string"},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+        "period_start": {"type": "string", "format": "date-time"},
+        "period_end": {"type": "string", "format": "date-time"},
+        "classification": {"enum": ["directly_reported", "inferred"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidence_basis": {"type": "string"},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+        "suggested_next_steps": {"type": "array", "items": {"type": "string"}},
+        "methodology_version": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "insightReport": {
+      "type": "object",
+      "required": ["contract_version", "report_id", "tenant_id", "subject_ref", "period_start", "period_end", "observed_days", "expected_days", "data_coverage", "excluded_non_self_report_count", "methodology_version", "generated_at", "insights"],
+      "properties": {
+        "contract_version": {"const": "v1"},
+        "report_id": {"type": "string"},
+        "tenant_id": {"type": ["string", "null"]},
+        "subject_ref": {"type": "string"},
+        "period_start": {"type": "string", "format": "date-time"},
+        "period_end": {"type": "string", "format": "date-time"},
+        "observed_days": {"type": "integer", "minimum": 0},
+        "expected_days": {"type": "integer", "minimum": 1},
+        "data_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "excluded_non_self_report_count": {"type": "integer", "minimum": 0},
+        "methodology_version": {"type": "string"},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "insights": {"type": "array", "items": {"$ref": "#/$defs/insight"}}
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/insightRequest"},
+    {"$ref": "#/$defs/insightReport"}
+  ]
+}

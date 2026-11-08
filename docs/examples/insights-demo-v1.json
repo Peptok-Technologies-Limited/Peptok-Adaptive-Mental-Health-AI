@@ -1,0 +1,35 @@
+{
+  "synthetic_only": true,
+  "contract_version": "v1",
+  "report_id": "synthetic-insight-report-001",
+  "tenant_id": "synthetic-tenant",
+  "subject_ref": "synthetic-pseudonymous-subject",
+  "period_start": "2026-11-01T12:00:00+00:00",
+  "period_end": "2026-11-08T12:00:00+00:00",
+  "observed_days": 7,
+  "expected_days": 7,
+  "data_coverage": 1.0,
+  "excluded_non_self_report_count": 0,
+  "methodology_version": "evidence-trends-v1",
+  "generated_at": "2026-11-08T12:00:00+00:00",
+  "insights": [
+    {
+      "insight_id": "synthetic-trend-001",
+      "category": "trend_change",
+      "observation": "Your self-reported stress signal has shifted improving across the recent 7-day window compared with the preceding window.",
+      "evidence_summary": "Normalized stress indicator mean changed from 75 to 25 (change -50) across 7 prior and 7 recent days.",
+      "evidence_refs": ["vault://synthetic/evidence-001", "vault://synthetic/evidence-002"],
+      "period_start": "2026-10-25T12:00:00+00:00",
+      "period_end": "2026-11-08T12:00:00+00:00",
+      "classification": "directly_reported",
+      "confidence": 1.0,
+      "confidence_basis": "observation-day coverage; not clinical validity or probability of truth",
+      "limitations": [
+        "Self-reported or platform-extracted indicators do not establish clinical status.",
+        "A trend is descriptive and does not establish cause."
+      ],
+      "suggested_next_steps": ["You could explore an educational stress-management resource or a brief breathing exercise."],
+      "methodology_version": "evidence-trends-v1"
+    }
+  ]
+}
