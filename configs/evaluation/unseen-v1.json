@@ -1,0 +1,13 @@
+{
+  "batch_size": 32,
+  "seed": 42,
+  "top_k": 5,
+  "sequence_length_boundaries": [
+    128,
+    512,
+    2048
+  ],
+  "near_duplicate_threshold": 0.8,
+  "fragment_overlap_min_chars": 100,
+  "qualitative_max_new_tokens": 80
+}

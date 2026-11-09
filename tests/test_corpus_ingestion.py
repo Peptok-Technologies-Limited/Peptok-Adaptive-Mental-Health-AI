@@ -37,23 +37,33 @@ def _review_details():
 
 def _register_source(registry, *, category="general_language"):
 	metadata = {
-		"dataset_name": "Synthetic test collection", "original_source": "Generated synthetic fixture",
-		"publisher": "PAMHA-Core test suite", "source_url": "", "author_rightsholder": "Test generator",
-		"license_name": "Synthetic test-only terms", "license_version": "1",
-		"commercial_ml_training_permission": True, "ai_training_permission": True,
-		"acquisition_method": "generated_in_test", "source_type": "other_approved",
-		"modification_restrictions": "Test only", "redistribution_restrictions": "Test only",
-		"attribution_requirements": "Synthetic test fixture", "date_acquired": "2026-01-01",
+		"dataset_name": "Synthetic test collection",
+		"original_source": "Generated synthetic fixture",
+		"publisher": "PAMHA-Core test suite",
+		"source_url": "",
+		"author_rightsholder": "Test generator",
+		"license_name": "Synthetic test-only terms",
+		"license_version": "1",
+		"commercial_ml_training_permission": True,
+		"ai_training_permission": True,
+		"acquisition_method": "generated_in_test",
+		"source_type": "other_approved",
+		"modification_restrictions": "Test only",
+		"redistribution_restrictions": "Test only",
+		"attribution_requirements": "Synthetic test fixture",
+		"date_acquired": "2026-01-01",
 		"category": category,
 	}
 	source_schema = json.loads(
-		(Path(__file__).parents[1] / "configs" / "corpus-source.schema.json").read_text(encoding="utf-8"))
+		(Path(__file__).parents[1] / "configs" / "corpus-source.schema.json").read_text(encoding="utf-8")
+	)
 	validate(metadata, source_schema)
 	return registry.register_source(**metadata)
 
 
 def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_corpus(
-	tmp_path, monkeypatch,
+	tmp_path,
+	monkeypatch,
 ):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="synthetic-test")
 	general_source = _register_source(registry)
@@ -63,10 +73,22 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	evidence_hash = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
 
 	documents = [
-		("contact.txt", "This synthetic educational passage explains how people learn through practice and reflection. Contact the test author at sample@example.org for a fictional demonstration."),
-		("wellbeing.txt", "This synthetic educational passage describes calm breathing and supportive routines. It is generated for testing only and contains no personal conversation or medical record."),
-		("language.txt", "This synthetic educational passage explains clear communication, active listening, and respectful discussion between people in everyday situations."),
-		("learning.txt", "This synthetic educational passage describes how curiosity, careful reading, and regular practice can support general language understanding."),
+		(
+			"contact.txt",
+			"This synthetic educational passage explains how people learn through practice and reflection. Contact the test author at sample@example.org for a fictional demonstration.",
+		),
+		(
+			"wellbeing.txt",
+			"This synthetic educational passage describes calm breathing and supportive routines. It is generated for testing only and contains no personal conversation or medical record.",
+		),
+		(
+			"language.txt",
+			"This synthetic educational passage explains clear communication, active listening, and respectful discussion between people in everyday situations.",
+		),
+		(
+			"learning.txt",
+			"This synthetic educational passage describes how curiosity, careful reading, and regular practice can support general language understanding.",
+		),
 	]
 	document_ids = []
 	for name, text in documents:
@@ -75,37 +97,64 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		document_id = registry.register_document(general_source, path)
 		document_ids.append(document_id)
 		registry.review_document(
-			document_id, status="approved", reviewer="synthetic-test-reviewer",
-			reviewed_at="2026-01-02", evidence_ref=str(evidence_path),
-			evidence_sha256=evidence_hash, details=_review_details())
+			document_id,
+			status="approved",
+			reviewer="synthetic-test-reviewer",
+			reviewed_at="2026-01-02",
+			evidence_ref=str(evidence_path),
+			evidence_sha256=evidence_hash,
+			details=_review_details(),
+		)
 
 	private_path = tmp_path / "private-narrative.txt"
 	private_path.write_text(
 		"This synthetic test sentence says I have been discussing a diagnosis with my therapist, "
-		"and must always remain outside the training corpus.", encoding="utf-8")
+		"and must always remain outside the training corpus.",
+		encoding="utf-8",
+	)
 	private_id = registry.register_document(general_source, private_path)
 	registry.review_document(
-		private_id, status="approved", reviewer="synthetic-test-reviewer", reviewed_at="2026-01-02",
-		evidence_ref=str(evidence_path), evidence_sha256=evidence_hash, details=_review_details())
+		private_id,
+		status="approved",
+		reviewer="synthetic-test-reviewer",
+		reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=evidence_hash,
+		details=_review_details(),
+	)
 
 	excluded_path = tmp_path / "composition-excluded.txt"
 	excluded_path.write_text(
 		"This synthetic educational collection item is omitted by the configured category composition limit.",
-		encoding="utf-8")
+		encoding="utf-8",
+	)
 	excluded_id = registry.register_document(excluded_source, excluded_path)
 	registry.review_document(
-		excluded_id, status="approved", reviewer="synthetic-test-reviewer", reviewed_at="2026-01-02",
-		evidence_ref=str(evidence_path), evidence_sha256=evidence_hash, details=_review_details())
+		excluded_id,
+		status="approved",
+		reviewer="synthetic-test-reviewer",
+		reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=evidence_hash,
+		details=_review_details(),
+	)
 
 	output = prepare_corpus(
-		registry.path, tmp_path / "prepared", tenant_id="synthetic-test",
-		dataset_name="synthetic-corpus", min_characters=50, vocab_size=64,
-		pii_action="redact", category_limits={"educational_material": 0})
+		registry.path,
+		tmp_path / "prepared",
+		tenant_id="synthetic-test",
+		dataset_name="synthetic-corpus",
+		min_characters=50,
+		vocab_size=64,
+		pii_action="redact",
+		category_limits={"educational_material": 0},
+	)
 
 	manifest = verify_prepared_dataset(output)
 	assert manifest["schema_version"] == 3
 	prepared_schema = json.loads(
-		(Path(__file__).parents[1] / "configs" / "prepared-dataset.schema.json").read_text(encoding="utf-8"))
+		(Path(__file__).parents[1] / "configs" / "prepared-dataset.schema.json").read_text(encoding="utf-8")
+	)
 	validate(manifest, prepared_schema)
 	assert manifest["counts"]["accepted_text_documents"] == 4
 	assert manifest["category_distribution"] == {"general_language": 4}
@@ -122,7 +171,8 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert any("[REDACTED_EMAIL]" in item["text"] for item in accepted)
 	assert all("sample@example.org" not in item["text"] for item in accepted)
 	document_schema = json.loads(
-		(Path(__file__).parents[1] / "configs" / "corpus-document.schema.json").read_text(encoding="utf-8"))
+		(Path(__file__).parents[1] / "configs" / "corpus-document.schema.json").read_text(encoding="utf-8")
+	)
 	for item in accepted:
 		validate(item, document_schema)
 	assert not list(output.rglob("contact.txt"))
@@ -134,9 +184,14 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert report["processing_configuration"]["pii_action"] == "redact"
 
 	quarantine_output = prepare_corpus(
-		registry.path, tmp_path / "prepared", tenant_id="synthetic-test",
-		dataset_name="synthetic-corpus", min_characters=50, vocab_size=64,
-		category_limits={"educational_material": 0})
+		registry.path,
+		tmp_path / "prepared",
+		tenant_id="synthetic-test",
+		dataset_name="synthetic-corpus",
+		min_characters=50,
+		vocab_size=64,
+		category_limits={"educational_material": 0},
+	)
 	quarantine_manifest = verify_prepared_dataset(quarantine_output)
 	assert quarantine_manifest["dataset_identity"] != manifest["dataset_identity"]
 	assert quarantine_manifest["counts"]["accepted_text_documents"] == 3
@@ -149,13 +204,17 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 
 	experiments_root = tmp_path / "tokenizer-experiments"
 	selected = train_tokenizer_experiments(
-		output, experiments_root, algorithms=("bpe", "unigram", "wordpiece"),
-		vocab_sizes=(64, 96), selected_algorithm="bpe", selected_vocab_size=64)
+		output,
+		experiments_root,
+		algorithms=("bpe", "unigram", "wordpiece"),
+		vocab_sizes=(64, 96),
+		selected_algorithm="bpe",
+		selected_vocab_size=64,
+	)
 	selected_metadata = validate_tokenizer_for_dataset(selected, output)
 	assert selected_metadata["dataset_identity"] == manifest["dataset_identity"]
 	assert selected_metadata["pretrained_assets_used"] is False
-	evaluation_report = json.loads(
-		(experiments_root / "evaluation_report.json").read_text(encoding="utf-8"))
+	evaluation_report = json.loads((experiments_root / "evaluation_report.json").read_text(encoding="utf-8"))
 	assert len(evaluation_report["candidates"]) == 6
 	assert evaluation_report["selected_candidate"]["algorithm"] == "bpe"
 	for algorithm in ("bpe", "unigram", "wordpiece"):
@@ -174,8 +233,15 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	wordpiece_dir = experiments_root / "candidates" / "wordpiece-vocab-64"
 	training_config = TrainingConfig(
 		model=ModelConfig(vocab_size=8, context_length=8, width=8, layers=1, heads=2, dropout=0),
-		steps=2, batch_size=1, accumulation=2, warmup_steps=1, validation_fraction=0.1,
-		eval_batches=1, log_every=1, save_every=1)
+		steps=2,
+		batch_size=1,
+		accumulation=2,
+		warmup_steps=1,
+		validation_fraction=0.1,
+		eval_batches=1,
+		log_every=1,
+		save_every=1,
+	)
 	training_output = tmp_path / "trained-with-wordpiece"
 	save_checkpoint = trainer_module._save_training_checkpoint
 
@@ -187,16 +253,36 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	with monkeypatch.context() as patch:
 		patch.setattr(trainer_module, "_save_training_checkpoint", interrupt_after_first_step)
 		with pytest.raises(RuntimeError, match="synthetic interruption"):
-			train(output, training_output, training_config, force_cpu=True, tokenizer_dir=wordpiece_dir)
-	train(output, training_output, training_config, resume=True, force_cpu=True,
-		  tokenizer_dir=wordpiece_dir)
+			train(
+				output,
+				training_output,
+				training_config,
+				force_cpu=True,
+				tokenizer_dir=wordpiece_dir,
+			)
+	train(
+		output,
+		training_output,
+		training_config,
+		resume=True,
+		force_cpu=True,
+		tokenizer_dir=wordpiece_dir,
+	)
 	assert (training_output / "tokenizer.model.json").is_file()
+	assert (training_output / "artifact.json").is_file()
+	assert (
+		validate_tokenizer_for_dataset(training_output, output)["tokenizer_version"]
+		== (
+			json.loads((training_output / "run_manifest.json").read_text(encoding="utf-8"))["tokenizer"][
+				"tokenizer_version"
+			]
+		)
+	)
 	assert load_tokenizer(training_output).metadata()["type"] == "wordpiece"
 	training_manifest = json.loads((training_output / "run_manifest.json").read_text(encoding="utf-8"))
 	assert training_manifest["test_split_used"] is False
 	assert training_manifest["training_window_count"] > 0
-	validation_report = json.loads(
-		(training_output / "validation_report.json").read_text(encoding="utf-8"))
+	validation_report = json.loads((training_output / "validation_report.json").read_text(encoding="utf-8"))
 	assert validation_report["final"] is True
 	assert validation_report["test_split_used"] is False
 	assert validation_report["perplexity"] >= 1
@@ -204,21 +290,14 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		json.loads(line)
 		for line in (training_output / "training_history.jsonl").read_text(encoding="utf-8").splitlines()
 	]
-	assert any(event["event"] == "training" and event["tokens_processed"] > 0
-			   for event in training_events)
+	assert any(event["event"] == "training" and event["tokens_processed"] > 0 for event in training_events)
 	checkpoint_events = [
 		json.loads(line)
-		for line in (training_output / "checkpoint_history.jsonl").read_text(
-			encoding="utf-8").splitlines()
+		for line in (training_output / "checkpoint_history.jsonl").read_text(encoding="utf-8").splitlines()
 	]
-	assert any(event["event"] == "checkpoint" and event["step"] == 2
-			   for event in checkpoint_events)
-	checkpoint = torch.load(
-		training_output / "checkpoint.pt", map_location="cpu", weights_only=False)
+	assert any(event["event"] == "checkpoint" and event["step"] == 2 for event in checkpoint_events)
+	checkpoint = torch.load(training_output / "checkpoint.pt", map_location="cpu", weights_only=False)
 	assert checkpoint["step"] == 2
 	assert checkpoint["optimizer"]["state"]
 	assert checkpoint["training_state"]["tokens_processed"] == 32
-	assert any(
-		event.get("event") == "training" and event.get("training_loss", 0) > 0
-		for event in training_events
-	)
+	assert any(event.get("event") == "training" and event.get("training_loss", 0) > 0 for event in training_events)

@@ -24,10 +24,13 @@ from .precision import create_grad_scaler, precision_settings
 
 
 def _identity(config: TrainingConfig, dataset_manifest: dict, tokenizer_metadata: dict) -> str:
-	payload = {"config": config.to_dict(), "dataset_version": dataset_manifest["dataset_version"],
-			   "dataset_identity": dataset_manifest["dataset_identity"],
-			   "dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
-			   "tokenizer": tokenizer_metadata}
+	payload = {
+		"config": config.to_dict(),
+		"dataset_version": dataset_manifest["dataset_version"],
+		"dataset_identity": dataset_manifest["dataset_identity"],
+		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
+		"tokenizer": tokenizer_metadata,
+	}
 	encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 	return hashlib.sha256(encoded).hexdigest()
 
@@ -37,7 +40,9 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
 	os.close(fd)
 	try:
 		Path(temporary_name).write_text(
-			json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+			json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n",
+			encoding="utf-8",
+		)
 		os.replace(temporary_name, path)
 	finally:
 		if os.path.exists(temporary_name):
@@ -100,13 +105,23 @@ def _device_memory_bytes(device: torch.device) -> int | None:
 	return torch.cuda.max_memory_allocated(device)
 
 
-def train(dataset_dir: Path, output: Path, config: TrainingConfig,
-		  resume: bool = False, force_cpu: bool = False,
-		  tokenizer_dir: Path | None = None) -> None:
+def train(
+	dataset_dir: Path,
+	output: Path,
+	config: TrainingConfig,
+	resume: bool = False,
+	force_cpu: bool = False,
+	tokenizer_dir: Path | None = None,
+) -> None:
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
 	prepared_validation_fraction = dataset_manifest["processing_configuration"]["validation_fraction"]
-	if not math.isclose(config.validation_fraction, prepared_validation_fraction, rel_tol=0, abs_tol=1e-12):
+	if not math.isclose(
+		config.validation_fraction,
+		prepared_validation_fraction,
+		rel_tol=0,
+		abs_tol=1e-12,
+	):
 		raise ValueError("Training config validation_fraction must match the prepared dataset split")
 
 	train_documents = read_split_documents(dataset_dir / "train.jsonl")
@@ -120,14 +135,12 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 	tokenizer = load_tokenizer(selected_tokenizer_dir)
 	config.model.vocab_size = tokenizer.vocab_size
 	train_data = CausalLanguageDataset(train_documents, tokenizer, config.model.context_length)
-	validation_data = CausalLanguageDataset(
-		validation_documents, tokenizer, config.model.context_length)
+	validation_data = CausalLanguageDataset(validation_documents, tokenizer, config.model.context_length)
 	if len(train_data) == 0:
 		raise ValueError("Training split has no documents longer than the configured context length")
 	if len(validation_data) == 0:
 		raise ValueError("Validation split has no documents longer than the configured context length")
-	steps_per_epoch = math.ceil(
-		len(train_data) / (config.batch_size * config.accumulation))
+	steps_per_epoch = math.ceil(len(train_data) / (config.batch_size * config.accumulation))
 	total_steps = config.steps if config.steps is not None else config.epochs * steps_per_epoch
 	validation_every = config.validation_every or config.log_every
 
@@ -145,8 +158,10 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
-		"config": config.to_dict(), "tokenizer": tokenizer_metadata,
-		"pamha_core_version": __version__, "total_steps": total_steps,
+		"config": config.to_dict(),
+		"tokenizer": tokenizer_metadata,
+		"pamha_core_version": __version__,
+		"total_steps": total_steps,
 		"steps_per_epoch": steps_per_epoch,
 		"training_window_count": len(train_data),
 		"validation_window_count": len(validation_data),
@@ -181,7 +196,14 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 	elapsed_before_resume = 0.0
 	if resume:
 		restored = load_checkpoint(
-			checkpoint_path, identity, model, optimizer, scaler, device, return_training_state=True)
+			checkpoint_path,
+			identity,
+			model,
+			optimizer,
+			scaler,
+			device,
+			return_training_state=True,
+		)
 		start_step, training_state = restored
 		tokens_processed = int(training_state.get("tokens_processed", 0))
 		elapsed_before_resume = float(training_state.get("elapsed_seconds", 0.0))
@@ -198,32 +220,72 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 		asset = selected_tokenizer_dir / name
 		if asset.is_file():
 			shutil.copy2(asset, output / name)
-	for name in ("tokenizer.vocab", "vocab.txt", "token_to_id.json", "tokenizer_config.json"):
+	for name in (
+		"tokenizer.vocab",
+		"vocab.txt",
+		"token_to_id.json",
+		"tokenizer_config.json",
+	):
 		asset = selected_tokenizer_dir / name
 		if asset.is_file():
 			shutil.copy2(asset, output / name)
+	artifact_manifest = selected_tokenizer_dir / "artifact.json"
+	if artifact_manifest.is_file():
+		artifact = json.loads(artifact_manifest.read_text(encoding="utf-8"))
+		source_root = selected_tokenizer_dir.resolve()
+		output_root = output.resolve()
+		for relative in artifact.get("files", {}):
+			relative_path = Path(relative)
+			source = (source_root / relative_path).resolve()
+			destination = (output_root / relative_path).resolve()
+			if not source.is_relative_to(source_root) or not source.is_file():
+				raise ValueError(f"Missing or unsafe tokenizer artifact file: {relative}")
+			if not destination.is_relative_to(output_root):
+				raise ValueError(f"Unsafe tokenizer output path: {relative}")
+			destination.parent.mkdir(parents=True, exist_ok=True)
+			if not destination.is_file():
+				shutil.copy2(source, destination)
+		shutil.copy2(artifact_manifest, output / artifact_manifest.name)
 	shutil.copy2(dataset_dir / "dataset_manifest.json", output / "dataset_manifest.json")
 	_write_json(output / "run_manifest.json", run_manifest)
 	history_path = output / "training_history.jsonl"
 	checkpoint_history_path = output / "checkpoint_history.jsonl"
 	if not resume:
 		initial_validation = _evaluate_documents(
-			model, validation_data, config.batch_size, config.eval_batches, device, seed)
+			model, validation_data, config.batch_size, config.eval_batches, device, seed
+		)
 		initial_validation.update({"event": "validation", "step": 0, "timestamp": time.time()})
 		_append_jsonl(history_path, initial_validation)
-		_write_json(output / "validation_report.json", {
-			**initial_validation, "dataset_version": dataset_manifest["dataset_version"],
-			"final": False, "test_split_used": False,
-		})
+		_write_json(
+			output / "validation_report.json",
+			{
+				**initial_validation,
+				"dataset_version": dataset_manifest["dataset_version"],
+				"final": False,
+				"test_split_used": False,
+			},
+		)
 		if device.type == "cuda":
 			torch.cuda.reset_peak_memory_stats(device)
 		_save_training_checkpoint(
-			checkpoint_path, model, optimizer, scaler, 0, identity, run_manifest, seed,
-			tokens_processed, elapsed_before_resume, checkpoint_history_path)
+			checkpoint_path,
+			model,
+			optimizer,
+			scaler,
+			0,
+			identity,
+			run_manifest,
+			seed,
+			tokens_processed,
+			elapsed_before_resume,
+			checkpoint_history_path,
+		)
 
-	print(f"device={device} parameters={sum(p.numel() for p in model.parameters()):,} "
-		  f"precision={config.precision} train_windows={len(train_data):,} "
-		  f"validation_windows={len(validation_data):,} steps={total_steps:,}")
+	print(
+		f"device={device} parameters={sum(p.numel() for p in model.parameters()):,} "
+		f"precision={config.precision} train_windows={len(train_data):,} "
+		f"validation_windows={len(validation_data):,} steps={total_steps:,}"
+	)
 	start_time = time.monotonic()
 	model.train()
 	for step in range(start_step + 1, total_steps + 1):
@@ -234,16 +296,14 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 		microbatch_losses = []
 		for _ in range(config.accumulation):
 			inputs, targets = train_data.batch(config.batch_size, device)
-			with torch.autocast(device_type=device.type, dtype=autocast_dtype,
-							enabled=autocast_enabled):
+			with torch.autocast(device_type=device.type, dtype=autocast_dtype, enabled=autocast_enabled):
 				_, loss = model(inputs, targets)
 				if loss is None:
 					raise RuntimeError("Model did not return loss for training targets")
 				microbatch_losses.append(loss.detach().item())
 				scaler.scale(loss / config.accumulation).backward()
 		scaler.unscale_(optimizer)
-		gradient_norm = torch.nn.utils.clip_grad_norm_(
-			model.parameters(), config.gradient_clip_norm).item()
+		gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config.gradient_clip_norm).item()
 		scaler.step(optimizer)
 		scaler.update()
 		step_tokens = config.batch_size * config.accumulation * config.model.context_length
@@ -254,31 +314,67 @@ def train(dataset_dir: Path, output: Path, config: TrainingConfig,
 		should_validate = step % validation_every == 0 or step == total_steps
 		if should_validate:
 			validation_metrics = _evaluate_documents(
-				model, validation_data, config.batch_size, config.eval_batches, device, seed)
+				model,
+				validation_data,
+				config.batch_size,
+				config.eval_batches,
+				device,
+				seed,
+			)
 			validation_record = {
-				**validation_metrics, "event": "validation", "step": step,
-				"epoch": epoch, "timestamp": time.time(), "tokens_processed": tokens_processed,
-				"duration_seconds": elapsed, "gpu_memory_bytes": _device_memory_bytes(device),
+				**validation_metrics,
+				"event": "validation",
+				"step": step,
+				"epoch": epoch,
+				"timestamp": time.time(),
+				"tokens_processed": tokens_processed,
+				"duration_seconds": elapsed,
+				"gpu_memory_bytes": _device_memory_bytes(device),
 			}
 			_append_jsonl(history_path, validation_record)
-			_write_json(output / "validation_report.json", {
-				**validation_record, "dataset_version": dataset_manifest["dataset_version"],
-				"final": step == total_steps, "test_split_used": False,
-			})
+			_write_json(
+				output / "validation_report.json",
+				{
+					**validation_record,
+					"dataset_version": dataset_manifest["dataset_version"],
+					"final": step == total_steps,
+					"test_split_used": False,
+				},
+			)
 		if step % config.log_every == 0 or step == 1 or step == total_steps:
-			_append_jsonl(history_path, {
-				"event": "training", "step": step, "epoch": epoch,
-				"training_loss": sum(microbatch_losses) / len(microbatch_losses),
-				"learning_rate": learning_rate, "gradient_norm": gradient_norm,
-				"tokens_processed": tokens_processed, "duration_seconds": elapsed,
-				"gpu_memory_bytes": _device_memory_bytes(device), "timestamp": time.time(),
-			})
+			_append_jsonl(
+				history_path,
+				{
+					"event": "training",
+					"step": step,
+					"epoch": epoch,
+					"training_loss": sum(microbatch_losses) / len(microbatch_losses),
+					"learning_rate": learning_rate,
+					"gradient_norm": gradient_norm,
+					"tokens_processed": tokens_processed,
+					"duration_seconds": elapsed,
+					"gpu_memory_bytes": _device_memory_bytes(device),
+					"timestamp": time.time(),
+				},
+			)
 		if step % config.save_every == 0 or step == total_steps:
 			_save_training_checkpoint(
-				checkpoint_path, model, optimizer, scaler, step, identity, run_manifest, seed,
-				tokens_processed, elapsed, checkpoint_history_path)
-	print(f"Finished through step {total_steps} in "
-		  f"{elapsed_before_resume + time.monotonic() - start_time:.1f}s; checkpoint: {checkpoint_path}")
+				checkpoint_path,
+				model,
+				optimizer,
+				scaler,
+				step,
+				identity,
+				run_manifest,
+				seed,
+				tokens_processed,
+				elapsed,
+				checkpoint_history_path,
+			)
+	print(
+		f"Finished through step {total_steps} in "
+		f"{elapsed_before_resume + time.monotonic() - start_time:.1f}s; checkpoint: {checkpoint_path}"
+	)
 
 
 def _save_training_checkpoint(
@@ -295,14 +391,27 @@ def _save_training_checkpoint(
 	history_path: Path,
 ) -> None:
 	save_checkpoint(
-		path, model, optimizer, scaler, step, identity, run_manifest, seed,
+		path,
+		model,
+		optimizer,
+		scaler,
+		step,
+		identity,
+		run_manifest,
+		seed,
 		training_state={
 			"tokens_processed": tokens_processed,
 			"elapsed_seconds": elapsed_seconds,
 		},
 	)
-	_append_jsonl(history_path, {
-		"event": "checkpoint", "step": step, "path": str(path),
-		"timestamp": time.time(), "tokens_processed": tokens_processed,
-		"duration_seconds": elapsed_seconds,
-	})
+	_append_jsonl(
+		history_path,
+		{
+			"event": "checkpoint",
+			"step": step,
+			"path": str(path),
+			"timestamp": time.time(),
+			"tokens_processed": tokens_processed,
+			"duration_seconds": elapsed_seconds,
+		},
+	)
