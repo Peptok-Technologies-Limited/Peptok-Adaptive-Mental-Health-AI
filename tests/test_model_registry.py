@@ -15,7 +15,8 @@ from pamha_core.inference import (
 from pamha_core.inference.manifest import validate_manifest
 from pamha_core.model import PAMHACore
 from pamha_core.tokenizer import ByteTokenizer
-from pamha_core.training.checkpoint import capture_rng_state
+from pamha_core.training.checkpoint import capture_rng_state, save_checkpoint
+from pamha_core.training.precision import create_grad_scaler
 
 
 def _sha256(path: Path) -> str:
@@ -311,3 +312,20 @@ def test_training_checkpoint_export_requires_explicit_trust(tmp_path):
 	assert exported["checkpoint_checksum"] == _sha256(exported["checkpoint_path"])
 	with pytest.raises(FileExistsError):
 		export_training_checkpoint(training_path, tmp_path / "safe.pt", trusted_source=True)
+
+	version_two_path = tmp_path / "checkpoint-v2.pt"
+	save_checkpoint(
+		version_two_path,
+		model,
+		torch.optim.AdamW(model.parameters(), lr=1e-3),
+		create_grad_scaler(enabled=False),
+		2,
+		"synthetic",
+		{},
+		42,
+	)
+	exported_v2 = export_training_checkpoint(
+		version_two_path, tmp_path / "safe-v2.pt", trusted_source=True,
+	)
+	state_v2 = torch.load(exported_v2["checkpoint_path"], map_location="cpu", weights_only=True)
+	assert set(state_v2) == set(model.state_dict())

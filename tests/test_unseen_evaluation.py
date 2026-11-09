@@ -207,6 +207,7 @@ def test_unseen_evaluator_writes_reports_and_scores_test_split_only(
     }
     torch.save(
         {
+            "format_version": 1,
             "model": model.state_dict(),
             "config": model.config.__dict__,
             "run_manifest": run_manifest,

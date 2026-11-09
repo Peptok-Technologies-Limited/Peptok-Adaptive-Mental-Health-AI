@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 import pytest
-import torch
 from jsonschema import validate
 
 import pamha_core.training.trainer as trainer_module
@@ -14,9 +13,11 @@ from pamha_core.data import (
 	prepare_corpus,
 	verify_prepared_dataset,
 )
+from pamha_core.evaluation import evaluate_unseen_corpus
 from pamha_core.tokenizer import load_tokenizer, train_tokenizer_experiments
 from pamha_core.tokenizer.training import validate_tokenizer_for_dataset
 from pamha_core.training import train
+from pamha_core.training.checkpoint import load_checkpoint_payload
 
 
 def _review_details():
@@ -242,6 +243,11 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		log_every=1,
 		save_every=1,
 	)
+	monkeypatch.setattr(
+		TrainingConfig,
+		"validate_model_parameter_count",
+		lambda config: config.model.trainable_parameter_count,
+	)
 	training_output = tmp_path / "trained-with-wordpiece"
 	save_checkpoint = trainer_module._save_training_checkpoint
 
@@ -260,6 +266,10 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 				force_cpu=True,
 				tokenizer_dir=wordpiece_dir,
 			)
+	interrupted_checkpoint = load_checkpoint_payload(training_output / "checkpoint.pt")
+	assert interrupted_checkpoint["step"] == 1
+	assert interrupted_checkpoint["scheduler"]["completed_steps"] == 1
+	assert interrupted_checkpoint["training_state"]["tokens_processed"] == 16
 	train(
 		output,
 		training_output,
@@ -296,8 +306,37 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		for line in (training_output / "checkpoint_history.jsonl").read_text(encoding="utf-8").splitlines()
 	]
 	assert any(event["event"] == "checkpoint" and event["step"] == 2 for event in checkpoint_events)
-	checkpoint = torch.load(training_output / "checkpoint.pt", map_location="cpu", weights_only=False)
+	checkpoint = load_checkpoint_payload(training_output / "checkpoint.pt")
 	assert checkpoint["step"] == 2
+	assert checkpoint["epoch"] > 0
+	assert checkpoint["dataset_version"] == manifest["dataset_version"]
+	assert checkpoint["scheduler"]["completed_steps"] == 2
+	assert checkpoint["tokenizer"]["version"]
+	assert checkpoint["tokenizer"]["location"] == "."
+	assert checkpoint["training_configuration"]["steps"] == 2
+	assert checkpoint["software_versions"]["pytorch"]
 	assert checkpoint["optimizer"]["state"]
 	assert checkpoint["training_state"]["tokens_processed"] == 32
 	assert any(event.get("event") == "training" and event.get("training_loss", 0) > 0 for event in training_events)
+	checkpoint_index = json.loads(
+		(training_output / "checkpoint_index.json").read_text(encoding="utf-8")
+	)
+	assert checkpoint_index["latest"]["step"] == checkpoint_index["final"]["step"] == 2
+	assert checkpoint_index["best"]["path"] == "checkpoint-best.pt"
+	assert [item["step"] for item in checkpoint_index["periodic"]] == [1, 2]
+
+	bundled_training_output = tmp_path / "trained-with-prepared-tokenizer"
+	train(output, bundled_training_output, training_config, force_cpu=True)
+	bundled_metadata = validate_tokenizer_for_dataset(bundled_training_output, output)
+	bundled_run_manifest = json.loads(
+		(bundled_training_output / "run_manifest.json").read_text(encoding="utf-8")
+	)
+	assert bundled_metadata == bundled_run_manifest["tokenizer"]
+	assert bundled_metadata["type"] == "sentencepiece"
+	assert not (bundled_training_output / "artifact.json").exists()
+	evaluation = evaluate_unseen_corpus(
+		output,
+		bundled_training_output,
+		tmp_path / "bundled-tokenizer-evaluation",
+	)
+	assert evaluation["model"]["tokenizer"]["artifact_manifest_sha256"] is None

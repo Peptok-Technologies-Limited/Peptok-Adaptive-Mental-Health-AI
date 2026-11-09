@@ -337,9 +337,9 @@ def train_tokenizer_experiments(
 	output_dir: Path,
 	*,
 	algorithms: Sequence[str] = ("bpe", "unigram", "wordpiece"),
-	vocab_sizes: Sequence[int] = (8000, 16000, 32000),
+	vocab_sizes: Sequence[int] = (16000, 21255, 32000),
 	selected_algorithm: str = "bpe",
-	selected_vocab_size: int = 8000,
+	selected_vocab_size: int = 21255,
 	character_coverage: float = 0.9995,
 ) -> Path:
 	"""Train and evaluate local tokenizer candidates from a verified corpus train split."""
@@ -407,14 +407,21 @@ def train_tokenizer_experiments(
 
 
 def validate_tokenizer_for_dataset(tokenizer_dir: Path, dataset_dir: Path) -> dict[str, Any]:
-	"""Verify a standalone tokenizer's provenance matches the prepared training split."""
+	"""Verify tokenizer provenance against the prepared training split."""
 	from ..data.preparation import verify_prepared_dataset
 
 	dataset_dir = dataset_dir.resolve(strict=True)
 	manifest = verify_prepared_dataset(dataset_dir)
 	tokenizer_dir = tokenizer_dir.resolve(strict=True)
 	tokenizer_metadata = json.loads((tokenizer_dir / "tokenizer.json").read_text(encoding="utf-8"))
-	artifact_manifest = json.loads((tokenizer_dir / "artifact.json").read_text(encoding="utf-8"))
+	if not isinstance(tokenizer_metadata, dict):
+		raise TypeError("Tokenizer metadata must be a JSON object")
+	artifact_path = tokenizer_dir / "artifact.json"
+	if not artifact_path.is_file():
+		return _validate_prepared_tokenizer_copy(
+			tokenizer_dir, dataset_dir, manifest, tokenizer_metadata
+		)
+	artifact_manifest = json.loads(artifact_path.read_text(encoding="utf-8"))
 	if artifact_manifest.get("tokenizer_version") != tokenizer_metadata.get("tokenizer_version"):
 		raise ValueError("Tokenizer artifact and tokenizer metadata versions do not match")
 	if artifact_manifest.get("algorithm") != tokenizer_metadata.get("algorithm"):
@@ -446,4 +453,41 @@ def validate_tokenizer_for_dataset(tokenizer_dir: Path, dataset_dir: Path) -> di
 			raise ValueError(f"Missing or unsafe tokenizer artifact file: {relative}")
 		if _sha256_file(path) != expected_hash:
 			raise ValueError(f"Tokenizer artifact checksum mismatch: {relative}")
+	return tokenizer_metadata
+
+
+def _validate_prepared_tokenizer_copy(
+	tokenizer_dir: Path,
+	dataset_dir: Path,
+	manifest: dict[str, Any],
+	tokenizer_metadata: dict[str, Any],
+) -> dict[str, Any]:
+	"""Validate the corpus-bundled tokenizer copied into a training output."""
+	prepared_manifest_path = dataset_dir / "dataset_manifest.json"
+	copied_manifest_path = tokenizer_dir / "dataset_manifest.json"
+	if not copied_manifest_path.is_file() or (
+		_sha256_file(copied_manifest_path) != _sha256_file(prepared_manifest_path)
+	):
+		raise ValueError("Bundled tokenizer is missing its matching prepared-dataset manifest")
+
+	prepared_tokenizer = manifest.get("tokenizer", {})
+	if any(prepared_tokenizer.get(key) != value for key, value in tokenizer_metadata.items()):
+		raise ValueError("Bundled tokenizer metadata does not match the prepared dataset")
+	if tokenizer_metadata.get("type") != "sentencepiece":
+		raise ValueError("Only the prepared SentencePiece tokenizer can omit an artifact manifest")
+
+	for relative in ("tokenizer.json", "tokenizer.model"):
+		expected_hash = manifest.get("file_sha256", {}).get(f"tokenizer/{relative}")
+		path = tokenizer_dir / relative
+		if not isinstance(expected_hash, str) or not path.is_file():
+			raise ValueError(f"Prepared dataset is missing its bundled tokenizer checksum: {relative}")
+		if _sha256_file(path) != expected_hash:
+			raise ValueError(f"Bundled tokenizer checksum does not match the prepared dataset: {relative}")
+
+	for field, expected in (
+		("dataset_version", manifest.get("dataset_version")),
+		("training_corpus_sha256", manifest.get("file_sha256", {}).get("train.jsonl")),
+	):
+		if tokenizer_metadata.get(field) != expected:
+			raise ValueError(f"Bundled tokenizer {field} does not match the prepared dataset")
 	return tokenizer_metadata

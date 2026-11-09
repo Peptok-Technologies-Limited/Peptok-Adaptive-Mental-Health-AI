@@ -29,6 +29,7 @@ from ..data.preparation import verify_prepared_dataset
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
 from ..tokenizer.training import validate_tokenizer_for_dataset
+from ..training.checkpoint import load_checkpoint_payload
 
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 _QUALITATIVE_PROMPTS = (
@@ -481,8 +482,8 @@ def _load_checkpoint(
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Training checkpoint not found: {checkpoint_path}")
     try:
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    except (OSError, RuntimeError, ValueError, EOFError) as exc:
+        checkpoint = load_checkpoint_payload(checkpoint_path)
+    except (OSError, RuntimeError, ValueError, EOFError, TypeError) as exc:
         raise ValueError(
             f"Could not safely load checkpoint with weights_only=True: {exc}"
         ) from exc
@@ -943,7 +944,11 @@ def evaluate_unseen_corpus(
                 **tokenizer_metadata,
                 "dataset_version": manifest["dataset_version"],
                 "metadata_sha256": _sha256_file(model_dir / "tokenizer.json"),
-                "artifact_manifest_sha256": _sha256_file(model_dir / "artifact.json"),
+                "artifact_manifest_sha256": (
+                    _sha256_file(model_dir / "artifact.json")
+                    if (model_dir / "artifact.json").is_file()
+                    else None
+                ),
             },
             "test_split_used_during_training": run_manifest.get("test_split_used"),
             "training_configuration": run_manifest.get("config"),

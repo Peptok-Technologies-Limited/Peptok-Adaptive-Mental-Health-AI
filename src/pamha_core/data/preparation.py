@@ -155,7 +155,7 @@ def _permission_value(value: int | None) -> bool | None:
 
 def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, dataset_name: str,
 				   seed: int = 42, validation_fraction: float = 0.1, test_fraction: float = 0.1,
-				   vocab_size: int = 8000, min_characters: int = 80,
+				   vocab_size: int = 21255, min_characters: int = 80,
 				   near_duplicate_threshold: float = 0.9, dataset_version: str | None = None,
 				   category_limits: dict[str, int] | None = None,
 				   pii_action: str = "quarantine") -> Path:

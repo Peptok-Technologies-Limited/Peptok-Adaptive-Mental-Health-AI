@@ -25,10 +25,10 @@ python -m pip install -e ".[tokenizer]"
 python train_tokenizer.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --output data/tokenizers/pamha-core-corpus-v1
 ```
 
-The default [experiment config](../configs/tokenizer-training.json) evaluates BPE, Unigram, and WordPiece at 8k, 16k, and 32k requested vocabulary sizes. It selects BPE/8k as an explicit initial candidate, not an automatic winner. Override the comparison grid only when needed:
+The default [experiment config](../configs/tokenizer-training.json) evaluates BPE, Unigram, and WordPiece at 16k, 21,255, and 32k requested vocabulary sizes. It selects BPE/21,255 to match the configured 500M default model; this is an initial candidate, not an evidence-based tokenizer winner. Override the comparison grid only when needed:
 
 ```powershell
-python train_tokenizer.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --output data/tokenizers/experiment-v2 --algorithms bpe unigram wordpiece --vocab-sizes 8000 16000 32000 --selected-algorithm unigram --selected-vocab-size 16000
+python train_tokenizer.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --output data/tokenizers/experiment-v2 --algorithms bpe unigram wordpiece --vocab-sizes 16000 21255 32000 --selected-algorithm unigram --selected-vocab-size 21255
 ```
 
 The command refuses an existing output path. `selected/` is the independently stored artifact for model training; `candidates/<algorithm>-vocab-<size>/` contains each candidate. The top-level `evaluation_report.json` contains the complete comparison. Each candidate contains:
@@ -71,7 +71,7 @@ To train a model with the standalone tokenizer, use the same verified corpus ver
 python train.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --tokenizer-dir data/tokenizers/pamha-core-corpus-v1/selected --config configs/default.json --output checkpoints/pamha-core-run
 ```
 
-Training verifies that the tokenizer's dataset identity and training-split checksum exactly match the corpus. Model vocabulary size is set from the loaded tokenizer; tokenizer assets and metadata are copied into the training run for inference compatibility. The inference registry loader supports SentencePiece BPE/Unigram and WordPiece artifacts and verifies the declared special IDs and checksums.
+Training verifies that the tokenizer's dataset identity and training-split checksum exactly match the corpus. Model vocabulary size is set from the loaded tokenizer, then the configured 500M minimum is enforced before model construction; an actual vocabulary too small to meet the floor causes training to stop explicitly. Tokenizer assets and metadata are copied into the training run for inference compatibility. The inference registry loader supports SentencePiece BPE/Unigram and WordPiece artifacts and verifies the declared special IDs and checksums.
 
 ## Validation and release boundary
 

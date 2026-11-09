@@ -12,6 +12,7 @@ from torch import nn
 from ..configs import ModelConfig
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
+from ..training.checkpoint import CHECKPOINT_FORMAT_VERSION, load_checkpoint_payload
 from .manifest import CHECKPOINT_FORMAT
 from .registry import ModelRegistry
 from .storage import ArtifactStore, sha256_file
@@ -89,12 +90,13 @@ def export_training_checkpoint(
 	*,
 	trusted_source: bool = False,
 ) -> dict[str, Any]:
-	"""Export weights from a trusted v1 training checkpoint to a weights-only artifact.
+	"""Export weights from a trusted training checkpoint to a weights-only artifact.
 
 	The training checkpoint is a pickle-based resume file. The explicit trust
 	acknowledgement is required to confirm the source is an approved training
-	artifact. Both conversion and registry loading use PyTorch's restricted
-	weights-only unpickler.
+	artifact. Version-2 integrity metadata is checked before conversion. Both
+	conversion and registry loading use PyTorch's restricted weights-only
+	unpickler.
 	"""
 	if not trusted_source:
 		raise ValueError(
@@ -108,11 +110,14 @@ def export_training_checkpoint(
 	if destination.exists():
 		raise FileExistsError(f"Refusing to overwrite inference artifact: {destination}")
 	try:
-		checkpoint = torch.load(source, map_location="cpu", weights_only=True)
-	except (OSError, RuntimeError, ValueError, EOFError) as exc:
+		checkpoint = load_checkpoint_payload(source)
+	except (OSError, RuntimeError, ValueError, EOFError, TypeError) as exc:
 		raise ValueError(f"Could not read trusted training checkpoint: {exc}") from exc
-	if not isinstance(checkpoint, dict) or checkpoint.get("format_version") != 1:
-		raise ValueError("Unsupported training checkpoint format; expected format_version 1")
+	if checkpoint.get("format_version") not in (1, CHECKPOINT_FORMAT_VERSION):
+		raise ValueError(
+			"Unsupported training checkpoint format; expected format_version 1 or "
+			f"{CHECKPOINT_FORMAT_VERSION}"
+		)
 	state_dict = checkpoint.get("model")
 	if not isinstance(state_dict, dict) or not state_dict:
 		raise ValueError("Training checkpoint has no model state dictionary")

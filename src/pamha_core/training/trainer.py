@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
 import math
 import os
+import platform
 import random
 import shutil
 import tempfile
@@ -18,7 +20,7 @@ from ..configs import TrainingConfig
 from ..data.preparation import verify_prepared_dataset
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
-from .checkpoint import load_checkpoint, save_checkpoint
+from .checkpoint import CheckpointManager, load_checkpoint, save_checkpoint
 from .data import CausalLanguageDataset, read_split_documents
 from .precision import create_grad_scaler, precision_settings
 
@@ -89,20 +91,108 @@ def _evaluate_documents(
 		model.train(was_training)
 
 
-def _learning_rate(config: TrainingConfig, step: int, total_steps: int) -> float:
-	if config.warmup_steps and step <= config.warmup_steps:
-		return config.lr * step / config.warmup_steps
-	if config.lr_schedule == "constant":
-		return config.lr
-	decay_steps = max(1, total_steps - config.warmup_steps)
-	progress = min(1.0, max(0.0, (step - config.warmup_steps) / decay_steps))
-	return config.lr * 0.5 * (1 + math.cos(math.pi * progress))
-
-
 def _device_memory_bytes(device: torch.device) -> int | None:
 	if device.type != "cuda":
 		return None
 	return torch.cuda.max_memory_allocated(device)
+
+
+class TrainingScheduler:
+	def __init__(self, optimizer: torch.optim.Optimizer, config: TrainingConfig, total_steps: int):
+		self.optimizer = optimizer
+		self.schedule = config.lr_schedule
+		self.base_lr = config.lr
+		self.warmup_steps = config.warmup_steps
+		self.total_steps = total_steps
+		self.completed_steps = 0
+		self.last_lr = config.lr
+
+	def step(self, step: int) -> float:
+		if step < 0 or step > self.total_steps:
+			raise ValueError("Scheduler step is outside the configured training range")
+		lr = _learning_rate_config(
+			self.base_lr, self.schedule, self.warmup_steps, step, self.total_steps
+		)
+		for group in self.optimizer.param_groups:
+			group["lr"] = lr
+		self.completed_steps = step
+		self.last_lr = lr
+		return lr
+
+	def state_dict(self) -> dict[str, Any]:
+		return {
+			"schedule": self.schedule,
+			"base_lr": self.base_lr,
+			"warmup_steps": self.warmup_steps,
+			"total_steps": self.total_steps,
+			"completed_steps": self.completed_steps,
+			"last_lr": self.last_lr,
+		}
+
+	def load_state_dict(self, state: dict[str, Any]) -> None:
+		for key in ("schedule", "base_lr", "warmup_steps", "total_steps"):
+			if state.get(key) != getattr(self, key):
+				raise ValueError(f"Checkpoint scheduler {key} does not match this run")
+		completed_steps = state.get("completed_steps")
+		last_lr = state.get("last_lr")
+		if not isinstance(completed_steps, int) or not 0 <= completed_steps <= self.total_steps:
+			raise ValueError("Checkpoint scheduler progress is invalid")
+		if not isinstance(last_lr, (int, float)) or not math.isfinite(last_lr) or last_lr < 0:
+			raise ValueError("Checkpoint scheduler learning rate is invalid")
+		self.completed_steps = completed_steps
+		self.last_lr = float(last_lr)
+		for group in self.optimizer.param_groups:
+			group["lr"] = self.last_lr
+
+
+def _learning_rate_config(
+	base_lr: float, schedule: str, warmup_steps: int, step: int, total_steps: int,
+) -> float:
+	if warmup_steps and step <= warmup_steps:
+		return base_lr * step / warmup_steps
+	if schedule == "constant":
+		return base_lr
+	decay_steps = max(1, total_steps - warmup_steps)
+	progress = min(1.0, max(0.0, (step - warmup_steps) / decay_steps))
+	return base_lr * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def _tokenizer_checkpoint_metadata(directory: Path, metadata: dict[str, Any]) -> dict[str, Any]:
+	assets = ["tokenizer.json", "tokenizer.model", "tokenizer.model.json"]
+	artifact_path = directory / "artifact.json"
+	if artifact_path.is_file():
+		artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+		assets.extend(artifact.get("files", {}))
+		assets.append("artifact.json")
+	files = {
+		relative: hashlib.sha256((directory / relative).read_bytes()).hexdigest()
+		for relative in sorted(set(assets))
+		if (directory / relative).is_file()
+	}
+	if not files or "tokenizer.json" not in files:
+		raise ValueError("Training output is missing tokenizer assets required by its checkpoint")
+	version_payload = json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
+	version = metadata.get("tokenizer_version") or hashlib.sha256(version_payload).hexdigest()
+	return {
+		"version": version,
+		"location": ".",
+		"metadata": metadata,
+		"files": files,
+	}
+
+
+def _software_versions() -> dict[str, str]:
+	versions = {
+		"python": platform.python_version(),
+		"pytorch": str(torch.__version__),
+		"pamha_core": __version__,
+	}
+	for distribution in ("sentencepiece", "tokenizers"):
+		try:
+			versions[distribution] = importlib.metadata.version(distribution)
+		except importlib.metadata.PackageNotFoundError:
+			continue
+	return versions
 
 
 def train(
@@ -134,6 +224,7 @@ def train(
 		tokenizer_metadata = validate_tokenizer_for_dataset(selected_tokenizer_dir, dataset_dir)
 	tokenizer = load_tokenizer(selected_tokenizer_dir)
 	config.model.vocab_size = tokenizer.vocab_size
+	config.validate_model_parameter_count()
 	train_data = CausalLanguageDataset(train_documents, tokenizer, config.model.context_length)
 	validation_data = CausalLanguageDataset(validation_documents, tokenizer, config.model.context_length)
 	if len(train_data) == 0:
@@ -154,11 +245,14 @@ def train(
 	model = PAMHACore(config.model).to(device)
 	optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
 	scaler = create_grad_scaler(enabled=scaler_enabled)
+	scheduler = TrainingScheduler(optimizer, config, total_steps)
+	software_versions = _software_versions()
 	run_manifest = {
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
 		"config": config.to_dict(),
+		"trainable_parameter_count": config.model.trainable_parameter_count,
 		"tokenizer": tokenizer_metadata,
 		"pamha_core_version": __version__,
 		"total_steps": total_steps,
@@ -178,9 +272,13 @@ def train(
 	run_manifest["identity"] = identity
 	output = output.resolve()
 	checkpoint_path = output / "checkpoint.pt"
+	checkpoint_manager = CheckpointManager(output)
 	if resume:
 		if not checkpoint_path.is_file():
 			raise FileNotFoundError(f"Cannot resume; checkpoint not found: {checkpoint_path}")
+		if checkpoint_manager.index.get("latest") is not None:
+			if checkpoint_manager.resolve("latest") != checkpoint_path:
+				raise ValueError("Checkpoint manager latest role does not point to checkpoint.pt")
 		manifest_path = output / "run_manifest.json"
 		if not manifest_path.is_file():
 			raise FileNotFoundError(f"Cannot resume; run manifest not found: {manifest_path}")
@@ -194,6 +292,7 @@ def train(
 	start_step = 0
 	tokens_processed = 0
 	elapsed_before_resume = 0.0
+	best_validation_loss = math.inf
 	if resume:
 		restored = load_checkpoint(
 			checkpoint_path,
@@ -202,11 +301,13 @@ def train(
 			optimizer,
 			scaler,
 			device,
+			scheduler=scheduler,
 			return_training_state=True,
 		)
 		start_step, training_state = restored
 		tokens_processed = int(training_state.get("tokens_processed", 0))
 		elapsed_before_resume = float(training_state.get("elapsed_seconds", 0.0))
+		best_validation_loss = float(training_state.get("best_validation_loss", math.inf))
 		if start_step >= total_steps:
 			print(f"Checkpoint already reached configured step {start_step}.")
 			return
@@ -247,6 +348,7 @@ def train(
 				shutil.copy2(source, destination)
 		shutil.copy2(artifact_manifest, output / artifact_manifest.name)
 	shutil.copy2(dataset_dir / "dataset_manifest.json", output / "dataset_manifest.json")
+	tokenizer_checkpoint = _tokenizer_checkpoint_metadata(output, tokenizer_metadata)
 	_write_json(output / "run_manifest.json", run_manifest)
 	history_path = output / "training_history.jsonl"
 	checkpoint_history_path = output / "checkpoint_history.jsonl"
@@ -254,6 +356,7 @@ def train(
 		initial_validation = _evaluate_documents(
 			model, validation_data, config.batch_size, config.eval_batches, device, seed
 		)
+		best_validation_loss = float(initial_validation["loss"])
 		initial_validation.update({"event": "validation", "step": 0, "timestamp": time.time()})
 		_append_jsonl(history_path, initial_validation)
 		_write_json(
@@ -279,6 +382,15 @@ def train(
 			tokens_processed,
 			elapsed_before_resume,
 			checkpoint_history_path,
+			checkpoint_manager=checkpoint_manager,
+			scheduler_state=scheduler.state_dict(),
+			epoch=0,
+			dataset_version=dataset_manifest["dataset_version"],
+			tokenizer=tokenizer_checkpoint,
+			training_configuration=config.to_dict(),
+			software_versions=software_versions,
+			best_validation_loss=best_validation_loss,
+			validation_loss=best_validation_loss,
 		)
 
 	print(
@@ -289,9 +401,7 @@ def train(
 	start_time = time.monotonic()
 	model.train()
 	for step in range(start_step + 1, total_steps + 1):
-		learning_rate = _learning_rate(config, step, total_steps)
-		for group in optimizer.param_groups:
-			group["lr"] = learning_rate
+		learning_rate = scheduler.step(step)
 		optimizer.zero_grad(set_to_none=True)
 		microbatch_losses = []
 		for _ in range(config.accumulation):
@@ -312,6 +422,7 @@ def train(
 		epoch = step / steps_per_epoch
 
 		should_validate = step % validation_every == 0 or step == total_steps
+		improved_validation = False
 		if should_validate:
 			validation_metrics = _evaluate_documents(
 				model,
@@ -332,6 +443,9 @@ def train(
 				"gpu_memory_bytes": _device_memory_bytes(device),
 			}
 			_append_jsonl(history_path, validation_record)
+			if validation_record["loss"] < best_validation_loss:
+				best_validation_loss = float(validation_record["loss"])
+				improved_validation = True
 			_write_json(
 				output / "validation_report.json",
 				{
@@ -357,7 +471,7 @@ def train(
 					"timestamp": time.time(),
 				},
 			)
-		if step % config.save_every == 0 or step == total_steps:
+		if should_validate or step % config.save_every == 0 or step == total_steps:
 			_save_training_checkpoint(
 				checkpoint_path,
 				model,
@@ -370,6 +484,17 @@ def train(
 				tokens_processed,
 				elapsed,
 				checkpoint_history_path,
+				checkpoint_manager=checkpoint_manager,
+				scheduler_state=scheduler.state_dict(),
+				epoch=epoch,
+				dataset_version=dataset_manifest["dataset_version"],
+				tokenizer=tokenizer_checkpoint,
+				training_configuration=config.to_dict(),
+				software_versions=software_versions,
+				best_validation_loss=best_validation_loss,
+				validation_loss=best_validation_loss if improved_validation else None,
+				periodic=step % config.save_every == 0,
+				final=step == total_steps,
 			)
 	print(
 		f"Finished through step {total_steps} in "
@@ -389,7 +514,25 @@ def _save_training_checkpoint(
 	tokens_processed: int,
 	elapsed_seconds: float,
 	history_path: Path,
+	*,
+	checkpoint_manager: CheckpointManager,
+	scheduler_state: dict[str, Any],
+	epoch: float,
+	dataset_version: str,
+	tokenizer: dict[str, Any],
+	training_configuration: dict[str, Any],
+	software_versions: dict[str, str],
+	best_validation_loss: float,
+	validation_loss: float | None = None,
+	periodic: bool = False,
+	final: bool = False,
 ) -> None:
+	training_state = {
+		"tokens_processed": tokens_processed,
+		"elapsed_seconds": elapsed_seconds,
+		"epoch": epoch,
+		"best_validation_loss": best_validation_loss,
+	}
 	save_checkpoint(
 		path,
 		model,
@@ -399,10 +542,20 @@ def _save_training_checkpoint(
 		identity,
 		run_manifest,
 		seed,
-		training_state={
-			"tokens_processed": tokens_processed,
-			"elapsed_seconds": elapsed_seconds,
-		},
+		training_state=training_state,
+		scheduler_state=scheduler_state,
+		epoch=epoch,
+		dataset_version=dataset_version,
+		tokenizer=tokenizer,
+		training_configuration=training_configuration,
+		software_versions=software_versions,
+	)
+	checkpoint_manager.save(
+		path,
+		step=step,
+		validation_loss=validation_loss,
+		periodic=periodic,
+		final=final,
 	)
 	_append_jsonl(
 		history_path,

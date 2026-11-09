@@ -60,7 +60,7 @@ def main() -> None:
 	command.add_argument("--seed", type=int, default=42)
 	command.add_argument("--validation-fraction", type=float, default=0.1)
 	command.add_argument("--test-fraction", type=float, default=0.1)
-	command.add_argument("--vocab-size", type=int, default=8000)
+	command.add_argument("--vocab-size", type=int, default=21255)
 	command.add_argument("--min-characters", type=int, default=80)
 	command.add_argument("--near-duplicate-threshold", type=float, default=0.9)
 	command.add_argument("--composition-json", type=Path,

@@ -9,13 +9,13 @@ from typing import Any
 
 @dataclass
 class ModelConfig:
-	vocab_size: int = 259
-	context_length: int = 256
-	width: int = 384
-	layers: int = 6
-	heads: int = 6
+	vocab_size: int = 21255
+	context_length: int = 512
+	width: int = 1280
+	layers: int = 24
+	heads: int = 20
 	dropout: float = 0.1
-	feed_forward_dim: int | None = None
+	feed_forward_dim: int | None = 5120
 	activation: str = "gelu"
 	normalization: str = "layernorm"
 	positional_encoding: str = "learned"
@@ -52,6 +52,29 @@ class ModelConfig:
 	def resolved_feed_forward_dim(self) -> int:
 		return self.feed_forward_dim or 4 * self.width
 
+	@property
+	def trainable_parameter_count(self) -> int:
+		norm_parameters_per_layer = 4 if self.normalization == "layernorm" else 2
+		final_norm_parameters = 2 if self.normalization == "layernorm" else 1
+		feed_forward_dim = self.resolved_feed_forward_dim
+		layer_parameters = (
+			4 * self.width * self.width
+			+ 2 * self.width * feed_forward_dim
+			+ feed_forward_dim
+			+ (1 + norm_parameters_per_layer) * self.width
+		)
+		position_parameters = (
+			self.context_length * self.width
+			if self.positional_encoding == "learned"
+			else 0
+		)
+		return (
+			self.vocab_size * self.width
+			+ position_parameters
+			+ self.layers * layer_parameters
+			+ final_norm_parameters * self.width
+		)
+
 
 @dataclass
 class TrainingConfig:
@@ -72,6 +95,7 @@ class TrainingConfig:
 	save_every: int = 500
 	seed: int = 42
 	precision: str = "fp32"
+	minimum_trainable_parameters: int = 500_000_000
 
 	def __post_init__(self) -> None:
 		if self.steps is not None and (
@@ -103,6 +127,23 @@ class TrainingConfig:
 			raise ValueError("validation_fraction must be between 0 and 1")
 		if self.precision not in ("fp32", "fp16", "bf16"):
 			raise ValueError("precision must be one of: fp32, fp16, bf16")
+		if (
+			isinstance(self.minimum_trainable_parameters, bool)
+			or not isinstance(self.minimum_trainable_parameters, int)
+			or self.minimum_trainable_parameters < 500_000_000
+		):
+			raise ValueError(
+				"minimum_trainable_parameters must be at least 500,000,000"
+			)
+
+	def validate_model_parameter_count(self) -> int:
+		parameter_count = self.model.trainable_parameter_count
+		if parameter_count < self.minimum_trainable_parameters:
+			raise ValueError(
+				f"Model has {parameter_count:,} trainable parameters; "
+				f"the configured minimum is {self.minimum_trainable_parameters:,}"
+			)
+		return parameter_count
 
 	@classmethod
 	def from_json(cls, path: Path) -> TrainingConfig:
