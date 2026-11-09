@@ -12,10 +12,37 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _LOGGER = logging.getLogger(__name__)
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+
+
+def _url_origin(url: str) -> tuple[str, str, int] | None:
+	try:
+		parts = urlsplit(url)
+		if parts.scheme not in {"https", "http"} or not parts.hostname:
+			return None
+		port = parts.port or (443 if parts.scheme == "https" else 80)
+		if parts.username is not None or parts.password is not None:
+			return None
+		return parts.scheme, parts.hostname.casefold(), port
+	except ValueError:
+		return None
+
+
+class _SameOriginRedirectHandler(HTTPRedirectHandler):
+	def __init__(self, base_url: str):
+		super().__init__()
+		self._origin = _url_origin(base_url)
+
+	def redirect_request(self, request, fp, code, message, headers, new_url):
+		if self._origin is None or _url_origin(new_url) != self._origin:
+			raise HTTPError(
+				new_url, code, "Cross-origin redirect refused", headers, fp,
+			)
+		return super().redirect_request(request, fp, code, message, headers, new_url)
+
 
 ContextFactKey = Literal[
 	"need", "interest", "goal", "language", "geography", "age",
@@ -165,6 +192,7 @@ class PAMHAClient:
 		if event_hook is not None and not callable(event_hook):
 			raise ValueError("event_hook must be callable")
 		self.base_url = base_url.rstrip("/")
+		self._opener = build_opener(_SameOriginRedirectHandler(self.base_url))
 		self.token = token
 		self.timeout = float(timeout)
 		self.max_retries = max_retries
@@ -324,7 +352,7 @@ class PAMHAClient:
 		try:
 			for attempt in range(self.max_retries + 1):
 				try:
-					with urlopen(request, timeout=self.timeout) as response:
+					with self._opener.open(request, timeout=self.timeout) as response:
 						status_code = response.status
 						response_body = response.read(self.max_response_bytes + 1)
 					if len(response_body) > self.max_response_bytes:

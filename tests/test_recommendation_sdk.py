@@ -47,8 +47,8 @@ def test_sdk_sends_typed_json_and_uses_existing_routes(monkeypatch):
 		captured.append((request, timeout))
 		return FakeResponse({"status": "generated"})
 
-	monkeypatch.setattr(sdk_module, "urlopen", fake_urlopen)
 	client = PAMHAClient("https://pamha.example", "server-secret", timeout=4)
+	monkeypatch.setattr(client._opener, "open", fake_urlopen)
 	result = client.generate({
 		"subject_ref": "external-user:opaque",
 		"consent_ref": "consent:opaque",
@@ -78,8 +78,8 @@ def test_sdk_operations_target_existing_api_contract(monkeypatch):
 		captured.append(request)
 		return FakeResponse({"ok": True})
 
-	monkeypatch.setattr(sdk_module, "urlopen", fake_urlopen)
 	client = PAMHAClient("https://pamha.example", "token")
+	monkeypatch.setattr(client._opener, "open", fake_urlopen)
 	client.refresh({"subject_ref": "u", "consent_ref": "c"})
 	client.get_recommendation("rec/1", "u")
 	client.history("u", limit=10)
@@ -126,8 +126,8 @@ def test_sdk_surfaces_structured_api_errors(monkeypatch):
 			403, "Forbidden", headers, io.BytesIO(b'{"error":"forbidden","message":"Denied"}'),
 		)
 
-	monkeypatch.setattr(sdk_module, "urlopen", fake_urlopen)
 	client = PAMHAClient("https://pamha.example", "token", max_retries=0)
+	monkeypatch.setattr(client._opener, "open", fake_urlopen)
 	with pytest.raises(PAMHAAPIError) as raised:
 		client.status()
 	assert raised.value.status_code == 403
@@ -136,11 +136,11 @@ def test_sdk_surfaces_structured_api_errors(monkeypatch):
 
 
 def test_sdk_enforces_response_size_limit(monkeypatch):
+	client = PAMHAClient("https://pamha.example", "token", max_response_bytes=4)
 	monkeypatch.setattr(
-		sdk_module, "urlopen",
+		client._opener, "open",
 		lambda _request, timeout: FakeResponse({"payload": "larger than limit"}),
 	)
-	client = PAMHAClient("https://pamha.example", "token", max_response_bytes=4)
 	with pytest.raises(sdk_module.PAMHAClientError, match="size limit"):
 		client.status()
 
@@ -162,16 +162,16 @@ def test_sdk_retries_idempotent_get_but_not_post(monkeypatch):
 			raise result
 		return result
 
-	monkeypatch.setattr(sdk_module, "urlopen", fake_urlopen)
 	monkeypatch.setattr(sdk_module.time, "sleep", lambda _seconds: None)
 	client = PAMHAClient("https://pamha.example", "token", max_retries=1)
+	monkeypatch.setattr(client._opener, "open", fake_urlopen)
 	assert client.status() == {"status": "available"}
 	assert len(requests) == 2
 
 	def unavailable(_request, timeout):
 		raise URLError("unavailable")
 
-	monkeypatch.setattr(sdk_module, "urlopen", unavailable)
+	monkeypatch.setattr(client._opener, "open", unavailable)
 	with pytest.raises(PAMHAConnectionError):
 		client.generate({"subject_ref": "u", "consent_ref": "c"})
 
@@ -191,13 +191,27 @@ def test_sdk_allows_insecure_http_only_for_loopback():
 
 
 def test_sdk_supports_local_http_for_development_only(monkeypatch):
-	monkeypatch.setattr(
-		sdk_module, "urlopen", lambda _request, timeout: FakeResponse({"status": "ok"}),
-	)
 	client = PAMHAClient(
 		"http://127.0.0.1:8000", "local-token", allow_insecure_http=True,
 	)
+	monkeypatch.setattr(
+		client._opener, "open", lambda _request, timeout: FakeResponse({"status": "ok"}),
+	)
 	assert client.health() == {"status": "ok"}
+
+
+def test_sdk_refuses_cross_origin_redirects():
+	handler = sdk_module._SameOriginRedirectHandler("https://pamha.example")
+	request = Request("https://pamha.example/v1/health")
+	with pytest.raises(HTTPError, match="Cross-origin redirect refused"):
+		handler.redirect_request(
+			request, io.BytesIO(), 302, "Found", Message(),
+			"https://other.example/v1/health",
+		)
+	assert handler.redirect_request(
+		request, io.BytesIO(), 302, "Found", Message(),
+		"https://pamha.example/v1/status",
+	).full_url == "https://pamha.example/v1/status"
 
 
 def test_sdk_health_checks_the_actual_wsgi_adapter(tmp_path):

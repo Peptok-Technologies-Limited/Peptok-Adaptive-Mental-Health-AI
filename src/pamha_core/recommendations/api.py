@@ -14,6 +14,7 @@ from ..integration import TenantPrincipal
 from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
 from .intelligence import RecommendationIntelligenceService, RecommendationRequest
 from .models import RecommendationFeedback
+from .rate_limit import TenantRateLimiter
 from .services import (
 	ContentCatalogService,
 	CopingToolsService,
@@ -49,9 +50,13 @@ def create_wsgi_app(
 	intelligence: RecommendationIntelligenceService | None = None,
 	evaluation: RecommendationEvaluationAnalytics | None = None,
 	request_metrics: RequestMetrics | None = None,
+	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Build the versioned platform-neutral recommendations WSGI API."""
-	if max_request_bytes < 1:
+	if (
+		not isinstance(max_request_bytes, int) or isinstance(max_request_bytes, bool)
+		or max_request_bytes < 1
+	):
 		raise ValueError("max_request_bytes must be positive")
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
@@ -102,6 +107,14 @@ def create_wsgi_app(
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response_with_request_id)
 		tenant_id = principal.tenant_id
+		if rate_limiter is not None:
+			decision = rate_limiter.check(tenant_id)
+			if not decision.allowed:
+				return _response(
+					start_response_with_request_id, HTTPStatus.TOO_MANY_REQUESTS,
+					{"error": "rate_limited", "message": "Request limit exceeded"},
+					[("Retry-After", str(decision.retry_after_seconds))],
+				)
 
 		method = environ.get("REQUEST_METHOD", "")
 		if method not in {"GET", "POST", "PUT", "DELETE"}:
@@ -681,19 +694,25 @@ def _bounded_api_int(value: Any, field: str, minimum: int, maximum: int) -> int:
 
 def _response(
 	start_response: StartResponse, status: HTTPStatus, body: dict[str, Any],
+	extra_headers: list[tuple[str, str]] | None = None,
 ) -> list[bytes]:
 	encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
-	start_response(f"{status.value} {status.phrase}", [
+	headers = [
 		("Content-Type", "application/json; charset=utf-8"),
 		("Content-Length", str(len(encoded))),
 		("Cache-Control", "no-store"),
 		("X-Content-Type-Options", "nosniff"),
-	])
+		("X-Frame-Options", "DENY"),
+		("Referrer-Policy", "no-referrer"),
+	]
+	if extra_headers:
+		headers.extend(extra_headers)
+	start_response(f"{status.value} {status.phrase}", headers)
 	return [encoded]
 
 
 def _unauthorized(start_response: StartResponse) -> list[bytes]:
 	result = _response(start_response, HTTPStatus.UNAUTHORIZED, {
 		"error": "unauthorized", "message": "Valid bearer credentials are required",
-	})
+	}, [("WWW-Authenticate", "Bearer")])
 	return result

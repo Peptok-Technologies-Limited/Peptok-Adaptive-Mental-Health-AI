@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recommendation-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install validation tools
+        run: python -m pip install --upgrade pip pytest ruff bandit build "setuptools>=68" wheel
+      - name: Install package without heavyweight runtime extras
+        run: python -m pip install --no-deps .
+      - name: Lint recommendation sources and tests
+        run: >-
+          ruff check
+          src/pamha_core/recommendations
+          tests/test_recommendation_evaluation.py
+          tests/test_recommendation_rate_limit.py
+          tests/test_recommendation_sdk.py
+          --select F
+      - name: Check import ordering for changed modules
+        run: >-
+          ruff check
+          src/pamha_core/recommendations/__init__.py
+          src/pamha_core/recommendations/api.py
+          src/pamha_core/recommendations/rate_limit.py
+          src/pamha_core/recommendations/sdk.py
+          tests/test_recommendation_rate_limit.py
+          tests/test_recommendation_sdk.py
+          --select I
+      - name: Run Bandit security checks
+        run: bandit -q -r src/pamha_core/recommendations
+      - name: Test recommendation contracts and integrations
+        run: >-
+          pytest
+          tests/test_recommendation_framework.py
+          tests/test_recommendation_models.py
+          tests/test_recommendation_services.py
+          tests/test_recommendation_api.py
+          tests/test_recommendation_intelligence.py
+          tests/test_recommendation_sdk.py
+          tests/test_recommendation_evaluation.py
+          tests/test_recommendation_rate_limit.py
+          tests/test_knowledge_taxonomy.py
+      - name: Build source distribution and wheel
+        run: python -m build --no-isolation

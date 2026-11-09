@@ -28,7 +28,7 @@ Result: **56 passed**.
 - No integration registration or tenant-configuration administration API.
 - No built-in client credential issuance, key rotation/revocation, or secret storage. Existing authentication is intentionally host-injected.
 - No user identity registry or persisted consent lifecycle; the existing services accept opaque user/consent references and delegate consent verification.
-- No API rate limiter, usage/health analytics, or billing hooks.
+- At the time of the Stage 5 audit, no API rate limiter, usage/health analytics, or billing hooks existed. Stage 6 added bounded reference analytics; Stage 7 adds an optional process-local per-tenant limiter. Production distributed limits, billing, and durable monitoring remain absent.
 - Existing recommendation history is bounded by service limits but the API does not provide cursor pagination.
 - No distributable external SDK or executable third-party integration examples.
 - No production storage encryption, deployment server, TLS termination, or operational monitoring is included.

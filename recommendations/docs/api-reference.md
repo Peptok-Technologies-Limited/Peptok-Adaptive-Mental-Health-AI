@@ -41,6 +41,10 @@ These routes are available only when `RecommendationEvaluationAnalytics` is inje
 
 This is a reference integration, not a production analytics system. Integrators submit events; generated/delivered events are not automatically captured by PAMHA-Core. Event summaries are caller-reported, metrics are not durable/tamper-proof, and SQLite is not encrypted at rest. The synthetic dataset and offline metric semantics are documented in the [evaluation reference](../evaluation/README.md). Metrics and feedback do not establish clinical effectiveness.
 
+## Rate limiting and authentication responses
+
+The WSGI app accepts an optional `TenantRateLimiter` dependency. `SlidingWindowTenantRateLimiter` is a bounded, process-local implementation for development/single-process deployments. When configured, authenticated tenant traffic over its configured limit returns `429 rate_limited` and an integer `Retry-After` header. The limiter does not count unauthenticated requests and cannot coordinate across workers or replicas. Production must enforce gateway/IP limits and a shared distributed tenant quota. Invalid/missing credentials return a generic `401` with `WWW-Authenticate: Bearer`; do not rely on that response as proof that a credential is otherwise valid.
+
 ## Content
 
 | Method | Path | Purpose |

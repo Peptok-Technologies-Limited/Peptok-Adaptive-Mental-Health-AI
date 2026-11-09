@@ -59,6 +59,11 @@ from .models import (
 	SupportGroupFormat,
 	SupportGroupRecommendation,
 )
+from .rate_limit import (
+	RateLimitDecision,
+	SlidingWindowTenantRateLimiter,
+	TenantRateLimiter,
+)
 from .registry import RecommendationRegistry
 from .sdk import (
 	PAMHAAPIError,
@@ -139,6 +144,7 @@ __all__ = [
 	"ProfessionalVerificationLookup",
 	"ProfessionalVerifier",
 	"Recommendation",
+	"RateLimitDecision",
 	"RecommendationApprovalWorkflow",
 	"RecommendationBundle",
 	"RecommendationFeedback",
@@ -171,6 +177,8 @@ __all__ = [
 	"SupportGroupFormat",
 	"SupportGroupRecommendation",
 	"SupportGroupsService",
+	"SlidingWindowTenantRateLimiter",
+	"TenantRateLimiter",
 	"create_wsgi_app",
 	"load_ranking_configuration",
 	"load_evaluation_dataset",

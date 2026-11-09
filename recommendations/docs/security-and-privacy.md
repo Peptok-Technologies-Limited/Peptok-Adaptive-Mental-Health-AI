@@ -18,7 +18,9 @@ Private records may be assigned expiry and the repository supports expiry purgin
 
 Repository audit records include tenant, actor reference, operation, record type/reference, and timestamp—not record content. Treat references and metadata as sensitive operational data. API writes require JSON and bounded request size; configure a smaller limit where appropriate. Use TLS, safe gateway/body limits, timeouts, rate limits, structured operational logging, and incident monitoring. Do not log authorization headers or sensitive request/response bodies.
 
-The WSGI adapter intentionally returns no-store and security headers. These headers do not replace TLS, CSP for any future UI, secure cookie policy, or deployment hardening.
+The WSGI adapter returns no-store, request ID, `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` headers. Unauthorized responses include `WWW-Authenticate: Bearer`. An optional `SlidingWindowTenantRateLimiter` provides bounded process-local per-tenant throttling after authentication. It is not shared across workers/replicas and must be paired with gateway/IP controls and distributed tenant quotas in production. These headers and the limiter do not replace TLS, CSP for any future UI, secure cookie policy, or deployment hardening.
+
+The server-side SDK requires HTTPS by default (loopback HTTP is opt-in for development) and rejects cross-origin redirects to prevent forwarding bearer credentials to a different origin.
 
 ## Safety and professional verification
 
@@ -33,3 +35,5 @@ Content starts as draft. Rights, source verification, editorial review, age/loca
 ## Required pre-production review
 
 Before any real-user deployment, obtain security/privacy review for the threat model, storage encryption, authentication and authorization, consent and deletion, retention, logging, external processors, age/safeguarding policy, provider failure handling, clinical content review, and jurisdictional obligations. Run security and recovery testing against the chosen production backend. These repository tests establish functional behavior only.
+
+See the [Stage 7 audit](../stage-7-audit.md), [production architecture](production-architecture.md), [deployment/release requirements](deployment-and-release.md), [operations runbook](operations-runbook.md), and [readiness assessment](production-readiness.md). No penetration test or security certification is claimed.
