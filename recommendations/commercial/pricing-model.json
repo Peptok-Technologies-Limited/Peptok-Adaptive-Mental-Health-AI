@@ -1,0 +1,88 @@
+{
+  "model_version": 1,
+  "status": "illustrative planning assumptions only; not a quote or approved price list",
+  "currency": "GBP",
+  "currency_note": "GBP planning basis for UK/EU discovery; EUR quotes require an agreed FX, tax, and contracting policy.",
+  "excludes": [
+    "VAT and other taxes",
+    "sales and marketing",
+    "legal and procurement costs",
+    "corporate overhead",
+    "one-time customer onboarding from recurring gross margin",
+    "unpriced provider, safety, verification, and content licensing costs"
+  ],
+  "scenarios": [
+    {
+      "name": "Small application",
+      "monthly_requests": 100000,
+      "proposed_subscription_gbp": 1500,
+      "included_requests": 100000,
+      "subscription_overage_gbp_per_1000": 20.0,
+      "usage_price_gbp_per_1000": 15.0,
+      "estimated_costs_gbp": {
+        "compute_and_network": 160,
+        "database_and_storage": 40,
+        "background_processing": 20,
+        "monitoring_and_security": 80,
+        "support_and_maintenance": 500,
+        "third_party_services": 50,
+        "api_processing_per_1000_requests": 0.5,
+        "one_time_onboarding": 2000
+      }
+    },
+    {
+      "name": "Growing digital-wellbeing platform",
+      "monthly_requests": 1000000,
+      "proposed_subscription_gbp": 5000,
+      "included_requests": 1000000,
+      "subscription_overage_gbp_per_1000": 8.0,
+      "usage_price_gbp_per_1000": 6.0,
+      "estimated_costs_gbp": {
+        "compute_and_network": 400,
+        "database_and_storage": 150,
+        "background_processing": 100,
+        "monitoring_and_security": 150,
+        "support_and_maintenance": 1500,
+        "third_party_services": 150,
+        "api_processing_per_1000_requests": 0.6,
+        "one_time_onboarding": 5000
+      }
+    },
+    {
+      "name": "Medium enterprise",
+      "monthly_requests": 5000000,
+      "proposed_subscription_gbp": 18000,
+      "included_requests": 5000000,
+      "subscription_overage_gbp_per_1000": 4.5,
+      "usage_price_gbp_per_1000": 3.0,
+      "estimated_costs_gbp": {
+        "compute_and_network": 1500,
+        "database_and_storage": 500,
+        "background_processing": 350,
+        "monitoring_and_security": 400,
+        "support_and_maintenance": 4500,
+        "third_party_services": 500,
+        "api_processing_per_1000_requests": 0.7,
+        "one_time_onboarding": 15000
+      }
+    },
+    {
+      "name": "Large institutional customer",
+      "monthly_requests": 20000000,
+      "proposed_subscription_gbp": 55000,
+      "included_requests": 20000000,
+      "subscription_overage_gbp_per_1000": 3.0,
+      "usage_price_gbp_per_1000": 2.0,
+      "estimated_costs_gbp": {
+        "compute_and_network": 5000,
+        "database_and_storage": 1500,
+        "background_processing": 1000,
+        "monitoring_and_security": 1000,
+        "support_and_maintenance": 12000,
+        "third_party_services": 1500,
+        "api_processing_per_1000_requests": 0.8,
+        "one_time_onboarding": 40000
+      }
+    }
+  ]
+}

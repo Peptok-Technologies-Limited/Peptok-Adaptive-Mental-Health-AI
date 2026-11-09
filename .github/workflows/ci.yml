@@ -30,6 +30,10 @@ jobs:
           tests/test_recommendation_evaluation.py
           tests/test_recommendation_rate_limit.py
           tests/test_recommendation_sdk.py
+          tests/test_recommendation_sandbox_demo.py
+          tests/test_recommendation_pricing_model.py
+          recommendations/commercial/pricing_model.py
+          recommendations/integrations/examples/sandbox_demo.py
           --select F
       - name: Check import ordering for changed modules
         run: >-
@@ -40,6 +44,8 @@ jobs:
           src/pamha_core/recommendations/sdk.py
           tests/test_recommendation_rate_limit.py
           tests/test_recommendation_sdk.py
+          tests/test_recommendation_sandbox_demo.py
+          tests/test_recommendation_pricing_model.py
           --select I
       - name: Run Bandit security checks
         run: bandit -q -r src/pamha_core/recommendations
@@ -54,6 +60,8 @@ jobs:
           tests/test_recommendation_sdk.py
           tests/test_recommendation_evaluation.py
           tests/test_recommendation_rate_limit.py
+          tests/test_recommendation_sandbox_demo.py
+          tests/test_recommendation_pricing_model.py
           tests/test_knowledge_taxonomy.py
       - name: Build source distribution and wheel
         run: python -m build --no-isolation

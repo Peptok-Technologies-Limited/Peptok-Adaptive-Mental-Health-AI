@@ -21,6 +21,7 @@ These are four independently owned pillar service capabilities. PAMHA-Adapt is t
 - `content/`, `coping_tools/`, `professional_help/`, `support_groups/`: pillar-specific guides.
 - `evaluation/`: synthetic offline evaluation dataset, explicit-label metrics, event contract, and measurement limits.
 - `docs/production-*`, `docs/deployment-and-release.md`, `docs/operations-runbook.md`: Stage 7 readiness and operator requirements.
+- `commercial/`: Stage 8 capability audit, product/package/licensing/pricing proposals, onboarding, sandbox demo, operational gaps, legal/IP register, pilot, go-to-market and sales drafts.
 - `src/pamha_core/recommendations/`: models, validation, workflow, SQLite repository, pillar services, evaluation analytics, and WSGI API.
 - `tests/test_recommendation_*.py`: taxonomy, models, services, and API tests.
 
@@ -31,6 +32,8 @@ The Stage 4 PAMHA-Adapt reference service coordinates four-pillar candidate gene
 The Stage 6 evaluation package provides a deterministic offline contract runner over synthetic cases, explicit-judgement ranking metrics, consent-gated tenant-scoped event reporting, and optional in-process request timing. It does not contain real user events or professional/clinical validation. See [Stage 6 audit](stage-6-audit.md), [evaluation reference](evaluation/README.md), and [evaluation and continuous-improvement specification](docs/evaluation-and-continuous-improvement.md) for precise limitations.
 
 Stage 7 adds optional bounded in-process per-tenant throttling and deployment/security/operator documentation. The overall status remains **Development-only**: no production hosting, credential lifecycle, encrypted persistence, live Safety/Verify, backups, durable monitoring, or customer deployment is implemented. See the [Stage 7 audit](stage-7-audit.md) and [production-readiness assessment](docs/production-readiness.md).
+
+Stage 8 adds an evidence-based commercial capability audit, illustrative UK/EU pricing model, proposed packages, onboarding and governance materials, plus a local-only sandbox demonstration that uses the actual WSGI API and Python SDK with conspicuously synthetic provider/resource fixtures. No shared hosted sandbox, self-service enterprise administration, billable metering, real provider directory, live crisis service, contract, pricing offer or customer pilot is provided. See the [Stage 8 commercial package](commercial/README.md).
 
 Recommendations use opaque content, provider, group, subject, and consent references. The recommendation bundle is a transport envelope, not a mandate to share storage or deploy all pillars together. Integrating platforms supply authentication, licensed resources, consent decisions, storage/deployment controls, UI, and business processes. No Peptok-specific schema or identity dependency is required.
 

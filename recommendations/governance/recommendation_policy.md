@@ -2,7 +2,7 @@
 
 ## Authority and boundaries
 
-The four pillars in `taxonomy/recommendation_pillars.json` are the stable top-level recommendation taxonomy. PAMHA-Adapt is the planned orchestration owner. Reference catalog, pillar services, SQLite storage, and a WSGI API exist, but recommendation ranking, clinical decision-making, and live external integrations are not implemented. This specification and reference code do not establish clinical validation or production readiness.
+The four pillars in `taxonomy/recommendation_pillars.json` are the stable top-level recommendation taxonomy. PAMHA-Adapt is the intended coordinator; this repository includes a recommendations-scoped reference coordinator with candidate generation and explainable heuristic ranking. It is not the platform-wide Adapt module, clinical decision-making, or a deployed service. Live external integrations are not installed. This specification and reference code do not establish clinical validation or production readiness.
 
 Recommendations are optional support/resources, not diagnosis, treatment, clinical triage, or a claim that an intervention is effective. Relevance, priority, engagement, completion, and user-reported usefulness are not clinical effectiveness outcomes. Never infer treatment response from engagement.
 

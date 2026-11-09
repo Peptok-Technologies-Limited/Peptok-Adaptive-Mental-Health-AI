@@ -37,7 +37,7 @@ The client uses a configurable timeout, bounded retries for GET requests only, t
 
 ## Executable examples
 
-Examples under `examples/` call the same implemented SDK operations and public API contract. They require a real PAMHA base URL, a provisioned tenant bearer token, a platform-owned opaque user reference, and a consent reference accepted by the configured consent provider. A platform policy must enable the requested pillars. No example embeds test credentials or returns demonstration recommendations.
+The local synthetic [sandbox demo](../commercial/developer-sandbox.md) uses the actual WSGI API and SDK but is not an external customer environment. Deploy-again examples under `examples/` call the same implemented SDK operations and public API contract. They require a real PAMHA base URL, a provisioned tenant bearer token, a platform-owned opaque user reference, and a consent reference accepted by the configured consent provider. A platform policy must enable the requested pillars. No deploy-again example embeds test credentials or returns demonstration recommendations.
 
 - `generic_platform.py`: requests configured pillars for a pseudonymous external user.
 - `wellness_platform.py`: requests Content and Coping Tools only.

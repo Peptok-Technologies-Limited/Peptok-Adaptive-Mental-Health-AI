@@ -23,7 +23,7 @@ Eligibility is a gate, not a ranking score. Rules require relevant consent, age/
 
 ## Module relationship and precedence
 
-PAMHA-Adapt is the planned owner of recommendation intelligence and presentation prioritization. Authorized context may include current wellbeing information, Insights, Score history when sufficient and appropriate, user preferences, prior feedback, age and safeguarding constraints, and Knowledge evidence. Minimize data, require purpose-specific consent, and do not infer missing facts.
+PAMHA-Adapt is the intended owner of recommendation intelligence and presentation prioritization. This repository includes a recommendations-scoped local reference coordinator; it is not the deployed platform-wide Adapt module. Authorized context may include current wellbeing information, Insights, Score history when sufficient and appropriate, user preferences, prior feedback, age and safeguarding constraints, and Knowledge evidence. Minimize data, require purpose-specific consent, and do not infer missing facts.
 
 PAMHA-Safety governs risk restrictions and human escalation. Its restrictions, withholding, or escalation decisions override all ordinary recommendation logic; Safety and crisis response are not a fifth recommendation pillar. PAMHA-Verify (or an authorized verifier) supplies scoped, current professional verification. PAMHA-Insights, PAMHA-Score, PAMHA-Memory, and PAMHA-Knowledge can contribute only through authorized, versioned interfaces. The platform supplies its own licensed catalog items, so the framework is not coupled to Peptok.
 
@@ -31,6 +31,6 @@ PAMHA-Safety governs risk restrictions and human escalation. Its restrictions, w
 
 Engagement, completion, and user-reported usefulness may be tracked with consent and retention limits. These are not evidence that a recommendation treated a condition or improved clinical outcomes.
 
-This repository includes a tenant-scoped SQLite reference repository, content catalogue, consent-gated coping tools, verification-aware professional discovery, support-group lifecycle, feedback, audit/privacy operations, and a WSGI adapter. It does not include PAMHA-Adapt ranking, a UI, clinical scoring, live module/provider connections, encrypted storage, or a production approval authority. The Stage 2 approval workflow is in-memory and does not authenticate actor claims. Production use requires the security, privacy, integration, and operational work described in the linked specifications; these tests do not establish clinical validation or production readiness.
+This repository includes a tenant-scoped SQLite reference repository, four pillar service surfaces, candidate generation, explainable heuristic PAMHA-Adapt ranking, feedback, audit/privacy operations, a WSGI API and Python SDK. It does not include a UI, clinical scoring, live Safety/Verify/consent/module/provider connections, encrypted storage, or a production approval authority. The Stage 2 approval workflow is in-memory and does not authenticate actor claims. Production use requires the security, privacy, integration, and operational work described in the linked specifications; these tests do not establish clinical validation or production readiness.
 
 See the [framework README](../recommendations/README.md) and [governance policy](../recommendations/governance/recommendation_policy.md).

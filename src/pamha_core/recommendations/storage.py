@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sqlite3
-from typing import Any, Protocol
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator, Protocol
 
 
 class RecommendationRepository(Protocol):
@@ -82,11 +83,16 @@ class SQLiteRecommendationRepository:
 			connection.execute("""CREATE INDEX IF NOT EXISTS recommendation_audit_idx
 				ON recommendation_audit_events(tenant_id, event_id DESC)""")
 
-	def _connect(self) -> sqlite3.Connection:
+	@contextmanager
+	def _connect(self) -> Iterator[sqlite3.Connection]:
 		connection = sqlite3.connect(self.path, timeout=10)
 		connection.row_factory = sqlite3.Row
 		connection.execute("PRAGMA foreign_keys=ON")
-		return connection
+		try:
+			with connection:
+				yield connection
+		finally:
+			connection.close()
 
 	@staticmethod
 	def _validate_scope(tenant_id: str, record_type: str, record_id: str, actor_ref: str) -> None:

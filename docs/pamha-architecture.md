@@ -17,7 +17,7 @@ Capabilities are independently versioned services or packages with explicit inpu
 | PAMHA-Score | Deterministic 13-indicator self-report scoring, insufficient-data handling, purpose-specific consent, tenant-scoped derived history/deletion, REST adapter and SDK | Provisional unvalidated measurement prototype; not a clinical or diagnostic scale |
 | PAMHA-Memory | Not implemented | Optional, tenant-isolated state with explicit retention and deletion controls |
 | PAMHA-Safety | Not implemented | Independent safety evaluation and escalation signals; not a substitute for clinical or emergency services |
-| PAMHA-Adapt | Not implemented | Configurable adaptation policies that do not assume a particular platform workflow |
+| PAMHA-Adapt | Platform-wide module not implemented; a scoped recommendation coordinator exists in the local reference implementation | Configurable adaptation policies that do not assume a particular platform workflow |
 | PAMHA-Converse | Not implemented | Optional conversational infrastructure; integrations retain their UI and user relationship |
 | PAMHA-Verify | Provider-backed orchestration, category policy, evidence risk flags, auditable reports, REST routes and SDK methods | Professional-category-aware identity, qualification, registration, licence, standing, experience and reference checks |
 
@@ -25,7 +25,7 @@ The framework-neutral `AssessmentService` and `AssessmentProcessor` protocol in 
 
 The versioned [PAMHA Knowledge Architecture](PAMHA_KNOWLEDGE_ARCHITECTURE.md) defines a separate, governed taxonomy and future retrieval contract. It is not a knowledge corpus or training input. Its Insights and Score routes are taxonomy declarations only; no module in this repository currently performs knowledge retrieval.
 
-The [PAMHA Recommendation Framework](PAMHA_RECOMMENDATION_FRAMEWORK.md) defines four structured recommendation pillars and their eligibility and provenance contracts. PAMHA-Adapt is the planned orchestration owner; PAMHA-Safety overrides ordinary recommendations, and professional listings depend on PAMHA-Verify or an authorized verifier. Taxonomy and schemas are implemented, but no recommendation engine or delivery integration is present.
+The [PAMHA Recommendation Framework](PAMHA_RECOMMENDATION_FRAMEWORK.md) defines four structured recommendation pillars and their eligibility and provenance contracts. The separate [Recommendations reference implementation](../recommendations/README.md) provides local pillar services, a versioned API/SDK and recommendations-scoped orchestration; it is not the platform-wide Adapt module or a hosted production integration. PAMHA-Safety must override ordinary recommendations, and professional listings depend on PAMHA-Verify or an authorized verifier. Neither Safety nor Verify is operationally integrated here.
 
 ## Integration contract and access control
 
