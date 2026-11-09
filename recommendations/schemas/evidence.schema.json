@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Evidence Reference",
+  "type": "object",
+  "required": ["evidence_id", "evidence_type", "title", "author_or_institution", "source_url_or_identifier", "evidence_quality", "applicability", "limitations", "review_status"],
+  "properties": {
+    "evidence_id": {"type": "string", "minLength": 1},
+    "evidence_type": {"enum": ["peer_reviewed_study", "professional_guidance", "educational_resource", "internal_product_material", "other"]},
+    "title": {"type": "string", "minLength": 1},
+    "author_or_institution": {"type": "string", "minLength": 1},
+    "publication_date": {"type": ["string", "null"]},
+    "source_url_or_identifier": {"type": "string", "minLength": 1},
+    "evidence_quality": {"enum": ["not_assessed", "low", "moderate", "high"]},
+    "applicability": {"type": "array", "items": {"type": "string"}},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "review_status": {"enum": ["pending", "approved", "restricted", "rejected", "not_required"]},
+    "reviewed_by": {"type": ["string", "null"]},
+    "last_reviewed_at": {"type": ["string", "null"], "format": "date-time"}
+  },
+  "additionalProperties": false
+}

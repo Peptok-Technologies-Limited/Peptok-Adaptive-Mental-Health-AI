@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Coping Tool Recommendation Details",
+  "type": "object",
+  "required": ["recommendation", "tool_id", "tool_type", "activity_instructions", "intended_purpose", "estimated_duration_minutes", "required_materials", "difficulty_level", "frequency_recommendation", "completion_criteria", "potential_contraindications", "safety_instructions", "adaptation_options"],
+  "properties": {
+    "recommendation": {"$ref": "recommendation.schema.json"},
+    "tool_id": {"type": "string", "minLength": 1},
+    "tool_type": {"type": "string", "minLength": 1},
+    "activity_instructions": {"type": "string", "minLength": 1},
+    "intended_purpose": {"type": "string", "minLength": 1},
+    "estimated_duration_minutes": {"type": "number", "minimum": 0},
+    "required_materials": {"type": "array", "items": {"type": "string"}},
+    "difficulty_level": {"enum": ["beginner", "intermediate", "advanced", "not_rated"]},
+    "frequency_recommendation": {"type": "string", "minLength": 1},
+    "completion_criteria": {"type": "string", "minLength": 1},
+    "potential_contraindications": {"type": "array", "items": {"type": "string"}},
+    "safety_instructions": {"type": "array", "items": {"type": "string"}},
+    "adaptation_options": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

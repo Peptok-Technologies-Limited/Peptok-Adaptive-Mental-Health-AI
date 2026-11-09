@@ -1,0 +1,40 @@
+{
+  "collections": [
+    {
+      "id": "clinical_scientific",
+      "name": "Clinical and Scientific Knowledge",
+      "description": "Foundational psychological, psychiatric, clinical, neuroscience, and research knowledge.",
+      "domain_ids": ["psychology", "psychiatry", "clinical_mental_health", "psychopathology", "neuroscience", "mental_health_research_evidence"]
+    },
+    {
+      "id": "human_wellbeing",
+      "name": "Human Behaviour and Wellbeing",
+      "description": "Behaviour, emotional skills, stress, sleep, relationships, strengths, and personal development.",
+      "domain_ids": ["emotional_intelligence", "stress_anxiety_management", "positive_psychology", "human_behaviour_behavioural_science", "sleep_physical_wellbeing", "relationships_social_psychology", "personal_development_resilience"]
+    },
+    {
+      "id": "therapeutic_professional",
+      "name": "Therapeutic and Professional Knowledge",
+      "description": "Therapeutic approaches, trauma recovery, dependency recovery, treatment, and professional practice.",
+      "domain_ids": ["psychotherapy_counselling", "trauma_recovery", "addiction_behavioural_dependencies", "mental_health_ethics_professional_practice", "psychiatric_mental_health_treatments"]
+    },
+    {
+      "id": "assessment_measurement",
+      "name": "Assessment and Measurement Knowledge",
+      "description": "Screening instruments, wellbeing indicators, measurement methodology, and longitudinal interpretation.",
+      "domain_ids": ["mental_health_assessment_screening", "mental_health_research_evidence"]
+    },
+    {
+      "id": "safety_crisis",
+      "name": "Safety and Crisis Knowledge",
+      "description": "Crisis response, suicide and self-harm awareness, safeguarding, escalation, and referral.",
+      "domain_ids": ["crisis_intervention_suicide_prevention", "mental_health_ethics_professional_practice", "clinical_mental_health"]
+    },
+    {
+      "id": "cultural_contextual",
+      "name": "Cultural and Contextual Knowledge",
+      "description": "Cross-domain cultural, linguistic, developmental, regional, and socioeconomic context.",
+      "domain_ids": ["psychology", "clinical_mental_health", "psychotherapy_counselling", "trauma_recovery", "relationships_social_psychology", "mental_health_assessment_screening", "crisis_intervention_suicide_prevention", "mental_health_research_evidence"]
+    }
+  ]
+}

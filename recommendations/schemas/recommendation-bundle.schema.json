@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Bundle",
+  "description": "A transport envelope combining a core recommendation with optional governance metadata and one pillar-specific record. It is an interoperability contract, not a deployment or ownership boundary: each pillar service may operate independently, while PAMHA-Adapt coordinates across their contracts.",
+  "type": "object",
+  "required": ["recommendation", "evidence_references"],
+  "properties": {
+    "recommendation": {"$ref": "recommendation.schema.json"},
+    "source": {"oneOf": [{"$ref": "source.schema.json"}, {"type": "null"}]},
+    "evidence_references": {"type": "array", "items": {"$ref": "evidence.schema.json"}},
+    "eligibility_rules": {"oneOf": [{"$ref": "eligibility.schema.json"}, {"type": "null"}]},
+    "safety_metadata": {"oneOf": [{"$ref": "safety.schema.json"}, {"type": "null"}]},
+    "pillar_details": {
+      "oneOf": [
+        {"$ref": "content-details.schema.json"},
+        {"$ref": "coping-tool-details.schema.json"},
+        {"$ref": "professional-help-details.schema.json"},
+        {"$ref": "support-group-details.schema.json"},
+        {"type": "null"}
+      ]
+    }
+  },
+  "additionalProperties": false
+}

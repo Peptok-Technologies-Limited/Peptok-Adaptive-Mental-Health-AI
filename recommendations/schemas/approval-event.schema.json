@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Approval Event v1",
+  "type": "object",
+  "required": [
+    "event_id", "recommendation_id", "from_status", "to_status", "decision",
+    "reviewer_ref", "reviewer_role", "occurred_at", "reason", "change_refs"
+  ],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "recommendation_id": {"type": "string", "minLength": 1},
+    "from_status": {"enum": ["draft", "pending_review", "approved", "active", "suspended", "archived"]},
+    "to_status": {"enum": ["draft", "pending_review", "approved", "active", "suspended", "archived"]},
+    "decision": {"enum": ["submitted", "approved", "activated", "changes_requested", "suspended", "archived"]},
+    "reviewer_ref": {"type": "string", "minLength": 1, "description": "Pseudonymous actor reference."},
+    "reviewer_role": {
+      "enum": [
+        "recommendation_editor", "recommendation_reviewer", "clinical_reviewer",
+        "safety_reviewer", "recommendation_publisher", "recommendation_admin"
+      ]
+    },
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "reason": {"type": "string", "minLength": 1},
+    "change_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+  },
+  "additionalProperties": false
+}

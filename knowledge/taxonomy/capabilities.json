@@ -1,0 +1,13 @@
+{
+  "capabilities": [
+    {"id": "cultural_linguistic_intelligence", "name": "Cultural and Linguistic Intelligence", "purpose": "Interpret language, cultural context, beliefs, and locally expressed distress without stereotyping."},
+    {"id": "developmental_psychology", "name": "Developmental Psychology", "purpose": "Account for developmental differences across childhood, adolescence, adulthood, and ageing."},
+    {"id": "personalisation_intelligence", "name": "Personalisation Intelligence", "purpose": "Adapt presentation and resource selection to authorized individual needs and preferences."},
+    {"id": "longitudinal_wellbeing_intelligence", "name": "Longitudinal Wellbeing Intelligence", "purpose": "Describe changes and patterns over time only when data, consent, and measurement support it."},
+    {"id": "conversational_intelligence", "name": "Conversational Intelligence", "purpose": "Interpret conversational context, intent, emotional cues, and multi-turn continuity."},
+    {"id": "safety_risk_intelligence", "name": "Safety and Risk Intelligence", "purpose": "Recognize potential harm and activate defined safeguards and human escalation."},
+    {"id": "knowledge_retrieval_reasoning", "name": "Knowledge Retrieval and Reasoning", "purpose": "Retrieve relevant governed evidence and distinguish established findings from uncertainty."},
+    {"id": "recommendation_intelligence", "name": "Recommendation Intelligence", "purpose": "Select proportionate, relevant wellbeing resources and next steps within module policy."},
+    {"id": "evidence_governance", "name": "Evidence Governance", "purpose": "Track provenance, evidence quality, permission, review, version, and currency for knowledge."}
+  ]
+}

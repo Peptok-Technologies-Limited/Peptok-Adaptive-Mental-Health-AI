@@ -1,0 +1,245 @@
+{
+  "taxonomy_version": "1.0.0",
+  "domains": [
+    {
+      "id": "psychology",
+      "name": "Psychology",
+      "family": "clinical_scientific",
+      "description": "Human thoughts, emotions, behaviour, cognition, and psychological processes.",
+      "scope": {
+        "includes": ["Foundational psychological theories and processes", "Cognition, emotion, learning, and individual differences"],
+        "excludes": ["Individual diagnosis or treatment decisions"]
+      },
+      "keywords": ["psychology", "cognition", "emotion", "learning", "behaviour"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "psychiatry",
+      "name": "Psychiatry",
+      "family": "clinical_scientific",
+      "description": "Psychiatric conditions, clinical concepts, treatment approaches, and medication education.",
+      "scope": {
+        "includes": ["Psychiatric terminology and classifications", "General medication information and treatment approaches"],
+        "excludes": ["Diagnosis, prescribing, or individualized medication changes"]
+      },
+      "keywords": ["psychiatry", "psychiatric conditions", "medication education", "treatment"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "clinical_mental_health",
+      "name": "Clinical Mental Health",
+      "family": "clinical_scientific",
+      "description": "Mental-health conditions, assessment concepts, interventions, care pathways, and clinical terminology.",
+      "scope": {
+        "includes": ["General clinical concepts and care-pathway education", "Descriptions of mental-health conditions and interventions"],
+        "excludes": ["Unsupervised diagnosis, triage, or treatment planning for an individual"]
+      },
+      "keywords": ["clinical mental health", "care pathways", "interventions", "assessment"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "psychopathology",
+      "name": "Psychopathology",
+      "family": "clinical_scientific",
+      "description": "Patterns, symptoms, risk factors, and classifications associated with psychological disorders.",
+      "scope": {
+        "includes": ["Descriptive symptom patterns and classification systems", "Population-level risk and protective factors"],
+        "excludes": ["Inferring a disorder from a conversation or screening result"]
+      },
+      "keywords": ["psychopathology", "symptoms", "classification", "risk factors"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "professionals"]
+    },
+    {
+      "id": "neuroscience",
+      "name": "Neuroscience",
+      "family": "clinical_scientific",
+      "description": "Brain and nervous-system processes relevant to cognition, emotion, and behaviour.",
+      "scope": {
+        "includes": ["Neurobiology and nervous-system function", "Research linking neural processes with cognition and emotion"],
+        "excludes": ["Unsupported biological explanations or individual neurological diagnosis"]
+      },
+      "keywords": ["neuroscience", "brain", "nervous system", "neurobiology", "cognition"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "professionals"]
+    },
+    {
+      "id": "psychotherapy_counselling",
+      "name": "Psychotherapy and Counselling",
+      "family": "clinical_scientific",
+      "description": "Therapeutic approaches, counselling principles, communication, and professional boundaries.",
+      "scope": {
+        "includes": ["Descriptions of therapy modalities and counselling principles", "General therapeutic communication and boundaries"],
+        "excludes": ["Representing an AI system as a therapist or providing psychotherapy"]
+      },
+      "keywords": ["psychotherapy", "counselling", "therapeutic communication", "boundaries"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "trauma_recovery",
+      "name": "Trauma and Recovery",
+      "family": "clinical_scientific",
+      "description": "Trauma responses, adverse experiences, recovery principles, resilience, and trauma-informed support.",
+      "scope": {
+        "includes": ["Trauma-informed principles and general recovery education", "Common responses and sources of support"],
+        "excludes": ["Pressuring disclosure, exposure exercises, or treatment of trauma"]
+      },
+      "keywords": ["trauma", "recovery", "adverse experiences", "resilience", "trauma-informed"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "addiction_behavioural_dependencies",
+      "name": "Addiction and Behavioural Dependencies",
+      "family": "clinical_scientific",
+      "description": "Substance use, behavioural addictions, dependency patterns, and recovery support.",
+      "scope": {
+        "includes": ["General substance-use and behavioural-dependency education", "Recovery support and referral information"],
+        "excludes": ["Diagnosis, detoxification instructions, or individualized medication advice"]
+      },
+      "keywords": ["addiction", "substance use", "dependency", "recovery"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "emotional_intelligence",
+      "name": "Emotional Intelligence",
+      "family": "human_wellbeing",
+      "description": "Emotional awareness, regulation, empathy, and interpersonal understanding.",
+      "scope": {
+        "includes": ["Emotion recognition and vocabulary", "General self-regulation and empathy skills"],
+        "excludes": ["Treating emotional skills as a clinical diagnosis or validated assessment"]
+      },
+      "keywords": ["emotional intelligence", "emotional awareness", "regulation", "empathy"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "stress_anxiety_management",
+      "name": "Stress and Anxiety Management",
+      "family": "human_wellbeing",
+      "description": "Stress responses, anxiety indicators, coping mechanisms, and relaxation techniques.",
+      "scope": {
+        "includes": ["General stress and anxiety education", "Low-risk coping and relaxation strategies"],
+        "excludes": ["Diagnosing anxiety disorders or implying self-help replaces care"]
+      },
+      "keywords": ["stress", "anxiety", "coping", "relaxation"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "positive_psychology",
+      "name": "Positive Psychology",
+      "family": "human_wellbeing",
+      "description": "Strengths, optimism, purpose, gratitude, fulfilment, and flourishing.",
+      "scope": {
+        "includes": ["Evidence-informed strengths and wellbeing concepts", "Purpose, meaning, and positive functioning"],
+        "excludes": ["Promising cures or dismissing distress through forced positivity"]
+      },
+      "keywords": ["positive psychology", "strengths", "purpose", "gratitude", "flourishing"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "human_behaviour_behavioural_science",
+      "name": "Human Behaviour and Behavioural Science",
+      "family": "human_wellbeing",
+      "description": "Habits, motivation, decision-making, behavioural patterns, and behaviour change.",
+      "scope": {
+        "includes": ["Behavioural theories and population-level findings", "Habit formation and motivation concepts"],
+        "excludes": ["Covert persuasion, manipulation, or unsupported individual profiling"]
+      },
+      "keywords": ["human behaviour", "behavioural science", "habits", "motivation", "decision-making"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "sleep_physical_wellbeing",
+      "name": "Sleep and Physical Wellbeing",
+      "family": "human_wellbeing",
+      "description": "Sleep, energy, lifestyle, movement, nutrition, and their general relationship with mental wellbeing.",
+      "scope": {
+        "includes": ["General sleep and lifestyle education", "Population-level links between physical and mental wellbeing"],
+        "excludes": ["Medical diagnosis, individualized diet plans, or treatment instructions"]
+      },
+      "keywords": ["sleep", "energy", "exercise", "nutrition", "physical wellbeing"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "relationships_social_psychology",
+      "name": "Relationships and Social Psychology",
+      "family": "human_wellbeing",
+      "description": "Family, friendships, intimacy, social interaction, loneliness, and social connection.",
+      "scope": {
+        "includes": ["General relationship and social-connection education", "Loneliness and social-support research"],
+        "excludes": ["Determining another person's intent or directing high-risk relationship decisions"]
+      },
+      "keywords": ["relationships", "family", "friendship", "loneliness", "social connection"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "personal_development_resilience",
+      "name": "Personal Development and Resilience",
+      "family": "human_wellbeing",
+      "description": "Self-awareness, self-esteem, confidence, personal growth, adaptability, and resilience.",
+      "scope": {
+        "includes": ["General personal-growth and resilience concepts", "Self-awareness and adaptability resources"],
+        "excludes": ["Guarantees of outcomes or substituting self-improvement for professional care"]
+      },
+      "keywords": ["personal development", "resilience", "self-esteem", "confidence", "adaptability"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers"]
+    },
+    {
+      "id": "mental_health_assessment_screening",
+      "name": "Mental-health Assessment and Screening",
+      "family": "professional_support",
+      "description": "Validated screening instruments, symptom assessment, measurement principles, and limitations.",
+      "scope": {
+        "includes": ["Instrument provenance, intended use, scoring, validation, and limitations", "General measurement principles"],
+        "excludes": ["Treating screening results as diagnosis or using an instrument without its terms"]
+      },
+      "keywords": ["assessment", "screening", "measurement", "validated instruments"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "professionals"]
+    },
+    {
+      "id": "crisis_intervention_suicide_prevention",
+      "name": "Crisis Intervention and Suicide Prevention",
+      "family": "professional_support",
+      "description": "Suicide-risk recognition, self-harm awareness, crisis response, safeguarding, and referral pathways.",
+      "scope": {
+        "includes": ["Safety-oriented recognition and supportive response guidance", "Verified crisis and referral pathways"],
+        "excludes": ["Standalone risk prediction, emergency-service replacement, or harmful procedural detail"]
+      },
+      "keywords": ["crisis intervention", "suicide prevention", "self-harm", "safeguarding", "referral"],
+      "applicable_populations": ["children", "adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "mental_health_ethics_professional_practice",
+      "name": "Mental-health Ethics and Professional Practice",
+      "family": "professional_support",
+      "description": "Confidentiality, informed consent, professional boundaries, safeguarding, and responsible care.",
+      "scope": {
+        "includes": ["General professional standards and ethical frameworks", "Consent, confidentiality, and safeguarding principles"],
+        "excludes": ["Jurisdiction-specific legal advice or claims of professional authority"]
+      },
+      "keywords": ["ethics", "professional practice", "confidentiality", "consent", "safeguarding"],
+      "applicable_populations": ["professionals", "caregivers", "adolescents", "adults", "older_adults"]
+    },
+    {
+      "id": "psychiatric_mental_health_treatments",
+      "name": "Psychiatric and Mental-health Treatments",
+      "family": "professional_support",
+      "description": "Evidence-informed treatment options, medication education, rehabilitation, and multidisciplinary care.",
+      "scope": {
+        "includes": ["General descriptions of treatment options and evidence", "Rehabilitation and multidisciplinary-care concepts"],
+        "excludes": ["Personalized treatment selection, prescribing, or medication changes"]
+      },
+      "keywords": ["treatment", "medication education", "rehabilitation", "multidisciplinary care"],
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"]
+    },
+    {
+      "id": "mental_health_research_evidence",
+      "name": "Mental-health Research and Evidence",
+      "family": "professional_support",
+      "description": "Scientific literature, clinical studies, research methods, evidence quality, and knowledge validation.",
+      "scope": {
+        "includes": ["Research methods, findings, and limitations", "Evidence synthesis and source appraisal"],
+        "excludes": ["Presenting preliminary or low-quality findings as established clinical facts"]
+      },
+      "keywords": ["research", "evidence", "clinical studies", "methodology", "validation"],
+      "applicable_populations": ["professionals", "researchers", "caregivers", "adolescents", "adults", "older_adults"]
+    }
+  ]
+}

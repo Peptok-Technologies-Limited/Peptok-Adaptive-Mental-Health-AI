@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Support Group Recommendation Details",
+  "type": "object",
+  "required": ["recommendation", "group_reference", "group_category", "group_format", "topic_or_focus", "moderation_status", "age_eligibility", "language", "membership_requirements", "accessibility_information", "safety_safeguarding_requirements"],
+  "properties": {
+    "recommendation": {"$ref": "recommendation.schema.json"},
+    "group_reference": {"type": "string", "minLength": 1},
+    "group_category": {"type": "string", "minLength": 1},
+    "group_format": {"enum": ["online", "in_person", "hybrid"]},
+    "topic_or_focus": {"type": "string", "minLength": 1},
+    "facilitator_reference": {"type": ["string", "null"]},
+    "moderation_status": {"enum": ["unmoderated", "moderated", "unknown"]},
+    "age_eligibility": {"$ref": "eligibility.schema.json"},
+    "geographic_coverage": {"type": "array", "items": {"type": "string"}},
+    "language": {"type": "string", "minLength": 1},
+    "membership_requirements": {"type": "array", "items": {"type": "string"}},
+    "accessibility_information": {"type": "array", "items": {"type": "string"}},
+    "safety_safeguarding_requirements": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

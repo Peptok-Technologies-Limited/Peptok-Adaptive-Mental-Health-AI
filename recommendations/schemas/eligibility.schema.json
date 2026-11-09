@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Eligibility Rules",
+  "type": "object",
+  "required": ["eligibility_id", "recommendation_id", "applicable_populations", "inclusion_criteria", "exclusion_criteria", "required_user_consent", "geographic_restrictions", "additional_conditions"],
+  "properties": {
+    "eligibility_id": {"type": "string", "minLength": 1},
+    "recommendation_id": {"type": "string", "minLength": 1},
+    "minimum_age": {"type": ["integer", "null"], "minimum": 0},
+    "maximum_age": {"type": ["integer", "null"], "minimum": 0},
+    "applicable_populations": {"type": "array", "items": {"type": "string"}},
+    "inclusion_criteria": {"type": "array", "items": {"type": "string"}},
+    "exclusion_criteria": {"type": "array", "items": {"type": "string"}},
+    "required_user_consent": {"type": "array", "items": {"type": "string"}},
+    "geographic_restrictions": {"type": "array", "items": {"type": "string"}},
+    "additional_conditions": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

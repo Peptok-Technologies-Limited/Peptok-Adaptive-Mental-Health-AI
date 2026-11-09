@@ -1,0 +1,32 @@
+{
+  "default": {
+    "enabled_pillars": ["REC-001", "REC-002", "REC-003", "REC-004"],
+    "enabled_categories": [
+      "content_education",
+      "content_audio_visual",
+      "content_motivation",
+      "content_personalized_learning",
+      "coping_reflection",
+      "coping_relaxation",
+      "coping_habits",
+      "coping_emotional_skills",
+      "coping_goals",
+      "professional_discovery",
+      "professional_matching",
+      "professional_preparation",
+      "professional_referrals",
+      "professional_booking",
+      "professional_follow_up",
+      "groups_discovery",
+      "groups_peer_community",
+      "groups_facilitated",
+      "groups_programmes"
+    ],
+    "coping_tool_populations": {},
+    "max_recommendations": 5,
+    "max_per_pillar": 3,
+    "repeat_window": 10,
+    "context_max_age_days": 90
+  },
+  "tenants": {}
+}

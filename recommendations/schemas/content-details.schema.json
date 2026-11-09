@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content Recommendation Details",
+  "type": "object",
+  "required": ["recommendation", "content_id", "content_format", "content_provider", "subject_area", "language", "content_difficulty", "age_suitability", "content_review_status", "licence_type", "licence_permissions"],
+  "properties": {
+    "recommendation": {"$ref": "recommendation.schema.json"},
+    "content_id": {"type": "string", "minLength": 1},
+    "content_format": {"enum": ["article", "video", "audio", "infographic", "educational_resource"]},
+    "content_provider": {"type": "string", "minLength": 1},
+    "content_url": {"type": ["string", "null"]},
+    "resource_reference": {"type": ["string", "null"]},
+    "subject_area": {"type": "string", "minLength": 1},
+    "duration_minutes": {"type": ["number", "null"], "minimum": 0},
+    "language": {"type": "string", "minLength": 1},
+    "content_difficulty": {"enum": ["beginner", "intermediate", "advanced", "not_rated"]},
+    "age_suitability": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+    "content_review_status": {"enum": ["pending", "approved", "restricted", "rejected", "not_required"]},
+    "licence_type": {"type": "string", "minLength": 1},
+    "licence_permissions": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]}
+  },
+  "anyOf": [{"required": ["content_url"]}, {"required": ["resource_reference"]}],
+  "additionalProperties": false
+}

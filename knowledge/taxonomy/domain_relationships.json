@@ -1,0 +1,23 @@
+{
+  "relationships": [
+    {"from_domain_id": "psychology", "to_domain_id": "human_behaviour_behavioural_science", "type": "foundational_to", "rationale": "Psychological processes inform behavioural science."},
+    {"from_domain_id": "psychology", "to_domain_id": "emotional_intelligence", "type": "related_to", "rationale": "Emotion and cognition inform emotional-awareness concepts."},
+    {"from_domain_id": "neuroscience", "to_domain_id": "psychology", "type": "related_to", "rationale": "Neural research and psychological processes are related but not interchangeable."},
+    {"from_domain_id": "psychopathology", "to_domain_id": "psychiatry", "type": "related_to", "rationale": "Descriptive patterns and psychiatric concepts overlap; neither supports automated diagnosis."},
+    {"from_domain_id": "clinical_mental_health", "to_domain_id": "mental_health_assessment_screening", "type": "uses_concepts_from", "rationale": "Clinical contexts may use assessment concepts under qualified oversight."},
+    {"from_domain_id": "clinical_mental_health", "to_domain_id": "psychiatric_mental_health_treatments", "type": "uses_concepts_from", "rationale": "Care pathways may refer to treatment education."},
+    {"from_domain_id": "psychotherapy_counselling", "to_domain_id": "mental_health_ethics_professional_practice", "type": "governed_by", "rationale": "Therapeutic practice is bounded by professional ethics and scope."},
+    {"from_domain_id": "trauma_recovery", "to_domain_id": "psychotherapy_counselling", "type": "related_to", "rationale": "Trauma-informed support may reference therapeutic approaches without providing therapy."},
+    {"from_domain_id": "addiction_behavioural_dependencies", "to_domain_id": "psychiatric_mental_health_treatments", "type": "related_to", "rationale": "Recovery information may include general treatment and referral education."},
+    {"from_domain_id": "stress_anxiety_management", "to_domain_id": "emotional_intelligence", "type": "related_to", "rationale": "Coping education can involve emotion awareness and regulation."},
+    {"from_domain_id": "positive_psychology", "to_domain_id": "personal_development_resilience", "type": "related_to", "rationale": "Strengths and flourishing concepts overlap with personal growth and resilience."},
+    {"from_domain_id": "human_behaviour_behavioural_science", "to_domain_id": "personal_development_resilience", "type": "related_to", "rationale": "Behaviour-change concepts may inform personal-development resources."},
+    {"from_domain_id": "sleep_physical_wellbeing", "to_domain_id": "stress_anxiety_management", "type": "related_to", "rationale": "Sleep and stress are associated; correlation is not individual diagnosis."},
+    {"from_domain_id": "relationships_social_psychology", "to_domain_id": "emotional_intelligence", "type": "related_to", "rationale": "Social interaction can involve empathy and emotional understanding."},
+    {"from_domain_id": "mental_health_assessment_screening", "to_domain_id": "mental_health_research_evidence", "type": "requires_evidence_from", "rationale": "Instrument use depends on validation and measurement evidence."},
+    {"from_domain_id": "crisis_intervention_suicide_prevention", "to_domain_id": "mental_health_ethics_professional_practice", "type": "requires_safeguarding_from", "rationale": "Crisis content requires safeguarding, role boundaries, and human escalation policies."},
+    {"from_domain_id": "crisis_intervention_suicide_prevention", "to_domain_id": "clinical_mental_health", "type": "related_to", "rationale": "Crisis referral pathways may connect with clinical services."},
+    {"from_domain_id": "psychiatric_mental_health_treatments", "to_domain_id": "mental_health_research_evidence", "type": "requires_evidence_from", "rationale": "Treatment claims require evidence appraisal and currency review."},
+    {"from_domain_id": "mental_health_ethics_professional_practice", "to_domain_id": "mental_health_research_evidence", "type": "related_to", "rationale": "Professional practice and research governance inform responsible knowledge use."}
+  ]
+}

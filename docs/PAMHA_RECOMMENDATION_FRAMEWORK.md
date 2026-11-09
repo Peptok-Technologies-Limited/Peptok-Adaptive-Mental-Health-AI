@@ -1,0 +1,36 @@
+# PAMHA Recommendation Framework
+
+## Status
+
+This document summarizes the Stage 1 taxonomy, Stage 2 data-model foundation, and Stage 3 pillar services. Its machine-readable source of truth is [`recommendations/`](../recommendations/). Taxonomy, models, validation, approval workflow, SQLite-backed service layer, and WSGI API are implemented as reference capabilities. Production persistence, recommendation ranking, and live module/provider integrations are not. See the [architecture](../recommendations/docs/architecture.md), [pillar implementation](../recommendations/docs/pillar-implementation.md), [API reference](../recommendations/docs/api-reference.md), [security and privacy](../recommendations/docs/security-and-privacy.md), [integration guide](../recommendations/docs/integration-guide.md), [taxonomy reference](../recommendations/docs/taxonomy-reference.md), [data models](../recommendations/docs/data-models.md), [schema reference](../recommendations/docs/data-schema.md), [validation rules](../recommendations/docs/validation-rules.md), [approval workflow](../recommendations/docs/approval-workflow.md), [versioning](../recommendations/docs/versioning.md), [module integration](../recommendations/docs/module-integration.md), [governance policy](../recommendations/governance/recommendation_policy.md), and [roadmap](../recommendations/docs/development-roadmap.md).
+
+## Four official pillars
+
+| ID | Pillar | Purpose |
+| --- | --- | --- |
+| REC-001 | Content | Relevant educational, psychoeducational, audio/visual, motivational, and personalized learning resources |
+| REC-002 | Coping Tools | Optional reflection, gratitude, breathing, relaxation, habits, sleep, emotional skills, stress management, and goal tools |
+| REC-003 | Professional Help | Verified professional discovery, preference-based matching, appointment preparation, referral, supported booking, and follow-up |
+| REC-004 | Support Groups | Local/online group discovery, peer communities, topic groups, facilitated groups, moderated discussions, and group programmes |
+
+Pillars contain categories and types, each declaring metadata requirements, eligibility rules, and supported delivery methods. IDs are stable interfaces; changes require a taxonomy version increment and migration.
+
+## Recommendation contract and eligibility
+
+The [`recommendation.schema.json`](../recommendations/schemas/recommendation.schema.json) defines the central platform-neutral record; [`recommendation-bundle.schema.json`](../recommendations/schemas/recommendation-bundle.schema.json) composes it with source, evidence, eligibility, Safety, and pillar-specific data. The [`feedback.schema.json`](../recommendations/schemas/feedback.schema.json) captures optional engagement and self-reported usefulness separately from clinical outcomes.
+
+Eligibility is a gate, not a ranking score. Rules require relevant consent, age/locale fit, licensed and reviewed content, Safety permission, verified professional credentials/referrals, and group/facilitator safeguards as applicable. Unknown eligibility is not approval. Recommendation relevance and priority are not clinical effectiveness or risk urgency.
+
+## Module relationship and precedence
+
+PAMHA-Adapt is the planned owner of recommendation intelligence and presentation prioritization. Authorized context may include current wellbeing information, Insights, Score history when sufficient and appropriate, user preferences, prior feedback, age and safeguarding constraints, and Knowledge evidence. Minimize data, require purpose-specific consent, and do not infer missing facts.
+
+PAMHA-Safety governs risk restrictions and human escalation. Its restrictions, withholding, or escalation decisions override all ordinary recommendation logic; Safety and crisis response are not a fifth recommendation pillar. PAMHA-Verify (or an authorized verifier) supplies scoped, current professional verification. PAMHA-Insights, PAMHA-Score, PAMHA-Memory, and PAMHA-Knowledge can contribute only through authorized, versioned interfaces. The platform supplies its own licensed catalog items, so the framework is not coupled to Peptok.
+
+## Evaluation and development boundary
+
+Engagement, completion, and user-reported usefulness may be tracked with consent and retention limits. These are not evidence that a recommendation treated a condition or improved clinical outcomes.
+
+This repository includes a tenant-scoped SQLite reference repository, content catalogue, consent-gated coping tools, verification-aware professional discovery, support-group lifecycle, feedback, audit/privacy operations, and a WSGI adapter. It does not include PAMHA-Adapt ranking, a UI, clinical scoring, live module/provider connections, encrypted storage, or a production approval authority. The Stage 2 approval workflow is in-memory and does not authenticate actor claims. Production use requires the security, privacy, integration, and operational work described in the linked specifications; these tests do not establish clinical validation or production readiness.
+
+See the [framework README](../recommendations/README.md) and [governance policy](../recommendations/governance/recommendation_policy.md).

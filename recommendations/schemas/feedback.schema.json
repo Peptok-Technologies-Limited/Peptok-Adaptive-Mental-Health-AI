@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Feedback v1",
+  "description": "Consent-governed pseudonymous feedback. Engagement and usefulness do not establish clinical effectiveness.",
+  "type": "object",
+  "required": ["feedback_id", "recommendation_id", "user_reference", "feedback_type", "feedback_timestamp", "consent_status"],
+  "properties": {
+    "feedback_id": {"type": "string", "minLength": 1},
+    "recommendation_id": {"type": "string", "minLength": 1},
+    "user_reference": {"type": "string", "minLength": 1, "description": "Pseudonymous reference from the integrating platform; never a direct identifier."},
+    "feedback_type": {"enum": ["viewed", "started", "completed", "saved", "dismissed", "not_relevant", "helpful", "not_helpful"]},
+    "engagement_status": {"type": ["string", "null"], "enum": ["not_started", "started", "completed", "saved", "dismissed", null]},
+    "user_reported_usefulness": {"type": ["boolean", "null"]},
+    "user_reported_experience": {"enum": ["positive", "neutral", "negative", "not_reported", null]},
+    "feedback_timestamp": {"type": "string", "format": "date-time"},
+    "consent_status": {"type": "boolean"},
+    "contract_version": {"const": "v1"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"feedback_type": {"enum": ["helpful", "not_helpful"]}}, "required": ["feedback_type"]},
+      "then": {"properties": {"consent_status": {"const": true}}}
+    }
+  ],
+  "additionalProperties": false
+}

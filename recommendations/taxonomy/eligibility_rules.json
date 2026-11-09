@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {"id": "consent_required", "decision": "require", "description": "Obtain purpose-specific, valid consent before using personal data or making a personalized recommendation."},
+    {"id": "age_and_locale_match", "decision": "require", "description": "Confirm the resource's eligible age range, language, jurisdiction, and geographic availability against known, authorized context; otherwise do not personalize or route."},
+    {"id": "content_rights_approved", "decision": "require", "description": "Serve content only when commercial use, display, and delivery rights are explicitly reviewed and approved for the intended use."},
+    {"id": "content_review_approved", "decision": "require", "description": "Content must have current source provenance and required subject-matter review; pending or withdrawn items are ineligible."},
+    {"id": "safety_permitted", "decision": "safety_gate", "description": "PAMHA-Safety policy must permit ordinary recommendation delivery; a safety restriction or escalation overrides this recommendation."},
+    {"id": "safety_escalation_authorized", "decision": "safety_gate", "description": "Human escalation may only be initiated or authorized by PAMHA-Safety under its current policy; ordinary recommendation ranking cannot create or suppress a crisis escalation."},
+    {"id": "professional_verification_required", "decision": "require", "description": "Verify credential, eligibility, jurisdiction, standing, and status through PAMHA-Verify or an authorized provider; show verification scope and freshness."},
+    {"id": "referral_destination_verified", "decision": "require", "description": "Verify destination, contact details, service scope, and jurisdictional availability before presenting referral information."},
+    {"id": "group_safety_reviewed", "decision": "require", "description": "Confirm current group rules, safeguarding and moderation arrangements, age eligibility, and last verification date."},
+    {"id": "facilitator_verified", "decision": "require", "description": "Verify facilitator identity, relevant qualifications or role, and current eligibility before representing a group as facilitated."}
+  ]
+}

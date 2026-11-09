@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation v1",
+  "description": "Platform-neutral lifecycle-managed recommendation. Relevance, priority, and confidence do not represent clinical effectiveness, urgency, or risk.",
+  "type": "object",
+  "required": [
+    "recommendation_id", "pillar_id", "category_id", "title", "description",
+    "recommendation_type", "recommendation_reason", "created_at", "updated_at",
+    "schema_version", "status"
+  ],
+  "properties": {
+    "recommendation_id": {"type": "string", "minLength": 1},
+    "pillar_id": {"enum": ["REC-001", "REC-002", "REC-003", "REC-004"]},
+    "category_id": {"type": "string", "minLength": 1},
+    "subcategory_id": {"type": ["string", "null"]},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "description": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "recommendation_type": {"type": "string", "minLength": 1},
+    "recommendation_reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "status": {"enum": ["draft", "pending_review", "approved", "active", "suspended", "archived"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "schema_version": {"const": "v1"},
+    "record_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "target_population": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "estimated_duration": {"type": ["number", "null"], "minimum": 0},
+    "delivery_method": {"type": ["string", "null"], "minLength": 1},
+    "language": {"type": ["string", "null"], "minLength": 2},
+    "geographic_relevance": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "source_id": {"type": ["string", "null"], "minLength": 1},
+    "evidence_references": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "eligibility_requirements": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "contraindications": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "safety_metadata": {"oneOf": [{"$ref": "safety.schema.json"}, {"type": "null"}]},
+    "tags": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "platform_compatibility": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "metadata": {"type": ["object", "null"], "additionalProperties": true},
+    "relevance_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Context match estimate, not effectiveness."},
+    "priority": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Relative presentation priority, not clinical urgency."},
+    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Confidence in the recommendation record, not evidence certainty or clinical effectiveness."}
+  },
+  "additionalProperties": false
+}

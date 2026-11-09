@@ -1,0 +1,61 @@
+{
+  "taxonomy_version": "1.0.0",
+  "pillars": [
+    {
+      "id": "REC-001",
+      "slug": "content",
+      "name": "Content",
+      "description": "Relevant educational and wellbeing material selected for a person's interests, context, needs, and progress.",
+      "purpose": "Connect people with useful, current, accessible and appropriately licensed wellbeing information without presenting it as individualized clinical care.",
+      "responsible_area": "Content discovery and personalization",
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers", "professionals"],
+      "category_ids": ["content_education", "content_audio_visual", "content_motivation", "content_personalized_learning"],
+      "eligibility_rule_ids": ["consent_required", "age_and_locale_match", "content_rights_approved", "content_review_approved"],
+      "delivery_methods": ["catalog_reference", "platform_resource_link", "structured_content_card"],
+      "safety_considerations": ["Avoid unsupported treatment claims, distress-invalidating language, and materials unsuitable for the person's age or locale."],
+      "potential_integrations": ["pamha_adapt", "pamha_knowledge", "platform_content_catalog"]
+    },
+    {
+      "id": "REC-002",
+      "slug": "coping_tools",
+      "name": "Coping Tools",
+      "description": "Practical, optional activities for everyday emotional and psychological wellbeing.",
+      "purpose": "Offer optional, low-risk activities that support everyday reflection and wellbeing without claiming to treat a condition.",
+      "responsible_area": "Practical wellbeing activities",
+      "applicable_populations": ["adolescents", "adults", "older_adults"],
+      "category_ids": ["coping_reflection", "coping_relaxation", "coping_habits", "coping_emotional_skills", "coping_goals"],
+      "eligibility_rule_ids": ["consent_required", "age_and_locale_match", "safety_permitted"],
+      "delivery_methods": ["guided_activity", "self_directed_activity", "platform_tool_reference"],
+      "safety_considerations": ["Activities are optional and should be stoppable; suitability and potential distress should be reviewed. Safety restrictions override ordinary activity delivery."],
+      "potential_integrations": ["pamha_adapt", "pamha_safety", "platform_wellbeing_tools"]
+    },
+    {
+      "id": "REC-003",
+      "slug": "professional_help",
+      "name": "Professional Help",
+      "description": "Connections to qualified human professionals and appropriate services.",
+      "purpose": "Help people find and prepare to contact appropriate human professionals and support services.",
+      "responsible_area": "Qualified human support",
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers"],
+      "category_ids": ["professional_discovery", "professional_matching", "professional_preparation", "professional_referrals", "professional_booking", "professional_follow_up"],
+      "eligibility_rule_ids": ["consent_required", "age_and_locale_match", "professional_verification_required", "safety_permitted"],
+      "delivery_methods": ["verified_directory_reference", "referral_information", "preparation_resource", "booking_handoff", "human_escalation_handoff"],
+      "safety_considerations": ["AI must not certify qualifications or independently make clinical determinations. Human escalation and crisis response remain governed by PAMHA-Safety."],
+      "potential_integrations": ["pamha_adapt", "pamha_verify", "pamha_safety", "authorized_referral_and_booking_providers"]
+    },
+    {
+      "id": "REC-004",
+      "slug": "support_groups",
+      "name": "Support Groups",
+      "description": "Discovery of appropriate peer communities and facilitated group support.",
+      "purpose": "Connect people with relevant peer and facilitated communities with transparent safety, access and moderation information.",
+      "responsible_area": "Peer and community support",
+      "applicable_populations": ["adolescents", "adults", "older_adults", "caregivers"],
+      "category_ids": ["groups_discovery", "groups_peer_community", "groups_facilitated", "groups_programmes"],
+      "eligibility_rule_ids": ["consent_required", "age_and_locale_match", "group_safety_reviewed", "safety_permitted"],
+      "delivery_methods": ["group_directory_reference", "community_reference", "programme_information", "platform_join_handoff"],
+      "safety_considerations": ["Confirm group age limits, moderation, safeguarding, accessibility and last verification. Peer support is not professional care."],
+      "potential_integrations": ["pamha_adapt", "pamha_safety", "platform_community_catalog", "authorized_group_directories"]
+    }
+  ]
+}

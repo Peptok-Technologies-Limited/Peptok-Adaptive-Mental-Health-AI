@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Source",
+  "type": "object",
+  "required": ["source_id", "source_type", "source_name", "author_or_organisation", "licence_type", "commercial_use_permission", "training_permission", "redistribution_permission", "attribution_requirements", "verification_status"],
+  "properties": {
+    "source_id": {"type": "string", "minLength": 1},
+    "source_type": {"enum": ["platform_catalog", "knowledge_item", "pamha_module", "professional_registry", "support_group_registry", "other"]},
+    "source_name": {"type": "string", "minLength": 1},
+    "author_or_organisation": {"type": "string", "minLength": 1},
+    "source_url": {"type": ["string", "null"]},
+    "publication_date": {"type": ["string", "null"]},
+    "licence_type": {"type": "string", "minLength": 1},
+    "commercial_use_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]},
+    "training_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"], "description": "Separate permission; knowledge inclusion does not authorize foundation-model training."},
+    "delivery_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]},
+    "redistribution_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]},
+    "attribution_requirements": {"type": "string"},
+    "verification_status": {"enum": ["pending", "approved", "restricted", "rejected", "not_required"]},
+    "last_reviewed_at": {"type": ["string", "null"], "format": "date-time"},
+    "provenance_metadata": {"type": ["object", "null"], "additionalProperties": true}
+  },
+  "additionalProperties": false
+}

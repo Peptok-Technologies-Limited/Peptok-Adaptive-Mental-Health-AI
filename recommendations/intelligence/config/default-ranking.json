@@ -1,0 +1,14 @@
+{
+  "version": "unweighted-v1",
+  "strategy": "unweighted_match_proportion_v1",
+  "factors": [
+    "need",
+    "interest",
+    "goal",
+    "language",
+    "geography",
+    "format"
+  ],
+  "repeat_exclusion_days": 30,
+  "high_relevance_threshold": 0.75
+}

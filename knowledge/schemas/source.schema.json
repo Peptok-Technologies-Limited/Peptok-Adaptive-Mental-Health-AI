@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA governed knowledge source",
+  "type": "object",
+  "required": ["source_id", "title", "source_type", "publisher", "license", "rights_review", "evidence_classification", "evidence_quality", "confidence", "applicable_populations", "geographic_relevance", "cultural_relevance", "language", "clinical_review", "last_reviewed_on", "review_due_on", "update_status", "review_status", "record_version"],
+  "properties": {
+    "source_id": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1},
+    "source_type": {"enum": ["guideline", "systematic_review", "research_article", "book", "instrument", "public_health_resource", "professional_standard", "other"]},
+    "authors": {"type": "array", "items": {"type": "string"}},
+    "publisher": {"type": "string", "minLength": 1},
+    "source_url": {"type": ["string", "null"]},
+    "doi_or_identifier": {"type": ["string", "null"]},
+    "published_on": {"type": ["string", "null"], "format": "date"},
+    "acquired_on": {"type": "string", "format": "date"},
+    "license": {
+      "type": "object",
+      "required": ["name", "version", "commercial_ai_use_permission", "model_training_permission", "attribution_requirements", "modification_restrictions", "redistribution_restrictions"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "version": {"type": ["string", "null"]},
+        "commercial_ai_use_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]},
+        "model_training_permission": {"enum": ["permitted", "prohibited", "unknown", "not_applicable"]},
+        "attribution_requirements": {"type": "string"},
+        "modification_restrictions": {"type": "string"},
+        "redistribution_restrictions": {"type": "string"},
+        "permission_evidence_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "rights_review": {
+      "type": "object",
+      "required": ["status", "reviewer_role", "reviewed_on"],
+      "properties": {
+        "status": {"enum": ["pending", "approved", "restricted", "rejected"]},
+        "reviewer_role": {"type": "string", "minLength": 1},
+        "reviewed_on": {"type": ["string", "null"], "format": "date"},
+        "notes_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "evidence_classification": {"enum": ["clinical_guideline", "systematic_review", "randomized_controlled_trial", "observational_study", "qualitative_study", "expert_consensus", "educational_reference", "lived_experience", "other"]},
+    "evidence_quality": {"enum": ["high", "moderate", "low", "very_low", "not_assessed"]},
+    "confidence": {"enum": ["high", "moderate", "low", "not_assessed"]},
+    "applicable_populations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+    "geographic_relevance": {"type": "array", "items": {"type": "string"}},
+    "cultural_relevance": {"type": "array", "items": {"type": "string"}},
+    "clinical_review": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["not_required", "pending", "approved", "restricted", "rejected"]},
+        "reviewer_role": {"type": ["string", "null"]},
+        "reviewed_on": {"type": ["string", "null"], "format": "date"},
+        "notes_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "last_reviewed_on": {"type": ["string", "null"], "format": "date"},
+    "review_due_on": {"type": ["string", "null"], "format": "date"},
+    "update_status": {"enum": ["current", "review_due", "superseded", "withdrawn", "unknown"]},
+    "record_version": {"type": "string", "minLength": 1},
+    "previous_record_version": {"type": ["string", "null"]},
+    "geographic_relevance": {"type": "array", "items": {"type": "string"}},
+    "cultural_relevance": {"type": "array", "items": {"type": "string"}},
+    "language": {"type": "string", "minLength": 2}
+  },
+  "additionalProperties": false
+}

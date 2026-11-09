@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Professional Help Recommendation Details",
+  "type": "object",
+  "required": ["recommendation"],
+  "properties": {
+    "recommendation": {"$ref": "recommendation.schema.json"},
+    "professional_reference": {"type": ["string", "null"], "minLength": 1},
+    "professional_category": {"type": ["string", "null"], "minLength": 1},
+    "credential_status": {"enum": ["verified", "pending", "unverified", "expired", "restricted"]},
+    "verifier": {"enum": ["pamha_verify", "authorized_external_verifier", "not_verified"]},
+    "verification_checked_at": {"type": ["string", "null"], "format": "date-time"},
+    "regulatory_authority": {"type": ["string", "null"]},
+    "professional_specialisations": {"type": "array", "items": {"type": "string"}},
+    "service_type": {"type": ["string", "null"], "minLength": 1},
+    "availability_reference": {"type": ["string", "null"]},
+    "service_region": {"type": "array", "items": {"type": "string"}},
+    "referral_reason": {"type": ["string", "null"]},
+    "matching_criteria": {"type": "array", "items": {"type": "string"}},
+    "appointment_preparation_resources": {"type": "array", "items": {"type": "string"}},
+    "human_escalation_required": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}

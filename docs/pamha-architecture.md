@@ -23,6 +23,10 @@ Capabilities are independently versioned services or packages with explicit inpu
 
 The framework-neutral `AssessmentService` and `AssessmentProcessor` protocol in `pamha_core.integration` are the general extension boundary. PAMHA-Insights and PAMHA-Score are separate packages (`pamha_core.insights` and `pamha_core.score`) with independent engines, contracts, consent gates, and WSGI adapters. They do not depend on the Transformer or each other; Score exposes its indicator normalization definitions for compatible Insights comparisons. The Score method is deterministic and owned by Score; Insights cannot change or override it.
 
+The versioned [PAMHA Knowledge Architecture](PAMHA_KNOWLEDGE_ARCHITECTURE.md) defines a separate, governed taxonomy and future retrieval contract. It is not a knowledge corpus or training input. Its Insights and Score routes are taxonomy declarations only; no module in this repository currently performs knowledge retrieval.
+
+The [PAMHA Recommendation Framework](PAMHA_RECOMMENDATION_FRAMEWORK.md) defines four structured recommendation pillars and their eligibility and provenance contracts. PAMHA-Adapt is the planned orchestration owner; PAMHA-Safety overrides ordinary recommendations, and professional listings depend on PAMHA-Verify or an authorized verifier. Taxonomy and schemas are implemented, but no recommendation engine or delivery integration is present.
+
 ## Integration contract and access control
 
 Integrations exchange versioned `AssessmentRequest` and `AssessmentResponse` objects, defined in Python and the language-neutral [assessment v1 JSON Schema](../configs/assessment-v1.schema.json). Requests identify an opaque `subject_ref`, an aware observation timestamp, explicitly requested capabilities, and JSON-compatible signals. Responses carry structured capability outputs, optional confidence, explanations, and safety flags. The service denies capabilities that are not enabled before invoking the processor. Do not put a tenant ID, direct identity, or consent assertion in the signal payload and treat it as trusted authorization.

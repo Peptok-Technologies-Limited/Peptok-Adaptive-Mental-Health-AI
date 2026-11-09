@@ -1,0 +1,46 @@
+{
+  "mapping_version": "1.0.0",
+  "notice": "These are taxonomy routing declarations, not live retrieval integrations or clinical policies.",
+  "modules": [
+    {
+      "id": "pamha_insights",
+      "name": "PAMHA-Insights",
+      "implementation_status": "implemented_mapping_only",
+      "domain_ids": ["mental_health_assessment_screening", "mental_health_research_evidence", "human_behaviour_behavioural_science", "relationships_social_psychology", "sleep_physical_wellbeing", "stress_anxiety_management", "personal_development_resilience"],
+      "capability_ids": ["longitudinal_wellbeing_intelligence", "knowledge_retrieval_reasoning", "evidence_governance"],
+      "retrieval_scope": "Structured, authorized wellbeing observations and approved measurement documentation; no free-text clinical inference."
+    },
+    {
+      "id": "pamha_score",
+      "name": "PAMHA-Score",
+      "implementation_status": "implemented_mapping_only",
+      "domain_ids": ["mental_health_assessment_screening", "mental_health_research_evidence", "emotional_intelligence", "stress_anxiety_management", "sleep_physical_wellbeing", "relationships_social_psychology", "personal_development_resilience"],
+      "capability_ids": ["longitudinal_wellbeing_intelligence", "knowledge_retrieval_reasoning", "evidence_governance"],
+      "retrieval_scope": "Indicator definitions and measurement evidence only; current score remains a provisional, unvalidated deterministic prototype."
+    },
+    {
+      "id": "pamha_converse",
+      "name": "PAMHA-Converse",
+      "implementation_status": "planned",
+      "domain_ids": ["psychology", "emotional_intelligence", "stress_anxiety_management", "relationships_social_psychology", "trauma_recovery", "mental_health_ethics_professional_practice", "mental_health_research_evidence"],
+      "capability_ids": ["cultural_linguistic_intelligence", "developmental_psychology", "personalisation_intelligence", "conversational_intelligence", "knowledge_retrieval_reasoning", "recommendation_intelligence", "evidence_governance"],
+      "retrieval_scope": "Future governed educational and wellbeing responses; must not represent the system as a therapist or substitute for care."
+    },
+    {
+      "id": "pamha_safety",
+      "name": "PAMHA-Safety",
+      "implementation_status": "planned",
+      "domain_ids": ["crisis_intervention_suicide_prevention", "mental_health_ethics_professional_practice", "clinical_mental_health"],
+      "capability_ids": ["cultural_linguistic_intelligence", "developmental_psychology", "safety_risk_intelligence", "knowledge_retrieval_reasoning", "evidence_governance"],
+      "retrieval_scope": "Future safety-reviewed guidance and verified referral information under a separately validated safety policy."
+    },
+    {
+      "id": "pamha_adapt",
+      "name": "PAMHA-Adapt",
+      "implementation_status": "planned",
+      "domain_ids": ["human_behaviour_behavioural_science", "personal_development_resilience", "positive_psychology", "sleep_physical_wellbeing", "relationships_social_psychology", "mental_health_research_evidence"],
+      "capability_ids": ["cultural_linguistic_intelligence", "developmental_psychology", "personalisation_intelligence", "longitudinal_wellbeing_intelligence", "recommendation_intelligence", "knowledge_retrieval_reasoning", "evidence_governance"],
+      "retrieval_scope": "Future preference-aware selection of proportionate wellbeing resources; requires consent and policy controls."
+    }
+  ]
+}

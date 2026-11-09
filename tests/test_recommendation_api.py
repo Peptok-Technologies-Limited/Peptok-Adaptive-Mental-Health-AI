@@ -1,0 +1,229 @@
+import io
+import json
+from datetime import datetime, timezone
+
+from pamha_core.integration import TenantPrincipal
+from pamha_core.recommendations import (
+	ContentCatalogService,
+	CopingToolsService,
+	ProfessionalHelpService,
+	RecommendationAuditService,
+	RecommendationFeedbackService,
+	RecommendationPrivacyService,
+	SQLiteRecommendationRepository,
+	SupportGroupsService,
+	create_wsgi_app,
+)
+from pamha_core.recommendations.services import (
+	DATA_PURPOSE_COPING,
+	DATA_PURPOSE_JOURNAL,
+	DATA_PURPOSE_GROUP_MEMBERSHIP,
+	DATA_PURPOSE_GRATITUDE,
+	DATA_PURPOSE_FEEDBACK,
+)
+
+
+TENANT = "tenant-api"
+SUBJECT = "subject:api"
+CONSENT = "consent:api"
+SCOPES = frozenset({
+	"recommendations:content:read", "recommendations:content:write",
+	"recommendations:content:review", "recommendations:content:rights:review",
+	"recommendations:content:source:verify", "recommendations:coping:read",
+	"recommendations:coping:write", "recommendations:professionals:read",
+	"recommendations:professionals:write", "recommendations:referrals:write",
+	"recommendations:groups:read", "recommendations:groups:write",
+	"recommendations:groups:moderate", "recommendations:feedback:write",
+	"recommendations:privacy:erase", "recommendations:audit:read",
+})
+
+
+class Consent:
+	def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+		return (
+			tenant_id == TENANT and subject_ref == SUBJECT and consent_ref == CONSENT
+			and purpose in {
+				DATA_PURPOSE_COPING, DATA_PURPOSE_JOURNAL, DATA_PURPOSE_GRATITUDE,
+				DATA_PURPOSE_GROUP_MEMBERSHIP, DATA_PURPOSE_FEEDBACK,
+			}
+		)
+
+
+def build_app(tmp_path, max_request_bytes=262_144):
+	repository = SQLiteRecommendationRepository(tmp_path / "recommendations-api.sqlite")
+	consent = Consent()
+	principals = {
+		"valid": TenantPrincipal(TENANT, "integration:api", SCOPES),
+		"other": TenantPrincipal("tenant-other", "integration:other", SCOPES),
+	}
+	app = create_wsgi_app(
+		ContentCatalogService(repository),
+		CopingToolsService(repository, consent),
+		ProfessionalHelpService(repository, consent),
+		SupportGroupsService(repository, consent),
+		RecommendationFeedbackService(repository, consent),
+		lambda token: principals.get(token),
+		max_request_bytes=max_request_bytes,
+		audit=RecommendationAuditService(repository),
+		privacy=RecommendationPrivacyService(repository),
+	)
+	return app, repository
+
+
+def call(app, path, method="GET", body=None, query="", token="valid", content_type="application/json"):
+	encoded = json.dumps(body).encode() if body is not None else b""
+	statuses = []
+	headers = []
+
+	def start_response(status, response_headers):
+		statuses.append(status)
+		headers.extend(response_headers)
+
+	environ = {
+		"PATH_INFO": path, "QUERY_STRING": query, "REQUEST_METHOD": method,
+		"CONTENT_TYPE": content_type, "CONTENT_LENGTH": str(len(encoded)),
+		"HTTP_AUTHORIZATION": f"Bearer {token}", "wsgi.input": io.BytesIO(encoded),
+	}
+	response = json.loads(b"".join(app(environ, start_response)))
+	return statuses[0], response, headers
+
+
+def test_wsgi_api_auth_consent_journal_privacy_and_audit(tmp_path):
+	app, repository = build_app(tmp_path)
+	status, body, _ = call(app, "/v1/recommendations/coping/journal", "POST", {
+		"subject_ref": SUBJECT, "consent_ref": CONSENT,
+		"entry": {"title": "Synthetic", "text": "Private test-only journal content."},
+	})
+	assert status.startswith("201")
+	entry_id = body["entry_id"]
+	assert body["record_version"] == 1
+
+	status, body, _ = call(
+		app, "/v1/recommendations/coping/journal", query=f"subject_ref={SUBJECT}&consent_ref={CONSENT}",
+	)
+	assert status.startswith("200") and body["entries"][0]["entry_id"] == entry_id
+	status, body, _ = call(
+		app, f"/v1/recommendations/coping/journal/{entry_id}",
+		query=f"subject_ref={SUBJECT}&consent_ref={CONSENT}",
+	)
+	assert status.startswith("200") and body["text"] == "Private test-only journal content."
+
+	status, _body, _ = call(app, "/v1/recommendations/coping/journal", "POST", {
+		"subject_ref": SUBJECT, "consent_ref": "revoked",
+		"entry": {"text": "must not persist"},
+	})
+	assert status.startswith("403")
+	status, _body, headers = call(app, "/v1/recommendations/coping/journal", "GET", token="bad")
+	assert status.startswith("401")
+	assert any(key == "Cache-Control" and value == "no-store" for key, value in headers)
+
+	status, body, _ = call(app, "/v1/recommendations/audit", query="limit=10")
+	assert status.startswith("200")
+	assert body["events"][0]["event_type"] == "created"
+	assert "Private test-only journal content." not in json.dumps(body)
+
+	status, body, _ = call(
+		app, "/v1/recommendations/privacy", "POST", {"subject_ref": SUBJECT},
+	)
+	assert status.startswith("200") and body["deleted_records"] == 1
+	assert repository.list(TENANT, "journal_entry", owner_ref=SUBJECT) == ()
+
+
+def test_api_content_version_gates_and_request_bounds(tmp_path):
+	app, _repository = build_app(tmp_path)
+	content = {
+		"content_id": "api-content",
+		"title": "Synthetic API content",
+		"description": "No real resource or clinical evidence.",
+		"category": "mental_health_education", "format": "article",
+		"author_or_organisation": "Synthetic test source",
+		"source_ref": "source:api", "source_verification_status": "pending",
+		"resource_ref": "catalog:opaque", "language": "en",
+		"age_suitability": ["adults"], "licence": {"name": "synthetic"},
+		"permissions": {"commercial_use": True, "platform_delivery": True},
+		"editorial_review_status": "approved", "accessibility": {},
+	}
+	status, record, _ = call(
+		app, "/v1/recommendations/content", "POST", {"content": content},
+	)
+	assert status.startswith("201")
+	assert record["status"] == "draft"
+	status, response, _ = call(app, "/v1/recommendations/content", query="q=Synthetic")
+	assert status.startswith("200") and response["items"] == []
+
+	status, response, _ = call(
+		app, "/v1/recommendations/content/api-content", "PUT",
+		{"expected_version": 1, "content": content},
+	)
+	assert status.startswith("200") and response["status"] == "draft"
+	status, response, _ = call(
+		app, "/v1/recommendations/content", "POST", {"unexpected": True},
+	)
+	assert status.startswith("422")
+
+	status, _response, _ = call(
+		app, "/v1/recommendations/content", "POST", {}, content_type="text/plain",
+	)
+	assert status.startswith("415")
+
+	large_body = b"x" * 10
+	app, _ = build_app(tmp_path, max_request_bytes=9)
+	statuses = []
+
+	def start_response(status, _headers):
+		statuses.append(status)
+
+	response = b"".join(app({
+		"PATH_INFO": "/v1/recommendations/content", "REQUEST_METHOD": "POST",
+		"CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(large_body)),
+		"HTTP_AUTHORIZATION": "Bearer valid", "wsgi.input": io.BytesIO(large_body),
+	}, start_response))
+	assert statuses[0].startswith("413")
+	assert json.loads(response)["error"] == "request_too_large"
+
+
+def test_wsgi_api_tenant_mismatch_does_not_read_another_tenant(tmp_path):
+	app, repository = build_app(tmp_path)
+	status, _, _ = call(
+		app, "/v1/recommendations/coping/journal", "POST", {
+			"subject_ref": SUBJECT, "consent_ref": CONSENT,
+			"entry": {"text": "belongs to tenant-api"},
+		},
+	)
+	assert status.startswith("201")
+	status, _, _ = call(
+		app, "/v1/recommendations/coping/journal",
+		query=f"subject_ref={SUBJECT}&consent_ref={CONSENT}", token="other",
+	)
+	assert status.startswith("403")
+	assert repository.list(TENANT, "journal_entry", owner_ref=SUBJECT)
+
+
+def test_wsgi_api_feedback_is_consent_gated_and_distinct_from_effectiveness(tmp_path):
+	app, repository = build_app(tmp_path)
+	feedback = {
+		"feedback_id": "feedback:api",
+		"recommendation_id": "recommendation:opaque",
+		"user_reference": SUBJECT,
+		"feedback_type": "helpful",
+		"engagement_status": "completed",
+		"user_reported_usefulness": True,
+		"user_reported_experience": "positive",
+		"feedback_timestamp": datetime.now(timezone.utc).isoformat(),
+		"consent_status": True,
+	}
+	status, body, _ = call(
+		app, "/v1/recommendations/feedback", "POST",
+		{"consent_ref": CONSENT, "feedback": feedback},
+	)
+	assert status.startswith("201")
+	assert body["feedback_id"] == feedback["feedback_id"]
+	assert body["user_reported_usefulness"] is True
+	assert "clinical_effectiveness" not in body
+	assert len(repository.list(TENANT, "recommendation_feedback", owner_ref=SUBJECT)) == 1
+
+	status, _, _ = call(
+		app, "/v1/recommendations/feedback", "POST",
+		{"consent_ref": "revoked", "feedback": feedback},
+	)
+	assert status.startswith("403")

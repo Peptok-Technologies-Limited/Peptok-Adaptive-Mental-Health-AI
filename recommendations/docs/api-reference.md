@@ -1,0 +1,97 @@
+# Recommendations API reference
+
+`create_wsgi_app` exposes a versioned WSGI adapter under `/v1/recommendations`. Every request requires `Authorization: Bearer <platform-token>`. The injected authenticator must validate the token and return a trusted `TenantPrincipal`; callers cannot select a tenant in the request body. Write requests require `Content-Type: application/json`, a valid `Content-Length`, and a JSON object. The default body limit is 262,144 bytes and can be changed at app construction. Responses include no-store/security headers.
+
+All paths below are relative to `/v1/recommendations`. Query strings are URL-encoded. Private records require the relevant `subject_ref` and `consent_ref`; these are opaque references, not credentials. The caller must enforce appropriate consent collection and revocation.
+
+## Recommendation intelligence
+
+These endpoints require an injected `RecommendationIntelligenceService`. Generation requires an affirmative, current PAMHA-Safety decision and recommendation-personalization consent. Context facts use short normalized codes; raw journal entries and conversation narratives are not accepted.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/generate` | Generate recommendations from `{ "request": { "subject_ref", "consent_ref", "facts": [], "focus_pillars": [], "limit" } }`. |
+| POST | `/refresh` | Re-evaluate the same request contract for a fresh result. |
+| GET | `/status` | Report enabled pillars, ranking version, configured context sources, and Safety adapter status. |
+| GET | `/{recommendation_id}?subject_ref=...` | Retrieve an owned recommendation record. |
+| GET | `/{recommendation_id}/explain?subject_ref=...` | Retrieve explanation and limitations. |
+| POST | `/explain` | Explain with `{ "recommendation_id", "subject_ref" }`. |
+| GET | `/history?subject_ref=...&limit=...` | List recommendation records, limited to 100. |
+| POST | `/history/reset` | Delete recommendation history and related decision/feedback metadata for `{ "subject_ref", "consent_ref" }`. |
+| GET | `/preferences?subject_ref=...&consent_ref=...` | Read consented, versioned user preferences. |
+| POST | `/preferences` | Save `{ "subject_ref", "consent_ref", "preferences": { ... }, "expected_version": 1 }`; omit `expected_version` on create and provide it on update. |
+| POST | `/dismiss` | Record dismissal with `{ "subject_ref", "consent_ref", "recommendation_id" }`. |
+| POST | `/{recommendation_id}/feedback` | Submit consented feedback using `{ "subject_ref", "consent_ref", "feedback": { ... } }`. |
+
+Use the [intelligence documentation](../intelligence/README.md) for fact provenance, eligibility, Safety behavior, ranking semantics, and evaluation limits. A `high_relevance` label is not clinical urgency; recommendation relevance, calibrated confidence, engagement, and clinical effectiveness are distinct.
+
+## Content
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/content` | Search with `q`, `category`, `format`, `language`, `age_group`, `geography`, `tag`, `limit`. |
+| POST | `/content` | Create `{ "content": { ... } }`; creates a draft. |
+| GET | `/content/{content_id}` | Retrieve a catalog record. |
+| PUT | `/content/{content_id}` | Versioned update `{ "expected_version": 1, "content": { ... } }`; resets approvals. |
+| GET | `/content/categories` | List supported categories. |
+| GET | `/content/categories/{category}` | Browse an eligible category. |
+| GET | `/content/outdated?review_before=...` | Find records due for review. |
+| POST | `/content/{id}/status` | Change status with `status` and `expected_version`. |
+| POST | `/content/{id}/source-verification` | Record verifier status, `verification_ref`, `checked_at`, version. |
+| POST | `/content/{id}/rights` | Record permissions, `review_ref`, `reviewed_at`, version. |
+| POST | `/content/{id}/availability` | Update availability with status and expected version. |
+| GET | `/content/{id}/availability` | Retrieve delivery eligibility/availability. |
+| GET | `/content/{id}/related` | Find related catalogue records. |
+
+## Coping tools
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/coping/tools` | List supported tool types. |
+| POST / GET | `/coping/journal` | Create `{subject_ref, consent_ref, entry}` or list entries with those refs in query. |
+| GET / POST | `/coping/journal/prompts` | Read or add consented prompts. |
+| GET / PUT / DELETE | `/coping/journal/{entry_id}` | Read/update a versioned entry or delete it. |
+| POST / GET | `/coping/gratitude` | Create or list gratitude entries. |
+| POST / GET | `/coping/gratitude/prompts` | Add or list prompts. |
+| POST | `/coping/gratitude/goals` | Set a goal; no reminder is sent unless separately integrated. |
+| POST | `/coping/breathing/sessions` | Start a bounded session. |
+| POST | `/coping/breathing/sessions/{id}/complete` | Complete a session. |
+| POST / GET | `/coping/habits` | Create or list habits. |
+| POST | `/coping/habits/{id}/completions` | Record a completion date. |
+| PUT / DELETE | `/coping/habits/{id}` | Versioned update or delete. |
+
+## Professional Help
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST / GET | `/professionals` | Register a provider record or search verified active providers. |
+| POST | `/professionals/matching` | Preference-based matching; requires subject/consent refs and user-stated `needs`. |
+| GET | `/professionals/{id}/verification` | Retrieve current verifier status. |
+| POST / GET | `/preparations` | Create a consented private preparation record or retrieve it by ID/query refs. |
+| POST | `/preparations/{id}/share` | Prepare explicitly selected fields with separate share consent; does not transmit. |
+| POST | `/referrals` | Create a user-requested referral. |
+| POST | `/referrals/{id}/status` | Apply an authorized referral status transition. |
+| GET | `/bookings/availability` | Get availability from configured booking provider. |
+| POST | `/bookings` | Request booking through configured provider. |
+| GET / DELETE | `/bookings/{id}` | Read or cancel through configured provider. |
+| POST | `/escalations` | Request a Safety-authorized, configured human handoff. |
+
+## Support Groups, feedback, and privacy
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST / GET | `/groups` | Create a group record or search eligible moderated groups. |
+| GET | `/groups/{id}?age=...` | Retrieve details only after age eligibility check. |
+| POST | `/groups/{id}/status` | Set group lifecycle status. |
+| POST | `/groups/{id}/memberships` | Request membership with subject, consent, and age. |
+| POST | `/memberships/{id}/status` | Request/approve/join/leave/reject with expected version and owner context as required. |
+| POST | `/groups/{id}/reports` | Submit a metadata-only safety report reference. |
+| POST | `/feedback` | Submit consented recommendation feedback. |
+| GET | `/audit` | Read tenant-scoped metadata audit events. |
+| POST | `/privacy` | Erase a subject's owned recommendation records/history. |
+
+## Responses and errors
+
+Successful requests return JSON and the operation's appropriate 200, 201, or 202 status. The service returns structured errors for unsupported media types (415), oversized requests (413), missing content length (411), invalid input (422), authentication failure (401), denied scope/consent (403), missing records (404), conflicts/version errors (409), unavailable external providers (503), and unexpected internal failures (500). Error messages should not be used as control flow. A provider timeout/failure is not converted into a successful booking, referral, or escalation.
+
+The WSGI interface is a reference adapter, not a complete OpenAPI contract or a production server configuration. Deploy behind a maintained WSGI server and platform gateway with TLS, rate limits, monitoring, and request timeouts.

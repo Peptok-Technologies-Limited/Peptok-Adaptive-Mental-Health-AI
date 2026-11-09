@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Recommendation Safety Metadata",
+  "type": "object",
+  "required": ["safety_id", "recommendation_id", "safety_level", "potential_risks", "contraindications", "safeguarding_requirements", "professional_review_required", "escalation_required", "escalation_conditions", "safety_review_status", "unresolved_critical_issues"],
+  "properties": {
+    "safety_id": {"type": "string", "minLength": 1},
+    "recommendation_id": {"type": "string", "minLength": 1},
+    "safety_level": {"enum": ["standard", "caution", "restricted", "safety_controlled"]},
+    "potential_risks": {"type": "array", "items": {"type": "string"}},
+    "contraindications": {"type": "array", "items": {"type": "string"}},
+    "safeguarding_requirements": {"type": "array", "items": {"type": "string"}},
+    "professional_review_required": {"type": "boolean"},
+    "escalation_required": {"type": "boolean"},
+    "escalation_conditions": {"type": "array", "items": {"type": "string"}},
+    "safety_review_status": {"enum": ["pending", "approved", "restricted", "rejected", "not_required"]},
+    "unresolved_critical_issues": {"type": "array", "items": {"type": "string"}},
+    "reviewed_by": {"type": ["string", "null"]},
+    "last_reviewed_at": {"type": ["string", "null"], "format": "date-time"}
+  },
+  "allOf": [
+    {"if": {"properties": {"escalation_required": {"const": true}}, "required": ["escalation_required"]}, "then": {"properties": {"escalation_conditions": {"minItems": 1}}}}
+  ],
+  "additionalProperties": false
+}
