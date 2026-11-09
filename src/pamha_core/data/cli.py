@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .preparation import prepare_corpus, verify_prepared_dataset
 from .registry import APPROVAL_STATUSES, DatasetRegistry
+from .specialized import discover_specialized_datasets, prepare_specialized_datasets
 
 
 def _json_object(path: Path) -> dict:
@@ -70,6 +71,20 @@ def main() -> None:
 	command = commands.add_parser("verify", help="Verify a prepared dataset before training")
 	command.add_argument("--dataset-dir", type=Path, required=True)
 
+	command = commands.add_parser(
+		"prepare-specialized",
+		help="Normalize and screen configured domain datasets into a training-blocked quarantine",
+	)
+	command.add_argument("--catalog", type=Path, required=True)
+	command.add_argument("--workspace-root", type=Path, default=Path.cwd())
+
+	command = commands.add_parser(
+		"discover-specialized",
+		help="List configured domain datasets and their approval-gated availability",
+	)
+	command.add_argument("--catalog", type=Path, required=True)
+	command.add_argument("--workspace-root", type=Path, default=Path.cwd())
+
 	command = commands.add_parser("show-document", help="Show a document's approval and processing state")
 	command.add_argument("--registry", type=Path, required=True)
 	command.add_argument("--tenant-id", required=True)
@@ -123,6 +138,22 @@ def main() -> None:
 	elif args.command == "verify":
 		manifest = verify_prepared_dataset(args.dataset_dir)
 		print(f"Verified {manifest['dataset_name']} {manifest['dataset_version']} ({manifest['dataset_identity']})")
+	elif args.command == "prepare-specialized":
+		report = prepare_specialized_datasets(args.catalog, args.workspace_root)
+		print(json.dumps({
+			"status": report["status"],
+			"training_eligible": report["training_eligible"],
+			"datasets": [
+				{
+					"dataset_id": item["dataset_id"],
+					"files": len(item["files"]),
+					"candidate_roles": item["candidate_roles"],
+				}
+				for item in report["datasets"]
+			],
+		}, indent=2))
+	elif args.command == "discover-specialized":
+		print(json.dumps(discover_specialized_datasets(args.catalog, args.workspace_root), indent=2))
 	elif args.command == "show-document":
 		result = DatasetRegistry(args.registry, tenant_id=args.tenant_id).get_document(args.document_id)
 		if result is None:

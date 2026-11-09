@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "tenant_id": "pamha-specialized-mental-health-local",
+  "registry_path": "data/registry/mental-health-datasets.sqlite",
+  "output_root": "data/quarantine/mental_health/specialized",
+  "datasets": [
+    {
+      "id": "mentalchat16k",
+      "dataset_name": "MentalChat16K",
+      "raw_files": [
+        "data/raw/mentalchat16k/Interview_Data_6K.csv",
+        "data/raw/mentalchat16k/Synthetic_Data_10K.csv"
+      ],
+      "source_metadata": {
+        "original_source": "PennShenLab MentalChat16K GitHub repository and its linked Hugging Face dataset repository",
+        "publisher": "PennShenLab / ShenLab",
+        "source_url": "https://github.com/PennShenLab/MentalChat16K",
+        "author_rightsholder": "Unknown; obtain confirmation for interview-derived records",
+        "license_name": "MIT (Hugging Face dataset card metadata; scope and underlying interview rights unresolved)",
+        "license_version": "Hugging Face revision 5f60cd380cfc58f0f12d44892bed41ee3670a70a",
+        "source_type": "open_access_research",
+        "acquisition_method": "Git clone of GitHub source repository plus pinned Hugging Face dataset files",
+        "modification_restrictions": "Hugging Face metadata declares MIT; GitHub LICENSE covers software/documentation. Confirm that the dataset license covers all records and interview-derived material before modification for training.",
+        "redistribution_restrictions": "Do not redistribute the interview-derived records until rightsholder, participant consent, privacy, and license scope are verified.",
+        "attribution_requirements": "Retain the MIT notice where applicable and cite MentalChat16K and its authors; identify the source revision and any changes."
+      },
+      "files": [
+        {
+          "path": "data/raw/mentalchat16k/Interview_Data_6K.csv",
+          "format": "csv",
+          "transform": "messages_instruction_input_output",
+          "required_fields": ["input", "output"],
+          "candidate_roles": ["domain_sft_candidate", "conversational_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/mentalchat16k/Synthetic_Data_10K.csv",
+          "format": "csv",
+          "transform": "messages_instruction_input_output",
+          "required_fields": ["input", "output"],
+          "candidate_roles": ["domain_sft_candidate", "conversational_sft_candidate", "evaluation_candidate"]
+        }
+      ]
+    },
+    {
+      "id": "kaggle_mental_health",
+      "dataset_name": "Kaggle Mental Health",
+      "archive_extraction": {
+        "archive_path": "data/raw/kaggle_mental_health/archive.zip",
+        "target_directory": "data/raw/kaggle_mental_health/extracted",
+        "max_files": 16,
+        "max_uncompressed_bytes": 400000000
+      },
+      "raw_files": [
+        "data/raw/kaggle_mental_health/archive.zip",
+        "data/raw/kaggle_mental_health/extracted/combined_intents.json",
+        "data/raw/kaggle_mental_health/extracted/conversations_training.csv",
+        "data/raw/kaggle_mental_health/extracted/conversations_training.json",
+        "data/raw/kaggle_mental_health/extracted/dialogues_training.csv",
+        "data/raw/kaggle_mental_health/extracted/mental_health_comprehensive.csv",
+        "data/raw/kaggle_mental_health/extracted/mental_health_conversations.csv",
+        "data/raw/kaggle_mental_health/extracted/reddit_mental_health_combined.csv",
+        "data/raw/kaggle_mental_health/extracted/sentiment_analysis.csv"
+      ],
+      "source_metadata": {
+        "original_source": "Kaggle dataset nguyenletruongthien/mental-health, version 1",
+        "publisher": "Nguyen Le Truong Thien",
+        "source_url": "https://www.kaggle.com/datasets/nguyenletruongthien/mental-health",
+        "author_rightsholder": "Kaggle uploader; underlying third-party content rights unverified",
+        "license_name": "Creative Commons Attribution 4.0 International (CC BY 4.0), as stated by Kaggle",
+        "license_version": "4.0; Kaggle dataset version 1",
+        "source_type": "licensed_educational",
+        "acquisition_method": "User-provided ZIP copied unchanged from the supplied attachment",
+        "modification_restrictions": "CC BY 4.0 permits adaptation with attribution and change notices; privacy, publicity, platform, and underlying source rights remain unverified.",
+        "redistribution_restrictions": "Attribution and license link required. Do not redistribute until uploader authority and underlying third-party rights are verified.",
+        "attribution_requirements": "Credit Nguyen Le Truong Thien and the Kaggle dataset; link CC BY 4.0 and indicate changes."
+      },
+      "files": [
+        {
+          "path": "data/raw/kaggle_mental_health/archive.zip",
+          "format": "zip",
+          "transform": "archive",
+          "required_fields": [],
+          "candidate_roles": []
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/combined_intents.json",
+          "format": "json",
+          "transform": "intent_catalog",
+          "required_fields": [],
+          "candidate_roles": ["intent_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/conversations_training.csv",
+          "format": "csv",
+          "transform": "messages_input_output",
+          "required_fields": ["input", "output"],
+          "duplicate_group": "kaggle_conversation_pairs",
+          "candidate_roles": ["domain_sft_candidate", "conversational_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/conversations_training.json",
+          "format": "json",
+          "transform": "messages_input_output",
+          "required_fields": ["input", "output"],
+          "duplicate_group": "kaggle_conversation_pairs",
+          "duplicate_of": "conversations_training.csv",
+          "candidate_roles": ["domain_sft_candidate", "conversational_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/dialogues_training.csv",
+          "format": "csv",
+          "transform": "utterance_classification",
+          "required_fields": ["text", "emotion", "act", "topic"],
+          "candidate_roles": ["classification_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/mental_health_comprehensive.csv",
+          "format": "csv",
+          "transform": "mixed_text",
+          "required_fields": [],
+          "candidate_roles": ["structured_evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/mental_health_conversations.csv",
+          "format": "csv",
+          "transform": "messages_question_answer",
+          "required_fields": ["question", "answer"],
+          "duplicate_group": "kaggle_conversation_pairs",
+          "candidate_roles": ["domain_sft_candidate", "conversational_sft_candidate", "evaluation_candidate"]
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/reddit_mental_health_combined.csv",
+          "format": "csv",
+          "transform": "text_classification",
+          "required_fields": ["text"],
+          "candidate_roles": []
+        },
+        {
+          "path": "data/raw/kaggle_mental_health/extracted/sentiment_analysis.csv",
+          "format": "csv",
+          "transform": "text_classification",
+          "required_fields": ["text", "label"],
+          "candidate_roles": ["classification_sft_candidate", "evaluation_candidate"]
+        }
+      ]
+    }
+  ]
+}
