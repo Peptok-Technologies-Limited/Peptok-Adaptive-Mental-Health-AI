@@ -1,0 +1,165 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+
+import pytest
+import torch
+
+from pamha_core.configs import ModelConfig
+from pamha_core.inference import ModelLoader, ModelManager, ModelRegistry
+from pamha_core.inference.service import _load_tenants
+from pamha_core.model import PAMHACore
+from pamha_core.tokenizer import ByteTokenizer
+
+
+def _register_active_model(root: Path) -> None:
+    artifact_dir = root / "artifacts" / "pamha-core" / "1.0.0"
+    tokenizer_dir = artifact_dir / "tokenizer"
+    tokenizer_dir.mkdir(parents=True)
+    tokenizer = ByteTokenizer()
+    tokenizer.save(tokenizer_dir)
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        context_length=32,
+        width=16,
+        layers=1,
+        heads=2,
+        dropout=0,
+    )
+    checkpoint = artifact_dir / "model-state.pt"
+    torch.save(PAMHACore(config).state_dict(), checkpoint)
+    sha256 = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    relative = artifact_dir.relative_to(root).as_posix()
+    manifest = {
+        "schema_version": 1,
+        "model_id": "pamha-core",
+        "model_name": "Synthetic integration model",
+        "model_family": "language-model",
+        "model_version": "1.0.0",
+        "architecture": "pamha_core.decoder_transformer",
+        "architecture_version": 1,
+        "model_config": config.__dict__,
+        "tokenizer_id": "synthetic-tokenizer",
+        "tokenizer_version": "1",
+        "vocabulary_size": tokenizer.vocab_size,
+        "context_length": config.context_length,
+        "checkpoint_path": f"{relative}/model-state.pt",
+        "checkpoint_format": "pytorch_state_dict_v1",
+        "checkpoint_checksum": sha256(checkpoint),
+        "tokenizer": {
+            "type": "byte",
+            "path": f"{relative}/tokenizer",
+            "files": {"tokenizer.json": sha256(tokenizer_dir / "tokenizer.json")},
+            "special_tokens": {
+                "pad_id": tokenizer.pad_id,
+                "bos_id": tokenizer.bos_id,
+                "eos_id": tokenizer.eos_id,
+                "unk_id": tokenizer.unk_id,
+            },
+        },
+        "supported_devices": ["cpu"],
+        "supported_precisions": ["fp32"],
+        "validation_status": "pending",
+        "deployment_status": "registered",
+        "description": "Synthetic infrastructure fixture only.",
+        "limitations": ["Not trained or clinically validated."],
+    }
+    registry = ModelRegistry(root)
+    registry.register(manifest)
+    manager = ModelManager(registry, ModelLoader(registry))
+    manager.validate("pamha-core", "1.0.0")
+    manager.activate("pamha-core", "1.0.0", cause="integration fixture")
+
+
+def test_service_authenticator_hashes_configured_keys_and_derives_tenant(tmp_path):
+    key = "a-locally-generated-key-with-at-least-32-characters"
+    config = tmp_path / "tenants.json"
+    config.write_text(json.dumps([{
+        "tenant_id": "tenant-a",
+        "name": "Tenant A",
+        "api_key": key,
+        "permissions": ["inference:generate"],
+        "model_access": ["pamha-core"],
+    }]), encoding="utf-8")
+
+    manager, authenticate = _load_tenants(config)
+
+    principal = authenticate(key)
+    assert principal.tenant_id == "tenant-a"
+    assert principal.permissions == ("inference:generate",)
+    assert manager.tenant_model_allowed("tenant-a", "pamha-core", "1.0.0")
+    assert key not in repr(manager.credentials)
+    with pytest.raises(PermissionError):
+        authenticate("invalid")
+
+
+def test_service_authenticator_rejects_empty_or_reused_secrets(tmp_path):
+    config = tmp_path / "tenants.json"
+    tenant = {
+        "tenant_id": "tenant-a",
+        "name": "Tenant A",
+        "api_key": "",
+        "permissions": ["inference:generate"],
+        "model_access": ["pamha-core"],
+    }
+    config.write_text(json.dumps([tenant]), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid values"):
+        _load_tenants(config)
+
+    tenant["api_key"] = "a-locally-generated-key-with-at-least-32-characters"
+    duplicate = {**tenant, "tenant_id": "tenant-b"}
+    config.write_text(json.dumps([tenant, duplicate]), encoding="utf-8")
+    with pytest.raises(ValueError, match="unique"):
+        _load_tenants(config)
+
+    second = {**tenant, "api_key": "another-local-integration-key-with-32-characters"}
+    config.write_text(json.dumps([tenant, second]), encoding="utf-8")
+    with pytest.raises(ValueError, match="Tenant IDs"):
+        _load_tenants(config)
+
+
+def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path, monkeypatch):
+    from pamha_core.inference.service import create_app
+
+    registry_root = tmp_path / "registry"
+    _register_active_model(registry_root)
+    credentials_file = tmp_path / "tenants.json"
+    credentials_file.write_text(json.dumps([{
+        "tenant_id": "tenant-a",
+        "name": "Synthetic test tenant",
+        "api_key": "a-local-integration-key-with-at-least-32-characters",
+        "permissions": ["inference:generate"],
+        "model_access": ["pamha-core"],
+    }]), encoding="utf-8")
+    monkeypatch.setenv("PAMHA_REGISTRY_ROOT", str(registry_root))
+    monkeypatch.setenv("PAMHA_TENANT_CREDENTIALS_FILE", str(credentials_file))
+    monkeypatch.setenv("PAMHA_DEVICE", "cpu")
+    monkeypatch.setenv("PAMHA_PRECISION", "fp32")
+    monkeypatch.setenv("PAMHA_REQUIRED_MODELS", "pamha-core")
+
+    app = create_app()
+    body = json.dumps({
+        "model_id": "pamha-core",
+        "model_version": "1.0.0",
+        "prompt": "synthetic",
+        "options": {"max_new_tokens": 1, "greedy": True},
+    }).encode()
+    response_metadata = {}
+
+    def start_response(status, headers):
+        response_metadata["status"] = status
+
+    response = b"".join(app({
+        "PATH_INFO": "/v1/generations",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(body)),
+        "HTTP_AUTHORIZATION": "Bearer a-local-integration-key-with-at-least-32-characters",
+        "wsgi.input": io.BytesIO(body),
+    }, start_response))
+    assert response_metadata["status"].startswith("200")
+    result = json.loads(response)
+    assert result["model_id"] == "pamha-core"
+    assert result["model_version"] == "1.0.0"
+    assert result["output_tokens"] == 1

@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+__pycache__
+.pytest_cache
+.ruff_cache
+build
+dist
+*.egg-info
+data
+checkpoints
+deployment/state
+deployment/local.env
+deployment/tenant-credentials.json
+*.pt
+*.pth
+*.safetensors

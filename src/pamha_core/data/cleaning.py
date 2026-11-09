@@ -1,15 +1,21 @@
 from __future__ import annotations
 
-from collections import defaultdict
 import hashlib
 import re
 import unicodedata
+from collections import defaultdict
 from typing import Iterable
 
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
 _PHONE = re.compile(r"(?<!\w)(?:\+?\d[\d ()-]{7,}\d)(?!\w)")
 _GOVERNMENT_ID = re.compile(r"\b\d{3}[- ]?\d{2}[- ]?\d{4}\b")
 _IP_ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_PII_REDACTION_PATTERNS = (
+	("government_identifier_pattern", _GOVERNMENT_ID, "[REDACTED_ID]"),
+	("email", _EMAIL, "[REDACTED_EMAIL]"),
+	("telephone", _PHONE, "[REDACTED_PHONE]"),
+	("ip_address", _IP_ADDRESS, "[REDACTED_IP]"),
+)
 _PERSONAL_CLINICAL_NARRATIVE = re.compile(
 	r"\b(?:my|i am|i was|i have been)\b.{0,100}\b(?:therapist|diagnosis|medication|treatment|counsell?or)\b",
 	re.IGNORECASE,
@@ -18,13 +24,19 @@ _MINOR_PERSONAL_CONTEXT = re.compile(
 	r"\b(?:my|i am|i was|i have been)\b.{0,80}\b(?:1[0-7]|[1-9])[- ]?year[- ]?old\b",
 	re.IGNORECASE,
 )
+_PRIVATE_PERSONAL_CONTENT = re.compile(
+	r"\b(?:private|confidential)\s+(?:conversation|chat|messages?|journal|diary|medical records?|"
+	r"patient records?|therapy notes?|therapist communications?)\b|"
+	r"\b(?:my|our)\s+(?:personal\s+)?(?:journal|diary|medical record|therapy notes?)\b",
+	re.IGNORECASE,
+)
 
 
 def clean_text(text: str) -> str:
 	text = unicodedata.normalize("NFKC", text).replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
 	text = "".join(char for char in text if char in "\n\t" or unicodedata.category(char) not in ("Cc", "Cf"))
 	text = re.sub(r"[ \t]+", " ", text)
-	text = re.sub(r"\n[ \t]+", "\n", text)
+	text = re.sub(r"\n[ \t]+", "\n ", text)
 	text = re.sub(r"\n{3,}", "\n\n", text)
 	return text.strip()
 
@@ -35,9 +47,20 @@ def pii_findings(text: str) -> list[str]:
 	return [name for name, pattern in patterns if pattern.search(text)]
 
 
+def redact_pii(text: str) -> tuple[str, list[str]]:
+	"""Redact recognized direct-identifier patterns; this is not comprehensive PII detection."""
+	findings = []
+	for name, pattern, replacement in _PII_REDACTION_PATTERNS:
+		if pattern.search(text):
+			findings.append(name)
+			text = pattern.sub(replacement, text)
+	return text, findings
+
+
 def sensitive_data_findings(text: str) -> list[str]:
 	patterns = (("personal_clinical_narrative_pattern", _PERSONAL_CLINICAL_NARRATIVE),
-				("minor_personal_context_pattern", _MINOR_PERSONAL_CONTEXT))
+				("minor_personal_context_pattern", _MINOR_PERSONAL_CONTEXT),
+				("private_or_confidential_personal_content_pattern", _PRIVATE_PERSONAL_CONTENT))
 	return [name for name, pattern in patterns if pattern.search(text)]
 
 

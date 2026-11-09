@@ -10,6 +10,61 @@ permissions:
   contents: read
 
 jobs:
+  model-registry-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install model registry validation dependencies
+        run: |
+          python -m pip install --upgrade pip pytest ruff jsonschema bandit pip-audit
+          python -m pip install torch
+          python -m pip install --no-deps .
+      - name: Lint inference registry and model tests
+        run: >-
+          ruff check
+          src/pamha_core/configs/__init__.py
+          src/pamha_core/inference
+          tests/test_inference_api.py
+          tests/test_inference_evaluation.py
+          tests/test_inference_observability.py
+          tests/test_inference_service.py
+          tests/test_model_registry.py
+          tests/test_precision.py
+          --select F,I
+      - name: Scan inference code for common security issues
+        run: bandit -q -r src/pamha_core/inference
+      - name: Audit pinned container runtime dependencies
+        run: pip-audit -r deployment/requirements-runtime.txt
+      - name: Test model registry, loading, and training compatibility
+        run: >-
+          pytest
+          tests/test_model_registry.py
+          tests/test_tokenizer.py
+          tests/test_checkpoint.py
+          tests/test_model_evaluation.py
+          tests/test_inference_generate.py
+          tests/test_inference_api.py
+          tests/test_inference_evaluation.py
+          tests/test_inference_observability.py
+          tests/test_inference_service.py
+          tests/test_inference_security.py
+          tests/test_precision.py
+
+  inference-container-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build CPU inference container without publishing
+        run: docker build --tag pamha-inference:ci --file Dockerfile .
+
   recommendation-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15

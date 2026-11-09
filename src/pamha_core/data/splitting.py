@@ -10,7 +10,8 @@ def split_document_groups(group_ids: list[str], validation_fraction: float,
 	unique_groups = list(dict.fromkeys(group_ids))
 	if len(unique_groups) < 3:
 		raise ValueError("At least three source documents are required for train/validation/test splits")
-	random.Random(seed).shuffle(unique_groups)
+	# Seeded PRNG provides reproducible data splits; it is not used for security.
+	random.Random(seed).shuffle(unique_groups)  # nosec B311
 	test_count = max(1, round(len(unique_groups) * test_fraction))
 	validation_count = max(1, round(len(unique_groups) * validation_fraction))
 	while test_count + validation_count >= len(unique_groups):

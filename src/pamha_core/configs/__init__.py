@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import json
+import math
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,43 +15,97 @@ class ModelConfig:
 	layers: int = 6
 	heads: int = 6
 	dropout: float = 0.1
+	feed_forward_dim: int | None = None
+	activation: str = "gelu"
+	normalization: str = "layernorm"
+	positional_encoding: str = "learned"
 
 	def __post_init__(self) -> None:
+		for name in ("vocab_size", "context_length", "width", "layers", "heads"):
+			value = getattr(self, name)
+			if isinstance(value, bool) or not isinstance(value, int):
+				raise ValueError(f"{name} must be an integer")
 		if min(self.vocab_size, self.context_length, self.width, self.layers, self.heads) < 1:
 			raise ValueError("model dimensions must be positive")
+		if self.feed_forward_dim is not None and (
+			isinstance(self.feed_forward_dim, bool)
+			or not isinstance(self.feed_forward_dim, int)
+			or self.feed_forward_dim < 1
+		):
+			raise ValueError("feed_forward_dim must be a positive integer or None")
 		if self.width % self.heads:
 			raise ValueError("width must be divisible by heads")
-		if not 0 <= self.dropout < 1:
+		if self.positional_encoding not in ("learned", "rotary"):
+			raise ValueError("positional_encoding must be 'learned' or 'rotary'")
+		if self.positional_encoding == "rotary" and (self.width // self.heads) % 2:
+			raise ValueError("rotary positional encoding requires an even attention head dimension")
+		if self.activation not in ("gelu", "relu", "silu"):
+			raise ValueError("activation must be one of: gelu, relu, silu")
+		if self.normalization not in ("layernorm", "rmsnorm"):
+			raise ValueError("normalization must be 'layernorm' or 'rmsnorm'")
+		if isinstance(self.dropout, bool) or not isinstance(self.dropout, (int, float)):
+			raise ValueError("dropout must be numeric")
+		if not math.isfinite(self.dropout) or not 0 <= self.dropout < 1:
 			raise ValueError("dropout must be in [0, 1)")
+
+	@property
+	def resolved_feed_forward_dim(self) -> int:
+		return self.feed_forward_dim or 4 * self.width
 
 
 @dataclass
 class TrainingConfig:
 	model: ModelConfig
-	steps: int = 1000
+	steps: int | None = 1000
+	epochs: int | None = None
 	batch_size: int = 16
 	accumulation: int = 1
 	lr: float = 3e-4
 	weight_decay: float = 0.1
 	warmup_steps: int = 100
+	lr_schedule: str = "cosine"
+	gradient_clip_norm: float = 1.0
 	validation_fraction: float = 0.05
 	eval_batches: int = 20
 	log_every: int = 50
+	validation_every: int | None = None
 	save_every: int = 500
 	seed: int = 42
-	amp: bool = False
+	precision: str = "fp32"
 
 	def __post_init__(self) -> None:
-		if min(self.steps, self.batch_size, self.accumulation, self.eval_batches,
-			   self.log_every, self.save_every) < 1:
+		if self.steps is not None and (
+			isinstance(self.steps, bool) or not isinstance(self.steps, int) or self.steps < 1
+		):
+			raise ValueError("steps must be a positive integer or None")
+		if self.epochs is not None and (
+			isinstance(self.epochs, bool) or not isinstance(self.epochs, int) or self.epochs < 1
+		):
+			raise ValueError("epochs must be a positive integer or None")
+		if (self.steps is None) == (self.epochs is None):
+			raise ValueError("specify exactly one of steps or epochs")
+		if min(self.batch_size, self.accumulation, self.eval_batches, self.log_every,
+			   self.save_every) < 1:
 			raise ValueError("training counts must be positive")
 		if self.lr <= 0 or self.weight_decay < 0:
 			raise ValueError("lr must be positive and weight_decay non-negative")
+		if self.warmup_steps < 0:
+			raise ValueError("warmup_steps must be non-negative")
+		if self.lr_schedule not in ("cosine", "constant"):
+			raise ValueError("lr_schedule must be 'cosine' or 'constant'")
+		if (isinstance(self.gradient_clip_norm, bool)
+			or not math.isfinite(self.gradient_clip_norm)
+			or self.gradient_clip_norm <= 0):
+			raise ValueError("gradient_clip_norm must be positive and finite")
+		if self.validation_every is not None and self.validation_every < 1:
+			raise ValueError("validation_every must be positive or None")
 		if not 0 < self.validation_fraction < 1:
 			raise ValueError("validation_fraction must be between 0 and 1")
+		if self.precision not in ("fp32", "fp16", "bf16"):
+			raise ValueError("precision must be one of: fp32, fp16, bf16")
 
 	@classmethod
-	def from_json(cls, path: Path) -> "TrainingConfig":
+	def from_json(cls, path: Path) -> TrainingConfig:
 		data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
 		data["model"] = ModelConfig(**data["model"])
 		return cls(**data)

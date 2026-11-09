@@ -27,3 +27,6 @@ legal-evidence/
 data/raw/
 data/quarantine/
 data/approved/
+deployment/local.env
+deployment/tenant-credentials.json
+deployment/state/

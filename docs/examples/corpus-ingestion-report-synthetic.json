@@ -1,0 +1,45 @@
+{
+  "report_type": "synthetic_example_not_real_corpus",
+  "status": "complete",
+  "dataset_name": "synthetic-corpus",
+  "dataset_version": "v1-synthetic-example",
+  "counts": {
+    "registered_source_documents": 6,
+    "accepted_text_documents": 4,
+    "rejected_items": 1,
+    "quarantined_items": 1,
+    "duplicates": 0,
+    "failed_source_documents": 0,
+    "training_records": 2,
+    "validation_records": 1,
+    "test_records": 1
+  },
+  "category_distribution": {
+    "general_language": 4
+  },
+  "processing_configuration": {
+    "category_limits": {
+      "educational_material": 0
+    },
+    "pii_action": "redact",
+    "reviewed_evidence": "synthetic test fixture only"
+  },
+  "sample_document_outcomes": [
+    {
+      "document_name": "contact.txt",
+      "status": "accepted",
+      "handling": "synthetic email pattern replaced with [REDACTED_EMAIL]"
+    },
+    {
+      "document_name": "private-narrative.txt",
+      "status": "quarantined",
+      "reason": "sensitive_data_screening:personal_clinical_narrative_pattern"
+    },
+    {
+      "document_name": "composition-excluded.txt",
+      "status": "rejected",
+      "reason": "category_excluded_by_composition_limit"
+    }
+  ],
+  "notice": "Illustrative summary of the automated synthetic end-to-end test. No external, user, medical, or legally approved source documents were collected or incorporated."
+}

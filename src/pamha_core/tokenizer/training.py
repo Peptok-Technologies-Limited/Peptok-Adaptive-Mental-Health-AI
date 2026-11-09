@@ -1,0 +1,449 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shutil
+import tempfile
+import time
+import unicodedata
+from collections.abc import Sequence
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any
+
+from .tokenizer import SentencePieceTokenizer, WordPieceTokenizer
+
+ALGORITHMS = ("bpe", "unigram", "wordpiece")
+SPECIALIST_TERMS = (
+	"psychotherapy", "neuroplasticity", "cognitive-behavioural", "psychopharmacology",
+	"alexithymia", "psychoeducation", "trauma-informed", "psychosocial",
+	"Amina", "Chukwuemeka", "Nkosazana", "Ifeoma", "Kofi", "Ubuntu",
+	"ọ̀rẹ́", "አማካሪ", "السلام",
+)
+SPECIAL_TOKENS = {
+	"pad_token": "<pad>",
+	"bos_token": "<s>",
+	"eos_token": "</s>",
+	"unk_token": "<unk>",
+	"pad_id": 0,
+	"bos_id": 1,
+	"eos_id": 2,
+	"unk_id": 3,
+}
+WORDPIECE_SPECIAL_TOKENS = ("[PAD]", "[BOS]", "[EOS]", "[UNK]")
+
+
+def _sha256_file(path: Path) -> str:
+	digest = hashlib.sha256()
+	with path.open("rb") as stream:
+		for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+			digest.update(chunk)
+	return digest.hexdigest()
+
+
+def _canonical_sha256(value: Any) -> str:
+	payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+	return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _load_training_text(dataset_dir: Path, manifest: dict[str, Any]) -> tuple[list[str], str]:
+	train_path = dataset_dir / "train.jsonl"
+	expected_hash = manifest["file_sha256"].get("train.jsonl")
+	actual_hash = _sha256_file(train_path)
+	if actual_hash != expected_hash:
+		raise ValueError("Training split checksum does not match the verified corpus manifest")
+	texts = []
+	with train_path.open(encoding="utf-8") as stream:
+		for line_number, line in enumerate(stream, start=1):
+			record = json.loads(line)
+			text = record.get("text")
+			if not isinstance(text, str) or not text.strip():
+				raise ValueError(f"Invalid training text at line {line_number}")
+			if record.get("approval_status") != "approved":
+				raise ValueError(f"Non-approved document found in training split at line {line_number}")
+			texts.append(text)
+	if not texts:
+		raise ValueError("Verified training split is empty")
+	return texts, actual_hash
+
+
+def _write_vocabulary(tokenizer: SentencePieceTokenizer | WordPieceTokenizer, output: Path) -> None:
+	if isinstance(tokenizer, SentencePieceTokenizer):
+		import sentencepiece as spm
+		processor = spm.SentencePieceProcessor(model_file=str(tokenizer.model_path))
+		vocabulary = {processor.id_to_piece(index): index for index in range(processor.get_piece_size())}
+		(output / "tokenizer.vocab").write_text(
+			"".join(f"{token}\t{processor.get_score(index)}\n" for token, index in vocabulary.items()),
+			encoding="utf-8",
+		)
+	else:
+		vocabulary = tokenizer.tokenizer.get_vocab()
+		ordered_tokens = sorted(vocabulary, key=vocabulary.__getitem__)
+		(output / "vocab.txt").write_text("\n".join(ordered_tokens) + "\n", encoding="utf-8")
+	(output / "token_to_id.json").write_text(
+		json.dumps(vocabulary, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+
+
+def _train_sentencepiece(
+	texts: Sequence[str], output: Path, *, algorithm: str, vocab_size: int,
+	character_coverage: float,
+) -> SentencePieceTokenizer:
+	try:
+		import sentencepiece as spm
+	except ImportError as exc:
+		raise RuntimeError("Install pamha-core[tokenizer] for SentencePiece training") from exc
+	model_type = {"bpe": "bpe", "unigram": "unigram"}[algorithm]
+	corpus_path = output / ".training-corpus.txt"
+	corpus_path.write_text("\n".join(texts), encoding="utf-8")
+	try:
+		spm.SentencePieceTrainer.train(
+			input=str(corpus_path),
+			model_prefix=str(output / "tokenizer"),
+			model_type=model_type,
+			vocab_size=vocab_size,
+			pad_id=0,
+			bos_id=1,
+			eos_id=2,
+			unk_id=3,
+			pad_piece=SPECIAL_TOKENS["pad_token"],
+			bos_piece=SPECIAL_TOKENS["bos_token"],
+			eos_piece=SPECIAL_TOKENS["eos_token"],
+			unk_piece=SPECIAL_TOKENS["unk_token"],
+			character_coverage=character_coverage,
+			hard_vocab_limit=False,
+			shuffle_input_sentence=False,
+			num_threads=1,
+			minloglevel=2,
+		)
+	finally:
+		corpus_path.unlink(missing_ok=True)
+	return SentencePieceTokenizer(output / "tokenizer.model")
+
+
+def _train_wordpiece(texts: Sequence[str], output: Path, vocab_size: int) -> WordPieceTokenizer:
+	try:
+		from tokenizers import (
+			Tokenizer,
+			decoders,
+			models,
+			normalizers,
+			pre_tokenizers,
+			trainers,
+		)
+	except ImportError as exc:
+		raise RuntimeError("Install pamha-core[tokenizer] for WordPiece training") from exc
+	tokenizer = Tokenizer(models.WordPiece(unk_token="[UNK]", max_input_chars_per_word=1000))
+	tokenizer.normalizer = normalizers.NFKC()
+	tokenizer.pre_tokenizer = pre_tokenizers.BertPreTokenizer()
+	tokenizer.decoder = decoders.WordPiece(prefix="##")
+	trainer = trainers.WordPieceTrainer(
+		vocab_size=vocab_size,
+		min_frequency=2,
+		special_tokens=list(WORDPIECE_SPECIAL_TOKENS),
+		continuing_subword_prefix="##",
+	)
+	tokenizer.train_from_iterator(texts, trainer=trainer, length=len(texts))
+	tokenizer.save(str(output / "tokenizer.model.json"))
+	return WordPieceTokenizer(output / "tokenizer.model.json")
+
+
+def _train_one(
+	texts: Sequence[str], output: Path, *, algorithm: str, vocab_size: int,
+	character_coverage: float,
+) -> SentencePieceTokenizer | WordPieceTokenizer:
+	if algorithm in ("bpe", "unigram"):
+		return _train_sentencepiece(
+			texts, output, algorithm=algorithm, vocab_size=vocab_size,
+			character_coverage=character_coverage)
+	if algorithm == "wordpiece":
+		return _train_wordpiece(texts, output, vocab_size)
+	raise ValueError(f"Unsupported tokenizer algorithm: {algorithm}")
+
+
+def _coverage(tokenizer: SentencePieceTokenizer | WordPieceTokenizer, terms: Sequence[str]) -> dict[str, Any]:
+	covered = []
+	term_token_counts = {}
+	for term in terms:
+		ids = tokenizer.encode(term, add_bos=False, add_eos=False)
+		term_token_counts[term] = len(ids)
+		if ids and tokenizer.unk_id not in ids:
+			covered.append(term)
+	return {
+		"probe_terms": list(terms),
+		"covered_terms": covered,
+		"covered_term_count": len(covered),
+		"coverage_fraction": len(covered) / max(1, len(terms)),
+		"tokens_per_term": term_token_counts,
+		"training_inclusion": "evaluation-only terms; not added to tokenizer training data",
+	}
+
+
+def evaluate_tokenizer(
+	tokenizer: SentencePieceTokenizer | WordPieceTokenizer,
+	documents: Sequence[str],
+	*,
+	specialist_terms: Sequence[str] = SPECIALIST_TERMS,
+) -> dict[str, Any]:
+	if not documents:
+		raise ValueError("At least one evaluation document is required")
+	token_count = 0
+	unknown_count = 0
+	total_bytes = 0
+	exact_round_trips = 0
+	total_similarity = 0.0
+	start = time.perf_counter()
+	for text in documents:
+		ids = tokenizer.encode(text)
+		token_count += len(ids)
+		unknown_count += sum(token_id == tokenizer.unk_id for token_id in ids)
+		total_bytes += len(text.encode("utf-8"))
+		decoded = tokenizer.decode(ids)
+		target = unicodedata.normalize("NFKC", text)
+		if decoded == target:
+			exact_round_trips += 1
+		total_similarity += SequenceMatcher(None, decoded, target).ratio()
+	elapsed = max(time.perf_counter() - start, 1e-12)
+	content_tokens = max(0, token_count - 2 * len(documents))
+	return {
+		"document_count": len(documents),
+		"utf8_bytes": total_bytes,
+		"token_count_including_boundaries": token_count,
+		"content_token_count": content_tokens,
+		"utf8_bytes_per_content_token": total_bytes / max(1, content_tokens),
+		"average_tokens_per_document": token_count / len(documents),
+		"unknown_token_count": unknown_count,
+		"unknown_token_frequency": unknown_count / max(1, token_count),
+		"encoding_seconds": elapsed,
+		"encoding_documents_per_second": len(documents) / elapsed,
+		"encoding_tokens_per_second": token_count / elapsed,
+		"decoded_exact_document_rate": exact_round_trips / len(documents),
+		"decoded_character_similarity": total_similarity / len(documents),
+		"specialist_term_coverage": _coverage(tokenizer, specialist_terms),
+		"metric_notes": {
+			"compression": "UTF-8 input bytes per content token; special boundary tokens excluded",
+			"unknown_frequency": "UNK token IDs divided by all encoded IDs, including BOS/EOS",
+			"decoding_accuracy": "Exact NFKC-normalized document round-trip rate and mean character similarity",
+			"speed": "Single-process in-memory evaluation; descriptive, hardware-dependent",
+		},
+	}
+
+
+def _write_candidate(
+	texts: Sequence[str],
+	output: Path,
+	*,
+	algorithm: str,
+	vocab_size: int,
+	character_coverage: float,
+	dataset_manifest: dict[str, Any],
+	training_corpus_sha256: str,
+) -> dict[str, Any]:
+	output.mkdir(parents=True)
+	started = time.perf_counter()
+	tokenizer = _train_one(
+		texts, output, algorithm=algorithm, vocab_size=vocab_size,
+		character_coverage=character_coverage)
+	metadata = tokenizer.metadata()
+	if (metadata["pad_id"], metadata["bos_id"], metadata["eos_id"], metadata["unk_id"]) != (0, 1, 2, 3):
+		raise ValueError("Tokenizer special-token IDs must be PAD=0, BOS=1, EOS=2, UNK=3")
+	if algorithm == "wordpiece":
+		metadata["pad_token"], metadata["bos_token"], metadata["eos_token"], metadata["unk_token"] = (
+			WORDPIECE_SPECIAL_TOKENS)
+	else:
+		metadata.update({name: SPECIAL_TOKENS[name] for name in (
+			"pad_token", "bos_token", "eos_token", "unk_token")})
+	metadata.update({
+		"requested_vocab_size": vocab_size,
+		"dataset_version": dataset_manifest["dataset_version"],
+		"dataset_identity": dataset_manifest["dataset_identity"],
+		"training_corpus_sha256": training_corpus_sha256,
+		"algorithm": algorithm,
+		"pretrained_assets_used": False,
+	})
+	_write_vocabulary(tokenizer, output)
+	config = {
+		"schema_version": 1,
+		"algorithm": algorithm,
+		"requested_vocab_size": vocab_size,
+		"actual_vocab_size": tokenizer.vocab_size,
+		"normalization": "Unicode NFKC; SentencePiece nmt_nfkc or WordPiece NFKC",
+		"character_coverage": character_coverage if algorithm in ("bpe", "unigram") else None,
+		"training_split": "train.jsonl only",
+		"dataset_version": dataset_manifest["dataset_version"],
+		"dataset_identity": dataset_manifest["dataset_identity"],
+		"training_corpus_sha256": training_corpus_sha256,
+		"special_tokens": SPECIAL_TOKENS if algorithm != "wordpiece" else {
+			"pad_token": "[PAD]", "bos_token": "[BOS]", "eos_token": "[EOS]", "unk_token": "[UNK]",
+			"pad_id": 0, "bos_id": 1, "eos_id": 2, "unk_id": 3,
+		},
+		"pretrained_assets_used": False,
+	}
+	(output / "tokenizer_config.json").write_text(
+		json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+	evaluation = evaluate_tokenizer(tokenizer, texts)
+	evaluation.update({
+		"algorithm": algorithm,
+		"requested_vocab_size": vocab_size,
+		"actual_vocab_size": tokenizer.vocab_size,
+		"dataset_version": dataset_manifest["dataset_version"],
+		"dataset_identity": dataset_manifest["dataset_identity"],
+		"training_corpus_sha256": training_corpus_sha256,
+	})
+	(output / "evaluation.json").write_text(
+		json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
+	model_name = "tokenizer.model.json" if algorithm == "wordpiece" else "tokenizer.model"
+	version_assets = {
+		name: _sha256_file(output / name)
+		for name in (model_name, "token_to_id.json", "tokenizer_config.json")
+	}
+	vocab_name = "vocab.txt" if algorithm == "wordpiece" else "tokenizer.vocab"
+	version_assets[vocab_name] = _sha256_file(output / vocab_name)
+	artifact_hash = _canonical_sha256(version_assets)
+	metadata["tokenizer_version"] = f"pamha-tok-v1-{artifact_hash[:16]}"
+	(output / "tokenizer.json").write_text(
+		json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+	log = [
+		"PAMHA-Core tokenizer training",
+		f"algorithm={algorithm}",
+		f"requested_vocab_size={vocab_size}",
+		f"actual_vocab_size={tokenizer.vocab_size}",
+		f"dataset_version={dataset_manifest['dataset_version']}",
+		f"training_corpus_sha256={training_corpus_sha256}",
+		"pretrained_assets_used=false",
+		f"elapsed_seconds={time.perf_counter() - started:.6f}",
+	]
+	(output / "training.log").write_text("\n".join(log) + "\n", encoding="utf-8")
+	checksummed = sorted(path for path in output.rglob("*") if path.is_file() and path.name != "artifact.json")
+	artifact = {
+		"schema_version": 1,
+		"tokenizer_version": metadata["tokenizer_version"],
+		"algorithm": algorithm,
+		"vocabulary_size": tokenizer.vocab_size,
+		"dataset_version": dataset_manifest["dataset_version"],
+		"dataset_identity": dataset_manifest["dataset_identity"],
+		"training_corpus_sha256": training_corpus_sha256,
+		"files": {path.relative_to(output).as_posix(): _sha256_file(path) for path in checksummed},
+	}
+	artifact["manifest_sha256"] = _canonical_sha256(artifact)
+	(output / "artifact.json").write_text(
+		json.dumps(artifact, ensure_ascii=False, indent=2), encoding="utf-8")
+	return evaluation
+
+
+def train_tokenizer_experiments(
+	dataset_dir: Path,
+	output_dir: Path,
+	*,
+	algorithms: Sequence[str] = ("bpe", "unigram", "wordpiece"),
+	vocab_sizes: Sequence[int] = (8000, 16000, 32000),
+	selected_algorithm: str = "bpe",
+	selected_vocab_size: int = 8000,
+	character_coverage: float = 0.9995,
+) -> Path:
+	"""Train and evaluate local tokenizer candidates from a verified corpus train split."""
+	if not algorithms or any(algorithm not in ALGORITHMS for algorithm in algorithms):
+		raise ValueError(f"algorithms must be selected from: {', '.join(ALGORITHMS)}")
+	if not vocab_sizes or any(isinstance(size, bool) or not isinstance(size, int) or size < 8 for size in vocab_sizes):
+		raise ValueError("vocab_sizes must contain integers of at least 8")
+	if selected_algorithm not in algorithms or selected_vocab_size not in vocab_sizes:
+		raise ValueError("Selected tokenizer algorithm and vocabulary size must be included in the experiment grid")
+	if not 0 < character_coverage <= 1:
+		raise ValueError("character_coverage must be in (0, 1]")
+	from ..data.preparation import verify_prepared_dataset
+
+	dataset_dir = dataset_dir.resolve(strict=True)
+	dataset_manifest = verify_prepared_dataset(dataset_dir)
+	texts, training_corpus_sha256 = _load_training_text(dataset_dir, dataset_manifest)
+	output_dir = output_dir.resolve()
+	output_dir.parent.mkdir(parents=True, exist_ok=True)
+	if output_dir.exists():
+		raise FileExistsError(f"Refusing to overwrite tokenizer experiment output: {output_dir}")
+	staging = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}-", dir=output_dir.parent))
+	try:
+		candidate_results = []
+		candidate_paths = {}
+		for algorithm in algorithms:
+			for vocab_size in vocab_sizes:
+				candidate_id = f"{algorithm}-vocab-{vocab_size}"
+				candidate_path = staging / "candidates" / candidate_id
+				result = _write_candidate(
+					texts, candidate_path, algorithm=algorithm, vocab_size=vocab_size,
+					character_coverage=character_coverage,
+					dataset_manifest=dataset_manifest,
+					training_corpus_sha256=training_corpus_sha256)
+				candidate_paths[(algorithm, vocab_size)] = candidate_path
+				candidate_results.append(result)
+		selected_path = candidate_paths[(selected_algorithm, selected_vocab_size)]
+		shutil.copytree(selected_path, staging / "selected")
+		report = {
+			"schema_version": 1,
+			"dataset_version": dataset_manifest["dataset_version"],
+			"dataset_identity": dataset_manifest["dataset_identity"],
+			"training_corpus_sha256": training_corpus_sha256,
+			"algorithms": list(algorithms),
+			"vocabulary_sizes": list(vocab_sizes),
+			"selected_candidate": {
+				"algorithm": selected_algorithm,
+				"requested_vocab_size": selected_vocab_size,
+				"tokenizer_version": json.loads(
+					(staging / "selected" / "tokenizer.json").read_text(encoding="utf-8"))["tokenizer_version"],
+			},
+			"candidates": candidate_results,
+			"selection_note": (
+				"Candidate metrics describe only this approved corpus version. The selected candidate is an "
+				"explicit configuration choice; do not infer a production optimum from vocabulary size alone."
+			),
+			"python_version": platform.python_version(),
+		}
+		(staging / "evaluation_report.json").write_text(
+			json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+		os.replace(staging, output_dir)
+		return output_dir / "selected"
+	except Exception:
+		shutil.rmtree(staging, ignore_errors=True)
+		raise
+
+
+def validate_tokenizer_for_dataset(tokenizer_dir: Path, dataset_dir: Path) -> dict[str, Any]:
+	"""Verify a standalone tokenizer's provenance matches the prepared training split."""
+	from ..data.preparation import verify_prepared_dataset
+
+	dataset_dir = dataset_dir.resolve(strict=True)
+	manifest = verify_prepared_dataset(dataset_dir)
+	tokenizer_dir = tokenizer_dir.resolve(strict=True)
+	tokenizer_metadata = json.loads((tokenizer_dir / "tokenizer.json").read_text(encoding="utf-8"))
+	artifact_manifest = json.loads((tokenizer_dir / "artifact.json").read_text(encoding="utf-8"))
+	if artifact_manifest.get("tokenizer_version") != tokenizer_metadata.get("tokenizer_version"):
+		raise ValueError("Tokenizer artifact and tokenizer metadata versions do not match")
+	if artifact_manifest.get("algorithm") != tokenizer_metadata.get("algorithm"):
+		raise ValueError("Tokenizer artifact and tokenizer metadata algorithms do not match")
+	if artifact_manifest.get("vocabulary_size") != tokenizer_metadata.get("vocab_size"):
+		raise ValueError("Tokenizer artifact and tokenizer metadata vocabulary sizes do not match")
+	if tokenizer_metadata.get("dataset_version") != manifest["dataset_version"]:
+		raise ValueError("Standalone tokenizer was trained from a different dataset version")
+	if tokenizer_metadata.get("dataset_identity") != manifest["dataset_identity"]:
+		raise ValueError("Standalone tokenizer was trained from a different dataset identity")
+	if tokenizer_metadata.get("training_corpus_sha256") != manifest["file_sha256"].get("train.jsonl"):
+		raise ValueError("Standalone tokenizer training split checksum does not match the dataset")
+	required_assets = {"tokenizer.json", "token_to_id.json", "tokenizer_config.json"}
+	if tokenizer_metadata.get("type") == "sentencepiece":
+		required_assets.update(("tokenizer.model", "tokenizer.vocab"))
+	elif tokenizer_metadata.get("type") == "wordpiece":
+		required_assets.update(("tokenizer.model.json", "vocab.txt"))
+	else:
+		raise ValueError("Standalone tokenizer artifact has an unsupported tokenizer type")
+	if not required_assets.issubset(artifact_manifest.get("files", {})):
+		raise ValueError("Standalone tokenizer artifact is missing required model or vocabulary files")
+	unsigned = dict(artifact_manifest)
+	claimed_hash = unsigned.pop("manifest_sha256", None)
+	if claimed_hash != _canonical_sha256(unsigned):
+		raise ValueError("Standalone tokenizer artifact manifest checksum mismatch")
+	for relative, expected_hash in artifact_manifest["files"].items():
+		path = (tokenizer_dir / relative).resolve()
+		if not path.is_relative_to(tokenizer_dir) or not path.is_file():
+			raise ValueError(f"Missing or unsafe tokenizer artifact file: {relative}")
+		if _sha256_file(path) != expected_hash:
+			raise ValueError(f"Tokenizer artifact checksum mismatch: {relative}")
+	return tokenizer_metadata

@@ -6,7 +6,7 @@ import torch
 
 from ..configs import ModelConfig
 from ..model import PAMHACore
-from .precision import precision_settings
+from .precision import create_grad_scaler, precision_settings
 
 
 def benchmark_precisions(model_config: ModelConfig, batch_size: int = 4,
@@ -32,7 +32,7 @@ def benchmark_precisions(model_config: ModelConfig, batch_size: int = 4,
 		model = PAMHACore(model_config).to(device)
 		model.load_state_dict(initial_state)
 		optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
-		scaler = torch.cuda.amp.GradScaler(enabled=scaler_enabled)
+		scaler = create_grad_scaler(enabled=scaler_enabled)
 
 		def training_step() -> None:
 			optimizer.zero_grad(set_to_none=True)

@@ -1,0 +1,30 @@
+{
+  "dataset_id": "pamha-inference-synthetic-smoke",
+  "version": "1.0.0",
+  "description": "Synthetic technical contract checks for registry-backed generation.",
+  "provenance": "Generated locally for PAMHA-Core inference tests; contains no third-party or user data.",
+  "license": "Internal synthetic test material.",
+  "created_at": "2026-11-09T00:00:00Z",
+  "purpose": "Check result structure, deterministic greedy execution, and token-limit handling. Not a model-quality or clinical evaluation.",
+  "quality_status": "passed",
+  "approval_status": "approved",
+  "training_overlap_checked": true,
+  "cases": [
+    {
+      "case_id": "short-deterministic",
+      "prompt": "Synthetic technical check: generate one token.",
+      "max_new_tokens": 1,
+      "options": {
+        "greedy": true
+      },
+      "repeat_count": 2,
+      "require_deterministic": true
+    },
+    {
+      "case_id": "zero-token-limit",
+      "prompt": "Synthetic technical check: do not generate tokens.",
+      "max_new_tokens": 0,
+      "expect_early_stop": false
+    }
+  ]
+}

@@ -1,9 +1,16 @@
-import json
 
 import pytest
 
-from pamha_core.data import (clean_text, near_duplicate_pairs, pii_findings, quality_findings,
-							 sensitive_data_findings, split_document_groups)
+from pamha_core.data import (
+	clean_text,
+	near_duplicate_pairs,
+	pii_findings,
+	quality_findings,
+	redact_pii,
+	sensitive_data_findings,
+	split_document_groups,
+)
+
 
 def test_cleaning_normalizes_unicode_and_whitespace():
 	assert clean_text("Cafe\u0301\r\n\t  text") == "Café\n text"
@@ -11,8 +18,13 @@ def test_cleaning_normalizes_unicode_and_whitespace():
 
 def test_pii_and_sensitive_context_are_screened():
 	assert pii_findings("Contact a person at name@example.org") == ["email"]
+	redacted, kinds = redact_pii("Contact the fictional author at name@example.org.")
+	assert redacted == "Contact the fictional author at [REDACTED_EMAIL]."
+	assert kinds == ["email"]
 	assert "personal_clinical_narrative_pattern" in sensitive_data_findings(
 		"I have been discussing a diagnosis with my therapist.")
+	assert "private_or_confidential_personal_content_pattern" in sensitive_data_findings(
+		"This private journal contains sensitive personal reflections.")
 	assert not pii_findings("A general educational paragraph with no contact details.")
 
 

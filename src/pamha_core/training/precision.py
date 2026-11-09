@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+from typing import Any
+
 import torch
+
+
+def create_grad_scaler(*, enabled: bool) -> Any:
+	amp = getattr(torch, "amp", None)
+	if amp is not None and hasattr(amp, "GradScaler"):
+		return amp.GradScaler("cuda", enabled=enabled)
+	return torch.cuda.amp.GradScaler(enabled=enabled)
 
 
 def precision_settings(precision: str, device: torch.device) -> tuple[torch.dtype, bool, bool]:

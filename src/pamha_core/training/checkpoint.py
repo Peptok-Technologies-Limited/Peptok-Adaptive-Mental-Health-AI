@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import random
 import tempfile
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -25,13 +25,13 @@ def restore_rng_state(state: dict[str, Any]) -> None:
 
 def save_checkpoint(path: Path, model: torch.nn.Module, optimizer: torch.optim.Optimizer,
 					 scaler: Any, step: int, identity: str, run_manifest: dict[str, Any],
-					 seed: int) -> None:
+					 seed: int, training_state: dict[str, Any] | None = None) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	checkpoint = {
 		"format_version": 1, "model": model.state_dict(), "config": model.config.__dict__,
 		"optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(), "step": step,
 		"seed": seed, "identity": identity, "run_manifest": run_manifest,
-		"rng": capture_rng_state(),
+		"rng": capture_rng_state(), "training_state": training_state or {},
 	}
 	fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
 	os.close(fd)
@@ -45,7 +45,8 @@ def save_checkpoint(path: Path, model: torch.nn.Module, optimizer: torch.optim.O
 
 def load_checkpoint(path: Path, expected_identity: str, model: torch.nn.Module,
 					optimizer: torch.optim.Optimizer, scaler: Any,
-					device: torch.device) -> int:
+					device: torch.device, *, return_training_state: bool = False,
+					) -> int | tuple[int, dict[str, Any]]:
 	checkpoint = torch.load(path, map_location=device, weights_only=False)
 	if checkpoint.get("format_version") != 1:
 		raise ValueError("Unsupported checkpoint format")
@@ -55,4 +56,6 @@ def load_checkpoint(path: Path, expected_identity: str, model: torch.nn.Module,
 	optimizer.load_state_dict(checkpoint["optimizer"])
 	scaler.load_state_dict(checkpoint["scaler"])
 	restore_rng_state(checkpoint["rng"])
+	if return_training_state:
+		return int(checkpoint["step"]), checkpoint.get("training_state", {})
 	return int(checkpoint["step"])

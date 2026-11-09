@@ -6,16 +6,17 @@ import pytest
 from pamha_core.data.cleaning import document_digest
 from pamha_core.data.preparation import verify_prepared_dataset
 
-
 LEGAL_CHECKS = {
 	"copyright_and_ownership": True,
 	"license_compatibility": True,
 	"commercial_training_permission": True,
+	"ai_training_permission": True,
 	"attribution_requirements": True,
 	"modification_and_redistribution": True,
 	"privacy_and_data_protection": True,
 	"private_user_content_excluded": True,
 	"minors_personal_information_excluded": True,
+	"public_domain_verified": False,
 }
 
 
@@ -32,6 +33,7 @@ def create_fixture_dataset(root, approval_status="approved"):
 			"document_id": f"{split}-row", "source_document_id": f"{split}-source-document",
 			"text": text, "processed_sha256": document_digest(text),
 			"approval_status": approval_status,
+			"source_file_sha256": "d" * 64,
 		}
 		content = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
 		(root / f"{split}.jsonl").write_bytes(content)
@@ -45,14 +47,18 @@ def create_fixture_dataset(root, approval_status="approved"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 2, "tenant_scope": "c" * 32,
+		"schema_version": 3, "tenant_scope": "c" * 32,
 		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
-		"source_inventory": [{"source_id": "source-1", "commercial_ml_training_permission": True}],
+		"source_inventory": [{
+			"source_id": "source-1", "commercial_ml_training_permission": True,
+			"ai_training_permission": True, "source_type": "other_approved",
+		}],
 		"documents": [{
 			"document_id": "document-1", "source_id": "source-1", "status": "accepted",
 			"approval_status": approval_status, "approval_evidence_ref": "demo-evidence.txt",
 			"approval_evidence_sha256": "b" * 64, "approval_review_details": LEGAL_CHECKS,
+			"source_file_sha256": "d" * 64,
 		}],
 		"counts": {}, "processing_configuration": {}, "versions": {},
 		"tokenizer": {"type": "sentencepiece", "dataset_version": "v1-synthetic",

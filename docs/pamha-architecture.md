@@ -13,6 +13,7 @@ Capabilities are independently versioned services or packages with explicit inpu
 | Capability | Current repository state | Intended boundary |
 | --- | --- | --- |
 | PAMHA-Core | Transformer, tokenizer, training/evaluation, governed corpus preparation, tenant-scoped registry, integration contracts | Reusable foundational model and data tooling; not a user-facing application |
+| PAMHA Inference | Local model registry, manifest/checkpoint/tokenizer validation, CPU/GPU-configurable loader, single-process lifecycle manager, and a synchronous authenticated WSGI reference API. No trained artifact or production deployment is present in the workspace; streaming is not implemented. | Independent model execution and serving; no conversation orchestration, safety decisions, or implicit data retention |
 | PAMHA-Insights | Deterministic evidence-cited trend/topic rules, purpose-specific consent, tenant-aware REST adapter and SDK | Provisional descriptive insights over structured authorized inputs; no raw-text analysis or clinical conclusions |
 | PAMHA-Score | Deterministic 13-indicator self-report scoring, insufficient-data handling, purpose-specific consent, tenant-scoped derived history/deletion, REST adapter and SDK | Provisional unvalidated measurement prototype; not a clinical or diagnostic scale |
 | PAMHA-Memory | Not implemented | Optional, tenant-isolated state with explicit retention and deletion controls |
@@ -26,6 +27,8 @@ The framework-neutral `AssessmentService` and `AssessmentProcessor` protocol in 
 The versioned [PAMHA Knowledge Architecture](PAMHA_KNOWLEDGE_ARCHITECTURE.md) defines a separate, governed taxonomy and future retrieval contract. It is not a knowledge corpus or training input. Its Insights and Score routes are taxonomy declarations only; no module in this repository currently performs knowledge retrieval.
 
 The [PAMHA Recommendation Framework](PAMHA_RECOMMENDATION_FRAMEWORK.md) defines four structured recommendation pillars and their eligibility and provenance contracts. The separate [Recommendations reference implementation](../recommendations/README.md) provides local pillar services, a versioned API/SDK and recommendations-scoped orchestration; it is not the platform-wide Adapt module or a hosted production integration. PAMHA-Safety must override ordinary recommendations, and professional listings depend on PAMHA-Verify or an authorized verifier. Neither Safety nor Verify is operationally integrated here.
+
+The [PAMHA Inference Stage 1 audit and architecture](pamha-inference-stage-1.md) distinguishes the existing local model-generation helper from the serving infrastructure. The [Stage 2 model registry and loading specification](pamha-inference-model-registry.md) documents the local reference registry/loader and its limits. The [Stage 8 deployment assessment](pamha-inference-stage-8.md) documents the synchronous API and current blockers; no trained checkpoint or production deployment is present in the workspace.
 
 ## Integration contract and access control
 

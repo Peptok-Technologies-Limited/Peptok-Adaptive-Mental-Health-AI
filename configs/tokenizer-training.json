@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "algorithms": ["bpe", "unigram", "wordpiece"],
+  "vocabulary_sizes": [8000, 16000, 32000],
+  "selected_algorithm": "bpe",
+  "selected_vocabulary_size": 8000,
+  "character_coverage": 0.9995,
+  "pretrained_assets_used": false,
+  "special_tokens": {
+    "sentencepiece": {
+      "pad_token": "<pad>",
+      "pad_id": 0,
+      "bos_token": "<s>",
+      "bos_id": 1,
+      "eos_token": "</s>",
+      "eos_id": 2,
+      "unk_token": "<unk>",
+      "unk_id": 3
+    },
+    "wordpiece": {
+      "pad_token": "[PAD]",
+      "pad_id": 0,
+      "bos_token": "[BOS]",
+      "bos_id": 1,
+      "eos_token": "[EOS]",
+      "eos_id": 2,
+      "unk_token": "[UNK]",
+      "unk_id": 3
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "architecture": "pamha_core.decoder_transformer",
+  "estimated_fp32_adamw_parameter_and_optimizer_bytes": 22978560,
+  "initialization": "normal_random_weights_zero_biases_randomized_norm_scales",
+  "input_output_embeddings_tied": true,
+  "model_config": {
+    "activation": "gelu",
+    "context_length": 128,
+    "dropout": 0.1,
+    "feed_forward_dim": 512,
+    "heads": 4,
+    "layers": 2,
+    "normalization": "layernorm",
+    "positional_encoding": "learned",
+    "vocab_size": 8000,
+    "width": 128
+  },
+  "parameter_count": 1436160,
+  "parameter_storage_bytes": 5744640,
+  "pretrained_weights_used": false,
+  "seed": 42,
+  "trainable_parameter_count": 1436160,
+  "weight_tensors_have_random_variation": true,
+  "weights_finite": true
+}

@@ -1,0 +1,37 @@
+services:
+  inference:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pamha-inference:local
+    env_file:
+      - deployment/local.env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./deployment/state:/var/lib/pamha
+      - ./deployment/tenant-credentials.json:/run/secrets/tenant-credentials.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 4G
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).read()"
+      interval: 20s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped

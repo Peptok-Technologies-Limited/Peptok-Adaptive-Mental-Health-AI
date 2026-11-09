@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclass(frozen=True)
+class Tenant:
+    tenant_id: str
+    name: str
+    status: str = "active"
+    metadata: dict[str, Any] = field(default_factory=dict)
+    permissions: frozenset[str] = field(default_factory=frozenset)
+    model_access: frozenset[str] = field(default_factory=frozenset)
+    quotas: dict[str, int | float] = field(default_factory=dict)
+
+    def has_permission(self, permission: str) -> bool:
+        return permission in self.permissions or "*" in self.permissions
+
+
+@dataclass(frozen=True)
+class AccessPolicy:
+    model_id: str
+    model_version: str | None = None
+    allowed_tenants: frozenset[str] | None = None
+    required_permissions: frozenset[str] = field(default_factory=frozenset)
+    allow_internal: bool = False
+    allow_all: bool = False
+
+    def authorizes(self, tenant_id: str, principal_permissions: Iterable[str]) -> bool:
+        if self.allow_all:
+            return True
+        if self.allowed_tenants is not None and tenant_id not in self.allowed_tenants:
+            return False
+        if self.required_permissions and not set(principal_permissions).issuperset(self.required_permissions):
+            return False
+        return True
+
+
+@dataclass(frozen=True)
+class Principal:
+    tenant_id: str
+    subject: str
+    roles: tuple[str, ...] = ()
+    permissions: tuple[str, ...] = ()
+    credentials_id: str | None = None
+    scopes: tuple[str, ...] = ()
+
+    def has_permission(self, permission: str) -> bool:
+        return permission in self.permissions or "*" in self.permissions
+
+
+@dataclass
+class TenantCredential:
+    credential_id: str
+    tenant_id: str
+    name: str
+    hashed_secret: str
+    roles: set[str] = field(default_factory=set)
+    permissions: set[str] = field(default_factory=set)
+    expires_at: datetime | None = None
+    revoked: bool = False
+    created_at: datetime = field(default_factory=_utc_now)
+    last_used_at: datetime | None = None
+
+    def is_valid(self, now: datetime | None = None) -> bool:
+        now = now or _utc_now()
+        if self.revoked:
+            return False
+        if self.expires_at is not None and now > self.expires_at:
+            return False
+        return True
+
+    def to_principal(self) -> Principal:
+        return Principal(
+            tenant_id=self.tenant_id,
+            subject=self.credential_id,
+            roles=tuple(sorted(self.roles)),
+            permissions=tuple(sorted(self.permissions)),
+            credentials_id=self.credential_id,
+        )
+
+
+@dataclass(frozen=True)
+class AuthorizationDecision:
+    allowed: bool
+    reason: str = "ok"
+    principal: Principal | None = None
+
+
+@dataclass(frozen=True)
+class TenantQuota:
+    max_requests_per_minute: int = 60
+    max_concurrent_requests: int = 4
+    max_prompt_tokens: int = 4096
+    max_generation_tokens: int = 256
+    queue_capacity: int = 32
+    timeout_seconds: float = 30.0
+
+    def __post_init__(self) -> None:
+        for value in (
+            self.max_requests_per_minute,
+            self.max_concurrent_requests,
+            self.max_prompt_tokens,
+            self.max_generation_tokens,
+            self.queue_capacity,
+        ):
+            if value <= 0:
+                raise ValueError("quota values must be positive")
+        if self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+
+
+@dataclass
+class QuotaTracker:
+    window_seconds: int = 60
+    _bucket: dict[str, list[datetime]] = field(default_factory=dict)
+
+    def check(self, tenant_id: str, quota: TenantQuota) -> None:
+        now = _utc_now()
+        window = [timestamp for timestamp in self._bucket.get(tenant_id, []) if (now - timestamp).total_seconds() <= self.window_seconds]
+        if len(window) >= quota.max_requests_per_minute:
+            raise PermissionError(f"tenant {tenant_id} exceeded request quota")
+        window.append(now)
+        self._bucket[tenant_id] = window
+
+
+class TenantManager:
+    def __init__(self):
+        self.tenants: dict[str, Tenant] = {}
+        self.credentials: dict[str, TenantCredential] = {}
+        self.policies: dict[tuple[str, str], AccessPolicy] = {}
+
+    def register_tenant(
+        self,
+        tenant_id: str,
+        *,
+        name: str,
+        status: str = "active",
+        permissions: Iterable[str] | None = None,
+        model_access: Iterable[str] | None = None,
+        quotas: dict[str, int | float] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> Tenant:
+        if not tenant_id or not name:
+            raise ValueError("tenant_id and name are required")
+        tenant = Tenant(
+            tenant_id=tenant_id,
+            name=name,
+            status=status,
+            metadata=dict(metadata or {}),
+            permissions=frozenset(permissions or ()),
+            model_access=frozenset(model_access or ()),
+            quotas=dict(quotas or {}),
+        )
+        self.tenants[tenant_id] = tenant
+        return tenant
+
+    def set_tenant_status(self, tenant_id: str, status: str) -> Tenant:
+        tenant = self.tenants[tenant_id]
+        self.tenants[tenant_id] = Tenant(
+            tenant_id=tenant.tenant_id,
+            name=tenant.name,
+            status=status,
+            metadata=dict(tenant.metadata),
+            permissions=tenant.permissions,
+            model_access=tenant.model_access,
+            quotas=dict(tenant.quotas),
+        )
+        return self.tenants[tenant_id]
+
+    def register_policy(self, model_id: str, model_version: str | None, policy: AccessPolicy) -> None:
+        self.policies[(model_id, model_version or "*")] = policy
+
+    def issue_api_key(
+        self,
+        tenant_id: str,
+        *,
+        name: str,
+        permissions: Iterable[str] | None = None,
+        roles: Iterable[str] | None = None,
+        expires_in: timedelta | None = None,
+    ) -> tuple[str, TenantCredential]:
+        tenant = self.tenants.get(tenant_id)
+        if tenant is None:
+            raise KeyError(f"tenant not found: {tenant_id}")
+        if tenant.status != "active":
+            raise PermissionError(f"tenant {tenant_id} is not active")
+        raw = secrets.token_urlsafe(32)
+        credential_id = hashlib.sha256((tenant_id + ":" + raw).encode("utf-8")).hexdigest()[:16]
+        expires_at = None if expires_in is None else _utc_now() + expires_in
+        credential = TenantCredential(
+            credential_id=credential_id,
+            tenant_id=tenant_id,
+            name=name,
+            hashed_secret=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            roles=set(roles or ()),
+            permissions=set(permissions or ()),
+            expires_at=expires_at,
+        )
+        self.credentials[credential_id] = credential
+        return raw, credential
+
+    def verify_api_key(self, raw_key: str) -> Principal:
+        if not raw_key:
+            raise PermissionError("API key is required")
+        expected_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        for credential in self.credentials.values():
+            if credential.hashed_secret == expected_hash:
+                if not credential.is_valid():
+                    raise PermissionError(f"credential {credential.credential_id} is expired or revoked")
+                credential.last_used_at = _utc_now()
+                principal = credential.to_principal()
+                return principal
+        raise PermissionError("invalid API key")
+
+    def revoke_api_key(self, credential_id: str) -> None:
+        credential = self.credentials.get(credential_id)
+        if credential is None:
+            raise KeyError(f"unknown credential: {credential_id}")
+        credential.revoked = True
+
+    def tenant_model_allowed(self, tenant_id: str, model_id: str, model_version: str | None = None) -> bool:
+        tenant = self.tenants.get(tenant_id)
+        if tenant is None:
+            return False
+        version_key = (model_id, model_version or "*")
+        exact = self.policies.get(version_key)
+        if exact is not None:
+            return exact.authorizes(tenant_id, tenant.permissions)
+        if model_id in tenant.model_access:
+            return True
+        return False
+
+
+class AuthorizationService:
+    def __init__(self, tenant_manager: TenantManager):
+        self.tenant_manager = tenant_manager
+
+    def authorize(
+        self,
+        principal: Principal,
+        *,
+        action: str,
+        model_id: str | None = None,
+        model_version: str | None = None,
+        tenant_id: str | None = None,
+    ) -> AuthorizationDecision:
+        target_tenant = tenant_id or principal.tenant_id
+        if principal.tenant_id != target_tenant:
+            return AuthorizationDecision(False, "tenant mismatch")
+        tenant = self.tenant_manager.tenants.get(target_tenant)
+        if tenant is None:
+            return AuthorizationDecision(False, "unknown tenant")
+        if tenant.status != "active":
+            return AuthorizationDecision(False, f"tenant {target_tenant} is not active")
+        if model_id is not None and not self.tenant_manager.tenant_model_allowed(target_tenant, model_id, model_version):
+            return AuthorizationDecision(False, f"tenant {target_tenant} is not allowed to use model {model_id}")
+        required = f"{action}:allow"
+        granted = (
+            action in tenant.permissions
+            or action in principal.permissions
+            or required in tenant.permissions
+            or required in principal.permissions
+            or "*" in principal.permissions
+        )
+        if not granted:
+            return AuthorizationDecision(False, f"permission required: {action}")
+        return AuthorizationDecision(True, "ok", principal=principal)
+
+
+@dataclass
+class SecureGenerationRequest:
+    model_id: str
+    model_version: str
+    prompt: str
+    tenant_id: str
+    principal: Principal
+    max_new_tokens: int = 32
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.model_id or not self.prompt:
+            raise ValueError("model_id and prompt are required")
+        if self.tenant_id != self.principal.tenant_id:
+            raise ValueError("principal tenant must match request tenant")
+
+
+class SecureInferenceService:
+    def __init__(self, engine: Any, tenant_manager: TenantManager, authorization: AuthorizationService | None = None):
+        self.engine = engine
+        self.tenant_manager = tenant_manager
+        self.authorization = authorization or AuthorizationService(tenant_manager)
+
+    def generate(self, principal: Principal, request: SecureGenerationRequest, *, manager: Any | None = None) -> Any:
+        decision = self.authorization.authorize(
+            principal,
+            action="inference:generate",
+            model_id=request.model_id,
+            model_version=request.model_version,
+            tenant_id=request.tenant_id,
+        )
+        if not decision.allowed:
+            raise PermissionError(decision.reason)
+        if manager is None:
+            return self.engine.generate(
+                request.prompt,
+                model_id=request.model_id,
+                model_version=request.model_version,
+                options=getattr(self.engine, "GenerationOptions", None) or None,
+            )
+        return self.engine.generate(
+            request.prompt,
+            model_id=request.model_id,
+            model_version=request.model_version,
+            manager=manager,
+        )
+
+
+class RequestGuard:
+    def __init__(self, tenant_manager: TenantManager, quota: TenantQuota | None = None):
+        self.tenant_manager = tenant_manager
+        self.quota = quota or TenantQuota()
+        self.tracker = QuotaTracker()
+
+    def verify(self, principal: Principal, request: SecureGenerationRequest) -> None:
+        tenant = self.tenant_manager.tenants.get(principal.tenant_id)
+        if tenant is None:
+            raise PermissionError("principal tenant is not registered")
+        if tenant.status != "active":
+            raise PermissionError("tenant is not active")
+        if request.tenant_id != principal.tenant_id:
+            raise PermissionError("tenant mismatch in request")
+        if not self.tenant_manager.tenant_model_allowed(principal.tenant_id, request.model_id, request.model_version):
+            raise PermissionError(f"tenant {principal.tenant_id} cannot access model {request.model_id}")
+        self.tracker.check(principal.tenant_id, self.quota)
+
+
+__all__ = [
+    "AccessPolicy",
+    "AuthorizationDecision",
+    "AuthorizationService",
+    "Principal",
+    "QuotaTracker",
+    "RequestGuard",
+    "SecureGenerationRequest",
+    "SecureInferenceService",
+    "Tenant",
+    "TenantCredential",
+    "TenantManager",
+    "TenantQuota",
+]

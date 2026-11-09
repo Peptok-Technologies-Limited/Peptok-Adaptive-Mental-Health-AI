@@ -1,19 +1,25 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
 import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "restricted", "expired", "reassessment_required")
 CATEGORIES = (
-	"general_language", "mental_health_education", "psychology_behavioural_science",
-	"emotional_wellbeing", "stress_anxiety_education", "mindfulness_relaxation",
-	"healthy_relationships", "self_awareness_emotional_literacy", "youth_wellbeing_education",
+	"general_language", "educational_material", "peptok_owned_original",
+	"mental_health_education", "psychology_behavioural_science",
+	"emotional_wellbeing", "emotional_literacy", "stress_anxiety_education", "mindfulness_relaxation",
+	"coping_skills", "healthy_relationships", "social_wellbeing",
+	"self_awareness_emotional_literacy", "youth_wellbeing_education",
 	"african_cultural_linguistic_wellbeing",
+)
+SOURCE_TYPES = (
+	"peptok_owned", "licensed_educational", "public_domain",
+	"open_access_research", "other_approved",
 )
 
 
@@ -48,6 +54,11 @@ class DatasetRegistry:
 				license_name TEXT NOT NULL,
 				license_version TEXT NOT NULL,
 				commercial_ml_training_permission INTEGER,
+				ai_training_permission INTEGER,
+				acquisition_method TEXT NOT NULL DEFAULT 'unknown',
+				source_type TEXT NOT NULL DEFAULT 'other_approved',
+				public_domain_jurisdiction TEXT NOT NULL DEFAULT '',
+				public_domain_verification TEXT NOT NULL DEFAULT '',
 				modification_restrictions TEXT NOT NULL,
 				redistribution_restrictions TEXT NOT NULL,
 				attribution_requirements TEXT NOT NULL,
@@ -107,6 +118,17 @@ class DatasetRegistry:
 				if "tenant_id" not in columns:
 					connection.execute(
 						f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'local'")
+			source_columns = {row[1] for row in connection.execute("PRAGMA table_info(sources)")}
+			migrations = {
+				"ai_training_permission": "INTEGER",
+				"acquisition_method": "TEXT NOT NULL DEFAULT 'unknown'",
+				"source_type": "TEXT NOT NULL DEFAULT 'other_approved'",
+				"public_domain_jurisdiction": "TEXT NOT NULL DEFAULT ''",
+				"public_domain_verification": "TEXT NOT NULL DEFAULT ''",
+			}
+			for name, definition in migrations.items():
+				if name not in source_columns:
+					connection.execute(f"ALTER TABLE sources ADD COLUMN {name} {definition}")
 			connection.executescript("""
 			CREATE INDEX IF NOT EXISTS documents_tenant_approval_idx
 				ON documents(tenant_id, approval_status);
@@ -126,16 +148,25 @@ class DatasetRegistry:
 					source_url: str = "", author_rightsholder: str = "unknown",
 					license_name: str, license_version: str,
 					commercial_ml_training_permission: bool | None,
+					ai_training_permission: bool | None,
+					acquisition_method: str, source_type: str,
 					modification_restrictions: str, redistribution_restrictions: str,
 					attribution_requirements: str, date_acquired: str,
-					category: str, health_content_review_status: str = "not_applicable") -> str:
+					category: str, health_content_review_status: str = "not_applicable",
+					public_domain_jurisdiction: str = "",
+					public_domain_verification: str = "") -> str:
 		for name, value in (("dataset_name", dataset_name), ("original_source", original_source),
 						("publisher", publisher), ("license_name", license_name),
 						("license_version", license_version), ("modification_restrictions", modification_restrictions),
 						("redistribution_restrictions", redistribution_restrictions),
-						("attribution_requirements", attribution_requirements), ("date_acquired", date_acquired)):
+						("attribution_requirements", attribution_requirements), ("date_acquired", date_acquired),
+						("acquisition_method", acquisition_method)):
 			if not isinstance(value, str) or not value.strip():
 				raise ValueError(f"{name} must be documented")
+		if source_type not in SOURCE_TYPES:
+			raise ValueError(f"source_type must be one of: {', '.join(SOURCE_TYPES)}")
+		if "public domain" in license_name.casefold() and source_type != "public_domain":
+			raise ValueError("A public-domain licence label requires public_domain source classification and jurisdiction review")
 		if category not in CATEGORIES:
 			raise ValueError(f"category must be one of: {', '.join(CATEGORIES)}")
 		if health_content_review_status not in ("pending", "approved", "restricted", "not_applicable"):
@@ -146,17 +177,25 @@ class DatasetRegistry:
 			raise ValueError("date_acquired must use ISO date format YYYY-MM-DD") from exc
 		if commercial_ml_training_permission not in (True, False, None):
 			raise ValueError("commercial_ml_training_permission must be true, false, or unknown")
+		if ai_training_permission not in (True, False, None):
+			raise ValueError("ai_training_permission must be true, false, or unknown")
+		if source_type == "public_domain":
+			if not public_domain_jurisdiction.strip() or not public_domain_verification.strip():
+				raise ValueError("Public-domain sources require jurisdiction-specific verification details")
 		source_id = str(uuid.uuid4())
 		with self._connect() as connection:
 			connection.execute("""INSERT INTO sources (
 				tenant_id, source_id, dataset_name, original_source, publisher, source_url, author_rightsholder,
-				license_name, license_version, commercial_ml_training_permission,
+				license_name, license_version, commercial_ml_training_permission, ai_training_permission,
+				acquisition_method, source_type, public_domain_jurisdiction, public_domain_verification,
 				modification_restrictions, redistribution_restrictions, attribution_requirements,
 				date_acquired, category, health_content_review_status, registered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
 				self.tenant_id, source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
 				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip(),
 				license_version.strip(), None if commercial_ml_training_permission is None else int(commercial_ml_training_permission),
+				None if ai_training_permission is None else int(ai_training_permission), acquisition_method.strip(),
+				source_type, public_domain_jurisdiction.strip(), public_domain_verification.strip(),
 				modification_restrictions.strip(), redistribution_restrictions.strip(),
 				attribution_requirements.strip(), date_acquired, category, health_content_review_status,
 				datetime.now(timezone.utc).isoformat(),
@@ -212,16 +251,25 @@ class DatasetRegistry:
 			raise ValueError("reviewed_at and approval_expires_at must use ISO dates") from exc
 		if status == "approved":
 			required_checks = ("copyright_and_ownership", "license_compatibility",
-						   "commercial_training_permission", "attribution_requirements",
+						   "commercial_training_permission", "ai_training_permission",
+						   "attribution_requirements",
 						   "modification_and_redistribution", "privacy_and_data_protection",
 						   "private_user_content_excluded", "minors_personal_information_excluded")
 			if any(details.get(check) is not True for check in required_checks):
 				raise ValueError("Approval requires affirmative documented review of every legal/privacy check")
+			if details.get("public_domain_verified") is not True and details.get("public_domain_verified") is not False:
+				raise ValueError("Approval must explicitly document whether public-domain status applies and was verified")
+			public_domain_notes = details.get("public_domain_verification_notes", "")
+			if details.get("public_domain_verified") and (
+				not isinstance(public_domain_notes, str) or not public_domain_notes.strip()
+			):
+				raise ValueError("Public-domain approval requires jurisdiction-specific verification notes")
 			review_notes = details.get("review_notes")
 			if not isinstance(review_notes, str) or not review_notes.strip():
 				raise ValueError("Approved documents require review_notes and evidence_ref")
 		with self._connect() as connection:
-			row = connection.execute("""SELECT s.commercial_ml_training_permission
+			row = connection.execute("""SELECT s.commercial_ml_training_permission,
+				s.ai_training_permission, s.source_type
 				FROM documents d JOIN sources s USING(source_id)
 				WHERE d.document_id = ? AND d.tenant_id = ? AND s.tenant_id = ?""",
 				(document_id, self.tenant_id, self.tenant_id)).fetchone()
@@ -229,6 +277,11 @@ class DatasetRegistry:
 				raise ValueError(f"Unknown document_id: {document_id}")
 			if status == "approved" and row["commercial_ml_training_permission"] != 1:
 				raise ValueError("Source registry does not record explicit commercial ML-training permission")
+			if status == "approved" and row["ai_training_permission"] != 1:
+				raise ValueError("Source registry does not record explicit AI-training permission")
+			if status == "approved" and row["source_type"] == "public_domain":
+				if not details.get("public_domain_verified") or not isinstance(public_domain_notes, str) or not public_domain_notes.strip():
+					raise ValueError("Public-domain sources require affirmative jurisdiction-specific legal review")
 			connection.execute("""UPDATE documents SET approval_status = ?, reviewed_at = ?, reviewer = ?,
 				evidence_ref = ?, evidence_sha256 = ?, review_details = ?, approval_expires_at = ?
 				WHERE document_id = ? AND tenant_id = ?""", (status, reviewed_at, reviewer.strip(), evidence_ref.strip(),
@@ -246,7 +299,9 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			row = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
 				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
-				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.commercial_ml_training_permission, s.ai_training_permission, s.acquisition_method,
+				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
+				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
@@ -258,7 +313,9 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			rows = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
 				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
-				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.commercial_ml_training_permission, s.ai_training_permission, s.acquisition_method,
+				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
+				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
@@ -270,7 +327,9 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			rows = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
 				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
-				s.commercial_ml_training_permission, s.modification_restrictions,
+				s.commercial_ml_training_permission, s.ai_training_permission, s.acquisition_method,
+				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
+				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id

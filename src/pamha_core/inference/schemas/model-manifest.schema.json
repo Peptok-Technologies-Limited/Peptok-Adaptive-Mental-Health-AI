@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:inference:model-manifest:v1",
+  "title": "PAMHA Inference Model Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "model_name",
+    "model_family",
+    "model_version",
+    "architecture",
+    "architecture_version",
+    "model_config",
+    "tokenizer_id",
+    "tokenizer_version",
+    "vocabulary_size",
+    "context_length",
+    "checkpoint_path",
+    "checkpoint_format",
+    "checkpoint_checksum",
+    "tokenizer",
+    "supported_devices",
+    "supported_precisions",
+    "validation_status",
+    "deployment_status",
+    "description",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "model_id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"},
+    "model_name": {"type": "string", "minLength": 1},
+    "model_family": {"type": "string", "minLength": 1},
+    "model_version": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}$"},
+    "architecture": {"type": "string", "minLength": 1},
+    "architecture_version": {"type": "integer", "minimum": 1},
+    "model_config": {"type": "object"},
+    "tokenizer_id": {"type": "string", "minLength": 1},
+    "tokenizer_version": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}$"},
+    "vocabulary_size": {"type": "integer", "minimum": 1},
+    "context_length": {"type": "integer", "minimum": 1},
+    "checkpoint_path": {"type": "string", "minLength": 1},
+    "checkpoint_format": {"const": "pytorch_state_dict_v1"},
+    "checkpoint_checksum": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "tokenizer": {
+      "type": "object",
+      "required": ["type", "path", "files", "special_tokens"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "files": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "special_tokens": {
+          "type": "object",
+          "required": ["pad_id", "bos_id", "eos_id", "unk_id"],
+          "properties": {
+            "pad_id": {"type": ["integer", "null"], "minimum": 0},
+            "bos_id": {"type": ["integer", "null"], "minimum": 0},
+            "eos_id": {"type": ["integer", "null"], "minimum": 0},
+            "unk_id": {"type": ["integer", "null"], "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "supported_devices": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["cpu", "cuda"]}
+    },
+    "supported_precisions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["fp32", "fp16", "bf16"]}
+    },
+    "parameter_count": {"type": ["integer", "null"], "minimum": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "registered_at": {"type": "string", "format": "date-time"},
+    "validated_at": {"type": "string", "format": "date-time"},
+    "deprecated": {"type": "boolean"},
+    "validation_status": {"enum": ["pending", "passed", "failed"]},
+    "deployment_status": {
+      "enum": [
+        "registered", "validating", "available", "active", "disabled",
+        "deprecated", "failed_validation", "loading", "loading_failed", "unloading"
+      ]
+    },
+    "description": {"type": "string"},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "capabilities": {"type": ["object", "array", "string"]},
+    "validation_report": {"type": ["object", "array", "string"]}
+  }
+}

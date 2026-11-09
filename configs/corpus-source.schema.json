@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:schemas:corpus-source:v1",
+  "title": "PAMHA-Core Corpus Source Provenance",
+  "type": "object",
+  "required": [
+    "dataset_name",
+    "original_source",
+    "publisher",
+    "license_name",
+    "license_version",
+    "commercial_ml_training_permission",
+    "ai_training_permission",
+    "acquisition_method",
+    "source_type",
+    "modification_restrictions",
+    "redistribution_restrictions",
+    "attribution_requirements",
+    "date_acquired",
+    "category"
+  ],
+  "properties": {
+    "dataset_name": {"type": "string", "minLength": 1},
+    "original_source": {"type": "string", "minLength": 1},
+    "source_url": {"type": "string"},
+    "publisher": {"type": "string", "minLength": 1},
+    "author_rightsholder": {"type": "string", "minLength": 1},
+    "license_name": {"type": "string", "minLength": 1},
+    "license_version": {"type": "string", "minLength": 1},
+    "commercial_ml_training_permission": {"type": ["boolean", "null"]},
+    "ai_training_permission": {"type": ["boolean", "null"]},
+    "acquisition_method": {"type": "string", "minLength": 1},
+    "source_type": {
+      "enum": ["peptok_owned", "licensed_educational", "public_domain", "open_access_research", "other_approved"]
+    },
+    "public_domain_jurisdiction": {"type": "string"},
+    "public_domain_verification": {"type": "string"},
+    "modification_restrictions": {"type": "string", "minLength": 1},
+    "redistribution_restrictions": {"type": "string", "minLength": 1},
+    "attribution_requirements": {"type": "string", "minLength": 1},
+    "date_acquired": {"type": "string", "format": "date"},
+    "category": {
+      "enum": [
+        "general_language",
+        "educational_material",
+        "peptok_owned_original",
+        "mental_health_education",
+        "psychology_behavioural_science",
+        "emotional_wellbeing",
+        "emotional_literacy",
+        "stress_anxiety_education",
+        "mindfulness_relaxation",
+        "coping_skills",
+        "healthy_relationships",
+        "social_wellbeing",
+        "self_awareness_emotional_literacy",
+        "youth_wellbeing_education",
+        "african_cultural_linguistic_wellbeing"
+      ]
+    },
+    "health_content_review_status": {
+      "enum": ["pending", "approved", "restricted", "not_applicable"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"source_type": {"const": "public_domain"}}, "required": ["source_type"]},
+      "then": {
+        "required": ["public_domain_jurisdiction", "public_domain_verification"],
+        "properties": {
+          "public_domain_jurisdiction": {"type": "string", "minLength": 1},
+          "public_domain_verification": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

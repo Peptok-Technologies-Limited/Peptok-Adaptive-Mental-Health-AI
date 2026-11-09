@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .preparation import prepare_corpus, verify_prepared_dataset
-from .registry import APPROVAL_STATUSES, CATEGORIES, DatasetRegistry
+from .registry import APPROVAL_STATUSES, DatasetRegistry
 
 
 def _json_object(path: Path) -> dict:
@@ -62,6 +62,10 @@ def main() -> None:
 	command.add_argument("--vocab-size", type=int, default=8000)
 	command.add_argument("--min-characters", type=int, default=80)
 	command.add_argument("--near-duplicate-threshold", type=float, default=0.9)
+	command.add_argument("--composition-json", type=Path,
+					 help="Optional JSON object mapping categories to maximum source-document counts")
+	command.add_argument("--pii-action", choices=("quarantine", "redact"), default="quarantine",
+					 help="Quarantine direct-PII hits by default; redaction is opt-in")
 
 	command = commands.add_parser("verify", help="Verify a prepared dataset before training")
 	command.add_argument("--dataset-dir", type=Path, required=True)
@@ -83,6 +87,8 @@ def main() -> None:
 		allowed = {
 			"dataset_name", "original_source", "publisher", "source_url", "author_rightsholder",
 			"license_name", "license_version", "commercial_ml_training_permission",
+			"ai_training_permission", "acquisition_method", "source_type",
+			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 			"date_acquired", "category", "health_content_review_status",
 		}
@@ -103,11 +109,16 @@ def main() -> None:
 			approval_expires_at=args.approval_expires_at)
 		print(f"Recorded {args.status} review for {args.document_id}")
 	elif args.command == "prepare":
+		composition = _json_object(args.composition_json) if args.composition_json else {}
+		category_limits = composition.get("category_limits", composition)
+		if not isinstance(category_limits, dict):
+			parser.error("Composition JSON must be a category-to-limit object or contain category_limits")
 		result = prepare_corpus(
 			args.registry, args.output, tenant_id=args.tenant_id, dataset_name=args.dataset_name, seed=args.seed,
 			validation_fraction=args.validation_fraction, test_fraction=args.test_fraction,
 			vocab_size=args.vocab_size, min_characters=args.min_characters,
-			near_duplicate_threshold=args.near_duplicate_threshold, dataset_version=args.dataset_version)
+			near_duplicate_threshold=args.near_duplicate_threshold, dataset_version=args.dataset_version,
+			category_limits=category_limits, pii_action=args.pii_action)
 		print(result)
 	elif args.command == "verify":
 		manifest = verify_prepared_dataset(args.dataset_dir)

@@ -1,0 +1,12 @@
+{
+  "vocab_size": 8000,
+  "context_length": 128,
+  "width": 128,
+  "layers": 2,
+  "heads": 4,
+  "feed_forward_dim": 512,
+  "dropout": 0.1,
+  "activation": "gelu",
+  "normalization": "layernorm",
+  "positional_encoding": "learned"
+}

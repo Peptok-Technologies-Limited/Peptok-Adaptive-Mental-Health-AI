@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 from typing import Any
 
 
@@ -56,6 +56,44 @@ class SentencePieceTokenizer:
 		(directory / "tokenizer.json").write_text(json.dumps(self.metadata(), indent=2), encoding="utf-8")
 
 
+class WordPieceTokenizer:
+	def __init__(self, model_path: Path):
+		try:
+			from tokenizers import Tokenizer
+		except ImportError as exc:
+			raise RuntimeError("Install pamha-core[tokenizer] for WordPiece support") from exc
+		self.model_path = model_path
+		self.tokenizer = Tokenizer.from_file(str(model_path))
+		self.vocab_size = self.tokenizer.get_vocab_size()
+		vocabulary = self.tokenizer.get_vocab()
+		self.pad_id = vocabulary.get("[PAD]")
+		self.bos_id = vocabulary.get("[BOS]")
+		self.eos_id = vocabulary.get("[EOS]")
+		self.unk_id = vocabulary.get("[UNK]")
+		if (self.pad_id, self.bos_id, self.eos_id, self.unk_id) != (0, 1, 2, 3):
+			raise ValueError("WordPiece special-token IDs must be PAD=0, BOS=1, EOS=2, UNK=3")
+
+	def encode(self, text: str, add_bos: bool = True, add_eos: bool = True) -> list[int]:
+		ids = self.tokenizer.encode(text, add_special_tokens=False).ids
+		return ([self.bos_id] if add_bos else []) + ids + ([self.eos_id] if add_eos else [])
+
+	def decode(self, ids: list[int]) -> str:
+		special_ids = {self.pad_id, self.bos_id, self.eos_id}
+		return self.tokenizer.decode([token for token in ids if token not in special_ids],
+									skip_special_tokens=False)
+
+	def metadata(self) -> dict[str, Any]:
+		return {"type": "wordpiece", "vocab_size": self.vocab_size, "pad_id": self.pad_id,
+				"bos_id": self.bos_id, "eos_id": self.eos_id, "unk_id": self.unk_id}
+
+	def save(self, directory: Path) -> None:
+		directory.mkdir(parents=True, exist_ok=True)
+		target = directory / "tokenizer.model.json"
+		if self.model_path.resolve() != target.resolve():
+			shutil.copyfile(self.model_path, target)
+		(directory / "tokenizer.json").write_text(json.dumps(self.metadata(), indent=2), encoding="utf-8")
+
+
 def make_tokenizer(documents: list[str], output: Path, vocab_size: int,
 				   allow_byte_fallback: bool = False) -> ByteTokenizer | SentencePieceTokenizer:
 	if vocab_size < 4:
@@ -93,12 +131,14 @@ def make_tokenizer(documents: list[str], output: Path, vocab_size: int,
 	return tokenizer
 
 
-def load_tokenizer(directory: Path) -> ByteTokenizer | SentencePieceTokenizer:
+def load_tokenizer(directory: Path) -> ByteTokenizer | SentencePieceTokenizer | WordPieceTokenizer:
 	metadata = json.loads((directory / "tokenizer.json").read_text(encoding="utf-8"))
 	if metadata.get("type") == "byte":
 		tokenizer = ByteTokenizer()
 	elif metadata.get("type") == "sentencepiece":
 		tokenizer = SentencePieceTokenizer(directory / "tokenizer.model")
+	elif metadata.get("type") == "wordpiece":
+		tokenizer = WordPieceTokenizer(directory / "tokenizer.model.json")
 	else:
 		raise ValueError("Unsupported tokenizer type in tokenizer.json")
 	for field in ("vocab_size", "pad_id", "bos_id", "eos_id", "unk_id"):
