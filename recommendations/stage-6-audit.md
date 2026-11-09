@@ -4,7 +4,7 @@ Audit date: 2026-11-09
 
 ## Verified implementation state
 
-Stage 1-4 capabilities are recorded in [the Stage 5 audit](stage-5-audit.md). The in-progress Stage 5 working tree additionally contains the server-side Python SDK, API request-ID/liveness support, executable examples, and HTTP tests; these changes remain uncommitted. The current branch is `main`; no Stage 5 or Stage 6 commit/push was requested in this task.
+Stage 1-4 capabilities are recorded in [the Stage 5 audit](stage-5-audit.md). The Stage 5 server-side Python SDK, API request-ID/liveness support, executable examples, and HTTP tests are included with the Stage 6 changes. Both stages are committed and pushed to `main` as `d91f8c967a55a364c6034f991cf114eada311529`.
 
 Before Stage 6, the existing `RecommendationFeedbackService` stored consent-gated feedback records, and the engine stored recommendation/decision metadata. It had no platform-facing generated/displayed/viewed/started/completed event ingestion, deduplication contract, aggregate recommendation reporting, recommendation dataset runner, controlled experiments, or API request measurement. Existing `src/pamha_core/evaluation/evaluate.py` measures language-model validation loss only; it is unrelated to recommendation quality. No real recommendation event history, users, labels, or production performance baseline are evidenced in this repository.
 
