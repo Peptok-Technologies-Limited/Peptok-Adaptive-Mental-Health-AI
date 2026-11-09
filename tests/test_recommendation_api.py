@@ -16,12 +16,11 @@ from pamha_core.recommendations import (
 )
 from pamha_core.recommendations.services import (
 	DATA_PURPOSE_COPING,
-	DATA_PURPOSE_JOURNAL,
-	DATA_PURPOSE_GROUP_MEMBERSHIP,
-	DATA_PURPOSE_GRATITUDE,
 	DATA_PURPOSE_FEEDBACK,
+	DATA_PURPOSE_GRATITUDE,
+	DATA_PURPOSE_GROUP_MEMBERSHIP,
+	DATA_PURPOSE_JOURNAL,
 )
-
 
 TENANT = "tenant-api"
 SUBJECT = "subject:api"
@@ -127,6 +126,34 @@ def test_wsgi_api_auth_consent_journal_privacy_and_audit(tmp_path):
 	)
 	assert status.startswith("200") and body["deleted_records"] == 1
 	assert repository.list(TENANT, "journal_entry", owner_ref=SUBJECT) == ()
+
+
+def test_wsgi_api_liveness_and_request_id_headers(tmp_path):
+	app, _repository = build_app(tmp_path)
+
+	def call_health(request_id):
+		statuses = []
+		headers = []
+
+		def start_response(status, response_headers):
+			statuses.append(status)
+			headers.extend(response_headers)
+
+		body = b"".join(app({
+			"PATH_INFO": "/v1/health", "REQUEST_METHOD": "GET",
+			"HTTP_X_REQUEST_ID": request_id,
+		}, start_response))
+		return statuses[0], json.loads(body), dict(headers)
+
+	status, body, headers = call_health("trace-id-123")
+	assert status.startswith("200")
+	assert body == {"status": "ok", "check": "liveness"}
+	assert headers["X-Request-ID"] == "trace-id-123"
+
+	status, _body, headers = call_health("invalid request id")
+	assert status.startswith("200")
+	assert headers["X-Request-ID"] != "invalid request id"
+	assert headers["X-Request-ID"].isalnum()
 
 
 def test_api_content_version_gates_and_request_bounds(tmp_path):

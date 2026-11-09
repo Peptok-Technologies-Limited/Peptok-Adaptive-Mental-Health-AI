@@ -19,12 +19,15 @@ These are four independently owned pillar service capabilities. PAMHA-Adapt is t
 - `governance/`: safety, evidence, licensing, privacy, and review requirements.
 - `docs/`: architecture, taxonomy/schema references, Stage 2 models/workflow, API, service, privacy, integration, and roadmap.
 - `content/`, `coping_tools/`, `professional_help/`, `support_groups/`: pillar-specific guides.
-- `src/pamha_core/recommendations/`: models, validation, workflow, SQLite repository, pillar services, and WSGI API.
+- `evaluation/`: synthetic offline evaluation dataset, explicit-label metrics, event contract, and measurement limits.
+- `src/pamha_core/recommendations/`: models, validation, workflow, SQLite repository, pillar services, evaluation analytics, and WSGI API.
 - `tests/test_recommendation_*.py`: taxonomy, models, services, and API tests.
 
 ## Architecture and data flow
 
 The Stage 4 PAMHA-Adapt reference service coordinates four-pillar candidate generation, context aggregation, eligibility, Safety restrictions, explainable heuristic ranking, preferences, and feedback. Each pillar remains an independent service and source of truth for its domain; Adapt consumes candidates and metadata through service contracts and returns a coordinated result without absorbing pillar data ownership or lifecycle. It accepts optional trusted adapters for Insights, Score, Memory, and Knowledge, but none are installed by default. A current affirmative PAMHA-Safety decision is required for generation; PAMHA-Verify or an authorized verifier establishes professional eligibility. Neither ranking nor a language model may override these modules.
+
+The Stage 6 evaluation package provides a deterministic offline contract runner over synthetic cases, explicit-judgement ranking metrics, consent-gated tenant-scoped event reporting, and optional in-process request timing. It does not contain real user events or professional/clinical validation. See [Stage 6 audit](stage-6-audit.md), [evaluation reference](evaluation/README.md), and [evaluation and continuous-improvement specification](docs/evaluation-and-continuous-improvement.md) for precise limitations.
 
 Recommendations use opaque content, provider, group, subject, and consent references. The recommendation bundle is a transport envelope, not a mandate to share storage or deploy all pillars together. Integrating platforms supply authentication, licensed resources, consent decisions, storage/deployment controls, UI, and business processes. No Peptok-specific schema or identity dependency is required.
 
@@ -46,4 +49,4 @@ Private journal, gratitude, preparation, feedback, and membership records are co
 
 ## References
 
-Start with the [architecture](docs/architecture.md), [intelligence documentation](intelligence/README.md), [pillar implementation](docs/pillar-implementation.md), [API reference](docs/api-reference.md), [module integration](docs/module-integration.md), [security and privacy](docs/security-and-privacy.md), [taxonomy reference](docs/taxonomy-reference.md), [data schema](docs/data-schema.md), [governance policy](governance/recommendation_policy.md), and [development roadmap](docs/development-roadmap.md).
+Start with the [architecture](docs/architecture.md), [intelligence documentation](intelligence/README.md), [external platform integration and Python SDK](integrations/README.md), [Stage 5 audit](stage-5-audit.md), [Stage 6 audit](stage-6-audit.md), [evaluation reference](evaluation/README.md), [evaluation governance](docs/evaluation-and-continuous-improvement.md), [pillar implementation](docs/pillar-implementation.md), [API reference](docs/api-reference.md), [module integration](docs/module-integration.md), [security and privacy](docs/security-and-privacy.md), [taxonomy reference](docs/taxonomy-reference.md), [data schema](docs/data-schema.md), [governance policy](governance/recommendation_policy.md), and [development roadmap](docs/development-roadmap.md).

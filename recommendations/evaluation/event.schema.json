@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pamha.example/schemas/recommendation-evaluation-event-v1.json",
+  "title": "PAMHA recommendation evaluation event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "subject_ref", "consent_ref", "event_type", "occurred_at"],
+  "properties": {
+    "event_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"},
+    "subject_ref": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"},
+    "consent_ref": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"},
+    "recommendation_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"},
+    "pillar_id": {
+      "oneOf": [
+        {"enum": ["REC-001", "REC-002", "REC-003", "REC-004"]},
+        {"type": "null"}
+      ]
+    },
+    "event_type": {
+      "enum": [
+        "generated", "delivered", "displayed", "viewed", "saved", "dismissed",
+        "started", "completed", "feedback_submitted", "safety_restricted",
+        "eligibility_excluded"
+      ]
+    },
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "recommendation_version": {"type": "string", "minLength": 1, "maxLength": 80},
+    "configuration_version": {"type": "string", "minLength": 1, "maxLength": 80},
+    "feedback_type": {"enum": ["relevant", "not_relevant"]},
+    "engagement_status": {"enum": ["not_started", "started", "completed", "saved", "dismissed"]},
+    "user_reported_usefulness": {"type": "boolean"}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"event_type": {"enum": ["delivered", "displayed", "viewed", "saved", "dismissed", "started", "completed", "feedback_submitted"]}},
+        "required": ["event_type"]
+      },
+      "then": {
+        "required": ["recommendation_id", "pillar_id"],
+        "properties": {"recommendation_id": {"type": "string"}, "pillar_id": {"type": "string"}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"event_type": {"const": "feedback_submitted"}},
+        "required": ["event_type"]
+      },
+      "then": {"required": ["feedback_type"]}
+    },
+    {
+      "if": {"required": ["user_reported_usefulness"]},
+      "then": {"properties": {"event_type": {"const": "feedback_submitted"}}}
+    }
+  ]
+}

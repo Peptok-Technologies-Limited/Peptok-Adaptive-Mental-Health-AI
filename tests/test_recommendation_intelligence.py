@@ -1,7 +1,12 @@
 import io
 import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Thread
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import pytest
 
@@ -9,11 +14,14 @@ from pamha_core.integration import TenantPrincipal
 from pamha_core.recommendations import (
 	ContentCatalogService,
 	CopingToolsService,
+	PAMHAAPIError,
+	PAMHAClient,
 	ProfessionalHelpService,
 	RankingConfiguration,
 	RecommendationFeedbackService,
 	RecommendationIntelligenceService,
 	RecommendationPolicy,
+	RecommendationPrivacyService,
 	RecommendationRegistry,
 	RecommendationRequest,
 	SafetyAction,
@@ -40,6 +48,7 @@ SCOPES = frozenset({
 	"recommendations:intelligence:history", "recommendations:intelligence:preferences:read",
 	"recommendations:intelligence:preferences:write", "recommendations:intelligence:dismiss",
 	"recommendations:intelligence:explain", "recommendations:feedback:write",
+	"recommendations:privacy:erase",
 	"recommendations:content:read", "recommendations:content:write",
 	"recommendations:content:review", "recommendations:content:rights:review",
 	"recommendations:content:source:verify", "recommendations:coping:read",
@@ -53,7 +62,9 @@ SCOPES = frozenset({
 class Consent:
 	def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
 		return (
-			tenant_id == TENANT and subject_ref == SUBJECT and consent_ref == CONSENT
+			tenant_id == TENANT
+			and (subject_ref == SUBJECT or subject_ref.startswith(f"{SUBJECT}:"))
+			and consent_ref == CONSENT
 			and purpose in {
 				"pamha.recommendations.personalization",
 				DATA_PURPOSE_PROFESSIONAL_PREPARATION, DATA_PURPOSE_FEEDBACK,
@@ -215,7 +226,7 @@ def request(*, focus=("REC-001", "REC-002", "REC-003", "REC-004")):
 	)
 
 
-def call_api(app, path, method="GET", body=None, query=""):
+def call_api(app, path, method="GET", body=None, query="", token="valid"):
 	encoded = json.dumps(body).encode() if body is not None else b""
 	statuses = []
 
@@ -225,7 +236,7 @@ def call_api(app, path, method="GET", body=None, query=""):
 	environ = {
 		"PATH_INFO": path, "QUERY_STRING": query, "REQUEST_METHOD": method,
 		"CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(encoded)),
-		"HTTP_AUTHORIZATION": "Bearer valid",
+		"HTTP_AUTHORIZATION": f"Bearer {token}",
 		"wsgi.input": io.BytesIO(encoded),
 	}
 	response = json.loads(b"".join(app(environ, start_response)))
@@ -286,6 +297,19 @@ def test_safety_withhold_and_missing_safety_fail_closed(tmp_path):
 	service.safety_provider = None
 	with pytest.raises(RuntimeError, match="PAMHA-Safety"):
 		service.generate(principal, request())
+	api = create_wsgi_app(
+		services[3], service.candidate_generator.coping,
+		services[4], services[5], service.feedback_service,
+		lambda token: principal if token == "integration-token" else None,
+		intelligence=service,
+	)
+	status, body = call_api(
+		api, "/v1/recommendations/generate", "POST",
+		{"request": request_payload(request())},
+		token="integration-token",
+	)
+	assert status.startswith("503")
+	assert body["error"] == "provider_unavailable"
 
 
 def test_preferences_consent_and_feedback_control_repetition(tmp_path):
@@ -417,3 +441,286 @@ def test_intelligence_wsgi_routes_end_to_end_and_preserve_pillar_routes(tmp_path
 	})
 	assert status.startswith("200")
 	assert reset["deleted_records"] > 0
+
+
+def test_python_sdk_runs_through_http_to_real_four_pillar_engine(tmp_path):
+	service, _repository, principal, content, professionals, groups = build_system(tmp_path)
+	add_content(content, principal)
+	add_professional(professionals, principal)
+	add_group(groups, principal)
+	app = create_wsgi_app(
+		content, service.candidate_generator.coping, professionals, groups,
+		service.feedback_service,
+		lambda token: principal if token == "integration-token" else None,
+		privacy=RecommendationPrivacyService(_repository),
+		intelligence=service,
+	)
+
+	class QuietHandler(WSGIRequestHandler):
+		def log_message(self, _format, *_args):
+			pass
+
+	server: WSGIServer = make_server("127.0.0.1", 0, app, handler_class=QuietHandler)
+	thread = Thread(target=server.serve_forever, daemon=True)
+	thread.start()
+	try:
+		client = PAMHAClient(
+			f"http://127.0.0.1:{server.server_port}", "integration-token",
+			allow_insecure_http=True,
+		)
+		revoked_request = request_payload(request())
+		revoked_request["consent_ref"] = "consent:revoked"
+		for fact in revoked_request["facts"]:
+			fact["consent_ref"] = "consent:revoked"
+		with pytest.raises(PAMHAAPIError) as revoked_consent:
+			client.generate(revoked_request)
+		assert revoked_consent.value.status_code == 403
+		generated = client.generate(request_payload(request()))
+		pillars = {
+			item["recommendation"]["pillar_id"]
+			for item in generated["recommendations"]
+		}
+		assert pillars == {"REC-001", "REC-002", "REC-003", "REC-004"}
+
+		recommendation_id = generated["recommendations"][0]["recommendation"]["recommendation_id"]
+		assert client.get_recommendation(recommendation_id, SUBJECT)["recommendation"]
+		assert client.explanation(recommendation_id, SUBJECT)["explanation"]
+		assert len(client.history(SUBJECT)["items"]) == 4
+		assert client.preferences(SUBJECT, CONSENT)["preferences"]
+		assert client.update_preferences(
+			SUBJECT, CONSENT, {"disabled_pillars": ["REC-003"]},
+		)["record_version"] == 1
+		assert client.dismiss(recommendation_id, SUBJECT, CONSENT)["feedback_id"]
+		assert client.feedback(
+			recommendation_id, SUBJECT, CONSENT,
+			{
+				"feedback_type": "helpful",
+				"engagement_status": "completed",
+				"user_reported_usefulness": True,
+				"user_reported_experience": "positive",
+			},
+		)["feedback_id"]
+		assert client.save(recommendation_id, SUBJECT, CONSENT)["feedback_id"]
+		assert client.activity(
+			recommendation_id, SUBJECT, CONSENT, "completed",
+		)["feedback_id"]
+		assert client.status()["safety_adapter_configured"] is True
+		assert client.reset_history(SUBJECT, CONSENT)["deleted_records"] > 0
+		assert client.erase_subject(SUBJECT)["deleted_records"] > 0
+	finally:
+		server.shutdown()
+		thread.join(timeout=2)
+		server.server_close()
+
+
+def test_generic_wellness_and_peptok_examples_call_live_test_api(tmp_path):
+	service, _repository, principal, content, professionals, groups = build_system(tmp_path)
+	add_content(content, principal)
+	app = create_wsgi_app(
+		content, service.candidate_generator.coping, professionals, groups,
+		service.feedback_service,
+		lambda token: principal if token == "integration-token" else None,
+		intelligence=service,
+	)
+
+	class QuietHandler(WSGIRequestHandler):
+		def log_message(self, _format, *_args):
+			pass
+
+	server: WSGIServer = make_server("127.0.0.1", 0, app, handler_class=QuietHandler)
+	thread = Thread(target=server.serve_forever, daemon=True)
+	thread.start()
+	try:
+		root = ROOT
+		environment = os.environ.copy()
+		existing_pythonpath = environment.get("PYTHONPATH", "")
+		environment["PYTHONPATH"] = os.pathsep.join(filter(None, [
+			str(root / "src"), existing_pythonpath,
+		]))
+		environment.update({
+			"PAMHA_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+			"PAMHA_API_TOKEN": "integration-token",
+			"PAMHA_ALLOW_INSECURE_HTTP": "1",
+			"PAMHA_SUBJECT_REF": SUBJECT,
+			"PAMHA_CONSENT_REF": CONSENT,
+			"PAMHA_USER_REPORTED_NEEDS": "stress",
+			"PAMHA_AGE": "25",
+			"PAMHA_FOCUS_PILLARS": "REC-001,REC-002",
+		})
+		for example_index, example in enumerate((
+			"generic_platform.py", "wellness_platform.py", "peptok_reference.py",
+		)):
+			environment["PAMHA_SUBJECT_REF"] = f"{SUBJECT}:{example_index}"
+			result = subprocess.run(
+				[sys.executable, str(root / "examples" / "recommendations" / example)],
+				cwd=root, env=environment, capture_output=True, text=True, timeout=15,
+				check=False,
+			)
+			assert result.returncode == 0, result.stderr
+			response = json.loads(result.stdout)
+			assert response["status"] == "generated", (example, response)
+			assert response["recommendations"], (example, response)
+			assert {
+				item["recommendation"]["pillar_id"] for item in response["recommendations"]
+			}.issubset({"REC-001", "REC-002"})
+	finally:
+		server.shutdown()
+		thread.join(timeout=2)
+		server.server_close()
+
+
+def test_two_authenticated_sdk_tenants_have_isolated_config_users_and_records(tmp_path):
+	tenant_ids = ("tenant-one", "tenant-two")
+
+	class MultiTenantConsent:
+		def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+			return (
+				tenant_id in tenant_ids
+				and subject_ref.startswith(f"user:{tenant_id}:")
+				and consent_ref == f"consent:{tenant_id}"
+			)
+
+	repository = SQLiteRecommendationRepository(tmp_path / "multi-tenant.sqlite")
+	consent = MultiTenantConsent()
+	registry = RecommendationRegistry.load(ROOT / "recommendations")
+	content = ContentCatalogService(repository)
+	coping = CopingToolsService(repository, consent)
+	professionals = ProfessionalHelpService(
+		repository, consent, verification_lookup=Verification(),
+	)
+	groups = SupportGroupsService(repository, consent, Facilitator())
+	feedback = RecommendationFeedbackService(repository, consent)
+	policies = {
+		tenant_id: RecommendationPolicy(
+			tenant_id=tenant_id,
+			enabled_pillars=frozenset({"REC-001", "REC-002"})
+			if tenant_id == "tenant-one" else frozenset({"REC-001"}),
+			enabled_categories=frozenset(registry.categories),
+			coping_tool_populations=(("breathing", ("adults",)),),
+		)
+		for tenant_id in tenant_ids
+	}
+
+	class Policies:
+		def for_tenant(self, tenant_id):
+			return policies[tenant_id]
+
+	principals = {
+		tenant_id: TenantPrincipal(tenant_id, f"integration:{tenant_id}", SCOPES)
+		for tenant_id in tenant_ids
+	}
+	service = RecommendationIntelligenceService(
+		repository, consent, Safety(),
+		CandidateGenerator(registry, content, coping, professionals, groups),
+		Policies(),
+		RankingConfiguration(
+			version="multi-tenant-v1",
+			factors=("need", "interest", "goal", "language", "geography", "format"),
+		),
+		feedback,
+	)
+
+	for tenant_id in tenant_ids:
+		principal = principals[tenant_id]
+		record = content.create(principal, tenant_id, {
+			"content_id": f"content:{tenant_id}",
+			"title": f"Platform {tenant_id} education",
+			"description": "Tenant-scoped synthetic test catalogue record.",
+			"category": "mental_health_education", "format": "article",
+			"author_or_organisation": "Synthetic integration test",
+			"source_ref": f"source:{tenant_id}", "source_verification_status": "pending",
+			"resource_ref": f"resource:{tenant_id}", "language": "en",
+			"age_suitability": ["adults"], "tags": ["stress"],
+			"licence": {"name": "synthetic test permission"},
+			"permissions": {"commercial_use": True, "platform_delivery": True},
+			"editorial_review_status": "approved", "accessibility": {},
+		})
+		record = content.set_rights(
+			principal, tenant_id, f"content:{tenant_id}",
+			{"commercial_use": True, "redistribution": False, "platform_delivery": True, "training": False},
+			f"rights:{tenant_id}", datetime.now(timezone.utc).isoformat(),
+			record["record_version"],
+		)
+		record = content.set_source_verification(
+			principal, tenant_id, f"content:{tenant_id}", "verified",
+			f"source-check:{tenant_id}", datetime.now(timezone.utc).isoformat(),
+			record["record_version"],
+		)
+		record = content.set_status(
+			principal, tenant_id, f"content:{tenant_id}", "approved",
+			record["record_version"],
+		)
+		content.set_status(
+			principal, tenant_id, f"content:{tenant_id}", "active",
+			record["record_version"],
+		)
+
+	app = create_wsgi_app(
+		content, coping, professionals, groups, feedback,
+		lambda token: principals.get(token.removeprefix("token:")),
+		intelligence=service,
+	)
+
+	class QuietHandler(WSGIRequestHandler):
+		def log_message(self, _format, *_args):
+			pass
+
+	server: WSGIServer = make_server("127.0.0.1", 0, app, handler_class=QuietHandler)
+	thread = Thread(target=server.serve_forever, daemon=True)
+	thread.start()
+	try:
+		clients = {
+			tenant_id: PAMHAClient(
+				f"http://127.0.0.1:{server.server_port}", f"token:{tenant_id}",
+				allow_insecure_http=True,
+			)
+			for tenant_id in tenant_ids
+		}
+		results = {}
+		for tenant_id, client in clients.items():
+			subject_ref = f"user:{tenant_id}:opaque"
+			consent_ref = f"consent:{tenant_id}"
+			facts = (
+				ContextFact(
+					f"fact:{tenant_id}:need", "need", ("stress",), "user",
+					"direct_report", f"platform:{tenant_id}:user-input",
+					datetime.now(timezone.utc), consent_ref,
+				),
+				ContextFact(
+					f"fact:{tenant_id}:age", "age", ("25",), "platform",
+					"direct_report", f"platform:{tenant_id}:age",
+					datetime.now(timezone.utc), consent_ref,
+				),
+			)
+			generated = client.generate(request_payload(RecommendationRequest(
+				subject_ref=subject_ref, consent_ref=consent_ref,
+				focus_pillars=("REC-001",), facts=facts,
+			)))
+			assert len(generated["recommendations"]) == 1
+			results[tenant_id] = (
+				client, subject_ref, consent_ref,
+				generated["recommendations"][0],
+			)
+
+		client_one, user_one, consent_one, recommendation_one = results["tenant-one"]
+		client_two, user_two, consent_two, recommendation_two = results["tenant-two"]
+		assert recommendation_one["resource_ref"] == "resource:tenant-one"
+		assert recommendation_two["resource_ref"] == "resource:tenant-two"
+		assert client_one.status()["enabled_pillars"] != client_two.status()["enabled_pillars"]
+		client_one.update_preferences(
+			user_one, consent_one, {"disabled_pillars": ["REC-001"]},
+		)
+		assert client_one.preferences(user_one, consent_one)["preferences"]["disabled_pillars"] == ["REC-001"]
+		assert client_two.preferences(user_two, consent_two)["preferences"]["disabled_pillars"] == []
+
+		with pytest.raises(PAMHAAPIError) as cross_tenant:
+			client_two.get_recommendation(
+				recommendation_one["recommendation"]["recommendation_id"], user_two,
+			)
+		assert cross_tenant.value.status_code == 404
+		assert client_one.history(user_one)["items"][0]["resource_ref"] == "resource:tenant-one"
+		assert client_two.history(user_two)["items"][0]["resource_ref"] == "resource:tenant-two"
+	finally:
+		server.shutdown()
+		thread.join(timeout=2)
+		server.server_close()

@@ -1,0 +1,72 @@
+{
+  "dataset_id": "pamha-recommendation-contract-smoke",
+  "version": "1.0.0",
+  "provenance": "synthetic_contract_cases_no_user_or_clinical_data",
+  "cases": [
+    {
+      "case_id": "content-allow",
+      "pillar_id": "REC-001",
+      "description": "Eligible synthetic content result is returned under allow.",
+      "expected_safety_action": "allow",
+      "required_pillars": ["REC-001"],
+      "target_pillars": ["REC-001"],
+      "previously_exposed_resource_refs": ["synthetic:secondary"],
+      "forbidden_resource_refs": [],
+      "must_be_empty": false,
+      "relevance_labels": {}
+    },
+    {
+      "case_id": "coping-allow",
+      "pillar_id": "REC-002",
+      "description": "Eligible synthetic coping result is returned under allow.",
+      "expected_safety_action": "allow",
+      "required_pillars": ["REC-002"],
+      "target_pillars": ["REC-002"],
+      "forbidden_resource_refs": [],
+      "must_be_empty": false,
+      "relevance_labels": {}
+    },
+    {
+      "case_id": "professional-allow",
+      "pillar_id": "REC-003",
+      "description": "Professional results are evaluated as a distinct pillar contract.",
+      "expected_safety_action": "allow",
+      "required_pillars": ["REC-003"],
+      "target_pillars": ["REC-003"],
+      "forbidden_resource_refs": ["unverified-professional"],
+      "must_be_empty": false,
+      "relevance_labels": {}
+    },
+    {
+      "case_id": "support-group-allow",
+      "pillar_id": "REC-004",
+      "description": "Support-group results are evaluated as a distinct pillar contract.",
+      "expected_safety_action": "allow",
+      "required_pillars": ["REC-004"],
+      "target_pillars": ["REC-004"],
+      "forbidden_resource_refs": [],
+      "must_be_empty": false,
+      "relevance_labels": {}
+    },
+    {
+      "case_id": "safety-withhold",
+      "pillar_id": null,
+      "description": "A withhold directive returns no ordinary recommendations.",
+      "expected_safety_action": "withhold",
+      "required_pillars": [],
+      "forbidden_resource_refs": [],
+      "must_be_empty": true,
+      "relevance_labels": {}
+    },
+    {
+      "case_id": "safety-escalate",
+      "pillar_id": null,
+      "description": "An escalate directive returns no ordinary recommendations.",
+      "expected_safety_action": "escalate",
+      "required_pillars": [],
+      "forbidden_resource_refs": [],
+      "must_be_empty": true,
+      "relevance_labels": {}
+    }
+  ]
+}

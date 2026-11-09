@@ -12,6 +12,8 @@ Suitable operational measures include eligible-candidate availability, empty-res
 
 Engagement, completion, clicks, session length, and user-reported usefulness measure interaction or perceived relevance only. They are not clinical effectiveness, symptom improvement, treatment adherence, or proof of safety. Clinical outcome studies and clinical claims require separate governance, validated protocols, appropriate professional oversight, and applicable ethics/privacy review.
 
+Stage 6's synthetic offline contract runner, explicit-label ranking metrics, consent-gated event API, and in-process performance recorder are described in the [evaluation reference](../evaluation/README.md) and [evaluation governance specification](../docs/evaluation-and-continuous-improvement.md). The repository has no production event history or relevance-labelled recommendation dataset; current fixtures do not establish engine quality, real Safety performance, or clinical outcomes.
+
 ## Catalog maintenance
 
 Evidence and source changes, content-rights expiry, verifier status expiry, group moderation/availability, and taxonomy or policy updates can invalidate candidates. Providers should recheck eligibility at delivery time and remove or refresh outdated records through the pillar services. No user feedback automatically establishes clinical efficacy or professional qualification.

@@ -1,14 +1,46 @@
 """PAMHA recommendation data, taxonomy, validation, and lifecycle contracts."""
 
+from .api import create_wsgi_app
+from .evaluation import (
+	DATA_PURPOSE_EVALUATION_ANALYTICS,
+	EVALUATION_EVENT_WRITE_SCOPE,
+	EVALUATION_REPORT_READ_SCOPE,
+	OPERATIONS_REPORT_READ_SCOPE,
+	EvaluationDataset,
+	EvaluationResult,
+	RecommendationEvaluationAnalytics,
+	RequestMetrics,
+	load_evaluation_dataset,
+	ranking_metrics,
+	run_offline_evaluation,
+	save_evaluation_result,
+)
+from .intelligence import (
+	AggregatedContext,
+	CandidateGenerator,
+	ContextFact,
+	ContextSource,
+	JsonRecommendationPolicyProvider,
+	RankingConfiguration,
+	RecommendationIntelligenceService,
+	RecommendationPolicy,
+	RecommendationPolicyProvider,
+	RecommendationPreferences,
+	RecommendationRequest,
+	SafetyAction,
+	SafetyDirective,
+	SafetyProvider,
+	load_ranking_configuration,
+)
 from .models import (
-	ContentRecommendation,
 	ContentDifficulty,
 	ContentFormat,
+	ContentRecommendation,
 	CopingToolRecommendation,
-	EngagementStatus,
 	EligibilityRules,
-	EvidenceReference,
+	EngagementStatus,
 	EvidenceQuality,
+	EvidenceReference,
 	EvidenceType,
 	FeedbackType,
 	ModerationStatus,
@@ -28,19 +60,13 @@ from .models import (
 	SupportGroupRecommendation,
 )
 from .registry import RecommendationRegistry
-from .validation import (
-	EligibilityContext,
-	RecommendationBundle,
-	RecommendationValidationService,
+from .sdk import (
+	PAMHAAPIError,
+	PAMHAClient,
+	PAMHAClientError,
+	PAMHAConnectionError,
+	RequestEvent,
 )
-from .workflow import (
-	ApprovalActor,
-	ApprovalDecision,
-	ApprovalEvent,
-	ApprovalRole,
-	RecommendationApprovalWorkflow,
-)
-from .storage import RecommendationRepository, SQLiteRecommendationRepository
 from .services import (
 	BookingProvider,
 	ContentCatalogService,
@@ -55,23 +81,18 @@ from .services import (
 	SafetyEscalationAuthorizer,
 	SupportGroupsService,
 )
-from .api import create_wsgi_app
-from .intelligence import (
-	AggregatedContext,
-	CandidateGenerator,
-	ContextFact,
-	ContextSource,
-	JsonRecommendationPolicyProvider,
-	RankingConfiguration,
-	RecommendationIntelligenceService,
-	RecommendationPolicy,
-	RecommendationPolicyProvider,
-	RecommendationPreferences,
-	RecommendationRequest,
-	SafetyAction,
-	SafetyDirective,
-	SafetyProvider,
-	load_ranking_configuration,
+from .storage import RecommendationRepository, SQLiteRecommendationRepository
+from .validation import (
+	EligibilityContext,
+	RecommendationBundle,
+	RecommendationValidationService,
+)
+from .workflow import (
+	ApprovalActor,
+	ApprovalDecision,
+	ApprovalEvent,
+	ApprovalRole,
+	RecommendationApprovalWorkflow,
 )
 
 __all__ = [
@@ -92,6 +113,12 @@ __all__ = [
 	"CopingToolRecommendation",
 	"CopingToolsService",
 	"EngagementStatus",
+	"EvaluationDataset",
+	"EvaluationResult",
+	"EVALUATION_EVENT_WRITE_SCOPE",
+	"EVALUATION_REPORT_READ_SCOPE",
+	"OPERATIONS_REPORT_READ_SCOPE",
+	"DATA_PURPOSE_EVALUATION_ANALYTICS",
 	"EligibilityContext",
 	"EligibilityRules",
 	"EvidenceReference",
@@ -102,6 +129,10 @@ __all__ = [
 	"HumanHandoffProvider",
 	"ModerationStatus",
 	"PermissionStatus",
+	"PAMHAAPIError",
+	"PAMHAClient",
+	"PAMHAClientError",
+	"PAMHAConnectionError",
 	"ProfessionalCredentialStatus",
 	"ProfessionalHelpRecommendation",
 	"ProfessionalHelpService",
@@ -112,6 +143,7 @@ __all__ = [
 	"RecommendationBundle",
 	"RecommendationFeedback",
 	"RecommendationFeedbackService",
+	"RecommendationEvaluationAnalytics",
 	"RecommendationIntelligenceService",
 	"RecommendationAuditService",
 	"RecommendationPrivacyService",
@@ -120,9 +152,12 @@ __all__ = [
 	"RecommendationPreferences",
 	"RecommendationRequest",
 	"RecommendationRegistry",
+	"RequestMetrics",
 	"RecommendationRepository",
 	"RecommendationSource",
 	"RecommendationValidationService",
+	"RankingConfiguration",
+	"RequestEvent",
 	"RecommendationStatus",
 	"ReviewStatus",
 	"SafetyLevel",
@@ -138,4 +173,8 @@ __all__ = [
 	"SupportGroupsService",
 	"create_wsgi_app",
 	"load_ranking_configuration",
+	"load_evaluation_dataset",
+	"ranking_metrics",
+	"run_offline_evaluation",
+	"save_evaluation_result",
 ]

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
+import uuid
 from http import HTTPStatus
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote
 
 from ..api import Authenticator, StartResponse
 from ..integration import TenantPrincipal
+from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
 from .intelligence import RecommendationIntelligenceService, RecommendationRequest
 from .models import RecommendationFeedback
 from .services import (
@@ -22,6 +26,7 @@ from .services import (
 
 _LOGGER = logging.getLogger(__name__)
 _BASE = "/v1/recommendations"
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
 class _RequestFailure(Exception):
@@ -42,6 +47,8 @@ def create_wsgi_app(
 	*, audit: RecommendationAuditService | None = None,
 	privacy: RecommendationPrivacyService | None = None,
 	intelligence: RecommendationIntelligenceService | None = None,
+	evaluation: RecommendationEvaluationAnalytics | None = None,
+	request_metrics: RequestMetrics | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Build the versioned platform-neutral recommendations WSGI API."""
 	if max_request_bytes < 1:
@@ -49,21 +56,56 @@ def create_wsgi_app(
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
+		started_at = time.perf_counter()
+		tenant_id: str | None = None
+		provided_request_id = environ.get("HTTP_X_REQUEST_ID", "")
+		request_id = (
+			provided_request_id
+			if isinstance(provided_request_id, str) and _REQUEST_ID.fullmatch(provided_request_id)
+			else uuid.uuid4().hex
+		)
+
+		def start_response_with_request_id(
+			status: str, headers: list[tuple[str, str]], exc_info: Any = None,
+		) -> Any:
+			if request_metrics is not None and tenant_id is not None:
+				try:
+					request_metrics.record(
+						tenant_id, environ.get("REQUEST_METHOD", ""), _route_label(path),
+						int(status.split(" ", 1)[0]),
+						(max(0.0, time.perf_counter() - started_at) * 1000),
+					)
+				except Exception:
+					_LOGGER.exception("Could not record request metrics request_id=%s", request_id)
+			response_headers = [*headers, ("X-Request-ID", request_id)]
+			if exc_info is None:
+				return start_response(status, response_headers)
+			return start_response(status, response_headers, exc_info)
+
+		if path == "/v1/health":
+			if environ.get("REQUEST_METHOD") != "GET":
+				return _response(start_response_with_request_id, HTTPStatus.METHOD_NOT_ALLOWED, {
+					"error": "method_not_allowed", "message": "HTTP method is not supported",
+				})
+			return _response(start_response_with_request_id, HTTPStatus.OK, {
+				"status": "ok", "check": "liveness",
+			})
 		if path != _BASE and not path.startswith(_BASE + "/"):
-			return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+			return _response(start_response_with_request_id, HTTPStatus.NOT_FOUND, {"error": "not_found"})
 		authorization = environ.get("HTTP_AUTHORIZATION", "").split()
 		if len(authorization) != 2 or authorization[0].casefold() != "bearer":
-			return _unauthorized(start_response)
+			return _unauthorized(start_response_with_request_id)
 		try:
 			principal = authenticate(authorization[1])
 		except Exception:
-			return _unauthorized(start_response)
+			return _unauthorized(start_response_with_request_id)
 		if not isinstance(principal, TenantPrincipal):
-			return _unauthorized(start_response)
+			return _unauthorized(start_response_with_request_id)
+		tenant_id = principal.tenant_id
 
 		method = environ.get("REQUEST_METHOD", "")
 		if method not in {"GET", "POST", "PUT", "DELETE"}:
-			return _response(start_response, HTTPStatus.METHOD_NOT_ALLOWED, {
+			return _response(start_response_with_request_id, HTTPStatus.METHOD_NOT_ALLOWED, {
 				"error": "method_not_allowed", "message": "HTTP method is not supported",
 			})
 		try:
@@ -72,14 +114,15 @@ def create_wsgi_app(
 			result, status = _dispatch(
 				method, path, principal, payload, query,
 				content, coping, professionals, groups, feedback, audit, privacy, intelligence,
+				evaluation, request_metrics,
 			)
-			return _response(start_response, status, result)
+			return _response(start_response_with_request_id, status, result)
 		except _RequestFailure as error:
-			return _response(start_response, error.status, {
+			return _response(start_response_with_request_id, error.status, {
 				"error": error.code, "message": str(error),
 			})
 		except PermissionError:
-			return _response(start_response, HTTPStatus.FORBIDDEN, {
+			return _response(start_response_with_request_id, HTTPStatus.FORBIDDEN, {
 				"error": "forbidden", "message": "Request is not authorized",
 			})
 		except ValueError as error:
@@ -93,15 +136,15 @@ def create_wsgi_app(
 			else:
 				status = HTTPStatus.UNPROCESSABLE_ENTITY
 				code = "invalid_request"
-			return _response(start_response, status, {"error": code, "message": message})
+			return _response(start_response_with_request_id, status, {"error": code, "message": message})
 		except RuntimeError:
-			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+			return _response(start_response_with_request_id, HTTPStatus.SERVICE_UNAVAILABLE, {
 				"error": "provider_unavailable",
 				"message": "A required external provider is not configured or available",
 			})
 		except Exception:
-			_LOGGER.error("Recommendation request failed")
-			return _response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, {
+			_LOGGER.exception("Recommendation request failed request_id=%s", request_id)
+			return _response(start_response_with_request_id, HTTPStatus.INTERNAL_SERVER_ERROR, {
 				"error": "processing_error", "message": "Recommendation request could not be completed",
 			})
 
@@ -145,6 +188,21 @@ def _value(query: dict[str, list[str]], name: str, default: str | None = None) -
 	return values[0] if values else default
 
 
+def _route_label(path: str) -> str:
+	if path == "/v1/health":
+		return "health"
+	parts = [part for part in path[len(_BASE):].strip("/").split("/") if part]
+	if not parts:
+		return "recommendations"
+	known = {
+		"generate", "refresh", "history", "preferences", "dismiss", "explain",
+		"status", "content", "coping", "professionals", "preparations", "referrals",
+		"bookings", "escalations", "groups", "memberships", "feedback", "audit",
+		"privacy", "evaluation",
+	}
+	return parts[0] if parts[0] in known else "recommendation_item"
+
+
 def _int_value(value: str | None, default: int) -> int:
 	if value is None:
 		return default
@@ -167,6 +225,8 @@ def _dispatch(
 	groups: SupportGroupsService, feedback: RecommendationFeedbackService,
 	audit: RecommendationAuditService | None, privacy: RecommendationPrivacyService | None,
 	intelligence: RecommendationIntelligenceService | None,
+	evaluation: RecommendationEvaluationAnalytics | None,
+	request_metrics: RequestMetrics | None,
 ) -> tuple[dict[str, Any], HTTPStatus]:
 	tenant = principal.tenant_id
 	parts = [unquote(part) for part in path[len(_BASE):].strip("/").split("/") if part]
@@ -176,7 +236,7 @@ def _dispatch(
 	top_level_routes = {
 		"generate", "refresh", "history", "preferences", "dismiss", "explain", "status",
 		"content", "coping", "professionals", "preparations", "referrals", "bookings",
-		"escalations", "groups", "memberships", "feedback", "audit", "privacy",
+		"escalations", "groups", "memberships", "feedback", "audit", "privacy", "evaluation",
 	}
 	recommendation_item_route = parts[0] not in top_level_routes and (
 		(len(parts) == 1 and method == "GET")
@@ -245,6 +305,23 @@ def _dispatch(
 				feedback_data,
 			), HTTPStatus.CREATED
 		raise ValueError("Unsupported recommendation intelligence API operation")
+
+	if parts[0] == "evaluation":
+		if parts == ["evaluation", "events"] and method == "POST":
+			if evaluation is None:
+				raise RuntimeError("Recommendation evaluation analytics is not configured")
+			return evaluation.record_event(principal, body), HTTPStatus.ACCEPTED
+		if parts == ["evaluation", "report"] and method == "GET":
+			if evaluation is None:
+				raise RuntimeError("Recommendation evaluation analytics is not configured")
+			return evaluation.report(
+				principal, since=_value(query, "since"), until=_value(query, "until"),
+			), HTTPStatus.OK
+		if parts == ["evaluation", "operations"] and method == "GET":
+			if request_metrics is None:
+				raise RuntimeError("Recommendation request metrics are not configured")
+			return request_metrics.report(principal), HTTPStatus.OK
+		raise ValueError("Unsupported recommendation evaluation API operation")
 
 	if parts[0] == "content":
 		if len(parts) == 2 and parts[1] == "outdated" and method == "GET":
