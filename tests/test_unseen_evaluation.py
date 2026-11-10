@@ -1,7 +1,10 @@
+import base64
+import hashlib
 import json
 
 import pytest
 import torch
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from pamha_core.configs import ModelConfig
 from pamha_core.evaluation.unseen import (
@@ -160,6 +163,8 @@ def test_unseen_evaluator_writes_reports_and_scores_test_split_only(
             {
                 "document_id": "test-doc",
                 "source_document_id": "test-source",
+                "split_group_id": "test-source",
+                "assigned_split": "test",
                 "source_id": "approved-source",
                 "category": "emotional_literacy",
                 "text": "Synthetic unseen text describes emotional literacy.",
@@ -171,9 +176,23 @@ def test_unseen_evaluator_writes_reports_and_scores_test_split_only(
         ],
     }
     for split, records in splits.items():
-        (dataset_dir / f"{split}.jsonl").write_text(
-            "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
-        )
+        content = "".join(json.dumps(record) + "\n" for record in records).encode("utf-8")
+        if split == "test":
+            nonce = b"u" * 12
+            test_key = b"t" * 32
+            ciphertext = AESGCM(test_key).encrypt(
+                nonce, content, b"pamha-prepared-test:v1:dataset-identity"
+            )
+            (dataset_dir / "test.jsonl.enc").write_bytes(ciphertext)
+            test_set_encryption = {
+                "algorithm": "AES-256-GCM",
+                "key_id": "synthetic-tests-v1",
+                "nonce": base64.urlsafe_b64encode(nonce).decode("ascii").rstrip("="),
+                "plaintext_sha256": hashlib.sha256(content).hexdigest(),
+                "aad": "pamha-prepared-test:v1",
+            }
+        else:
+            (dataset_dir / f"{split}.jsonl").write_bytes(content)
     tokenizer.save(model_dir)
     (model_dir / "artifact.json").write_text("{}", encoding="utf-8")
     manifest = {
@@ -181,6 +200,8 @@ def test_unseen_evaluator_writes_reports_and_scores_test_split_only(
         "dataset_version": "synthetic-v1",
         "dataset_identity": "dataset-identity",
         "manifest_sha256": "manifest-checksum",
+        "test_set_encryption": test_set_encryption,
+        "split_group_assignments": {"test-source": "test"},
         "source_inventory": [
             {
                 "source_id": "approved-source",
@@ -218,6 +239,8 @@ def test_unseen_evaluator_writes_reports_and_scores_test_split_only(
     monkeypatch.setattr(
         "pamha_core.evaluation.unseen.verify_prepared_dataset", lambda path: manifest
     )
+    monkeypatch.setenv("PAMHA_TEST_SET_KEY", base64.urlsafe_b64encode(b"t" * 32).decode("ascii"))
+    monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "synthetic-tests-v1")
     monkeypatch.setattr(
         "pamha_core.evaluation.unseen.validate_tokenizer_for_dataset",
         lambda tokenizer_dir, prepared_dir: tokenizer.metadata(),

@@ -25,7 +25,7 @@ import torch.nn.functional as F
 from .. import __version__
 from ..configs import ModelConfig
 from ..data.cleaning import document_digest, near_duplicate_pairs
-from ..data.preparation import verify_prepared_dataset
+from ..data.preparation import _load_test_split_records, verify_prepared_dataset
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
 from ..tokenizer.training import validate_tokenizer_for_dataset
@@ -712,12 +712,7 @@ def evaluate_unseen_corpus(
             raise ValueError(
                 f"Loaded tokenizer {field} does not match its saved metadata"
             )
-    test_records = [
-        json.loads(line)
-        for line in (dataset_dir / "test.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
+    test_records = _load_test_split_records(dataset_dir, manifest)
     train_records = [
         json.loads(line)
         for line in (dataset_dir / "train.jsonl")
@@ -893,7 +888,7 @@ def evaluate_unseen_corpus(
             "manifest_sha256": manifest["manifest_sha256"],
             "manifest_verified": True,
             "split": "test",
-            "test_jsonl_sha256": _sha256_file(dataset_dir / "test.jsonl"),
+            "test_jsonl_sha256": manifest["test_set_encryption"]["plaintext_sha256"],
             "test_document_count": len(test_records),
             "test_source_document_count": len(
                 {record["source_document_id"] for record in test_records}

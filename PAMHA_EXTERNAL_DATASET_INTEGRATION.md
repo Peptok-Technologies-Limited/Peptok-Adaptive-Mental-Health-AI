@@ -1,13 +1,16 @@
 # PAMHA external dataset integration
 
 **Purpose:** Define a safe, reproducible path for the supplied Kaggle archive and MentalChat16K within PAMHA's existing model lifecycle. This report does not approve data or initiate training.
+**State reconciled:** 2026-11-10
 
 ## Current determination
 
 | Dataset | Actual status in this task | PAMHA status |
 |---|---|---|
-| Kaggle Mental Health, version 1 | User-supplied ZIP inspected in place and hashed; no extraction or transformation. | Rights/provenance pending; not registered, prepared, or approved. |
-| MentalChat16K | GitHub, Hugging Face metadata, README/card, file listing, and license declarations reviewed. | Data files not acquired into PAMHA; interview-data authority/consent/privacy permissions unresolved; not registered or approved. |
+| Kaggle Mental Health, version 1 | Raw ZIP and extracted members are present in local, Git-ignored storage; candidate parser outputs are in quarantine. | Registered, but documents remain pending/unprocessed; rights/provenance pending; no approved or prepared data. |
+| MentalChat16K | Both CSV bundles are present in local, Git-ignored storage; candidate parser outputs are in quarantine. | Registered, but documents remain pending/unprocessed; interview-data authority/consent/privacy permissions unresolved; no approved or prepared data. |
+
+The local registry snapshot contains two sources and 11 documents, with zero approval-history and zero processing-event rows. The quarantine manifest is `quarantined_pending_legal_privacy_clinical_review`; both training eligibility flags are false. Parsed or normalized candidate records are not approvals and must not be used for training, tokenizer fitting, evaluation, or prepared-corpus creation. Hashes and the complete ignored-data inventory are recorded in [PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md](PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md).
 
 Neither dataset is suitable for general foundation-model pretraining. The Kaggle archive may contain candidates for narrower training/evaluation after source-by-source clearance. MentalChat16K is at most a candidate for supervised conversational/domain experiments after two distinct source-subset reviews.
 
@@ -26,8 +29,8 @@ Thus, existing corpus extraction can help inspect simple text after approval, bu
 
 ### 1. Immutable raw zone
 
-- Keep the Kaggle archive at its supplied external path, unchanged; retain its SHA-256 and exact Kaggle version metadata. Do not copy raw data into Git.
-- For MentalChat16K, do not fetch CSVs until source approval is documented. If approved, store raw files in restricted, non-Git storage with immutable object/version identifiers and checksums.
+- The Kaggle archive and extracted members are now present under `data/raw`; the archive hash is recorded in the state inventory. Preserve these files unchanged and do not copy raw data into Git.
+- MentalChat16K CSVs are now present under `data/raw`. Keep them in restricted, non-Git storage with their recorded hashes; do not promote or process them into a prepared corpus pending source approval.
 - Keep publisher card, repository commit, license text, terms, evidence, and reviewer decisions as separate provenance artifacts.
 
 ### 2. Source-specific staging adapters (after permission)
@@ -101,16 +104,17 @@ No candidate may be silently dropped. Each processing run must include:
 
 Direct-identifier pattern checks are triage only. A human privacy review is required for potentially identifiable user content; a regex “no hits” must not be used as approval.
 
-## Why no adapter/code was added now
+## Current implementation boundary
 
-The registry requires positive, evidence-backed rights approval before a record can enter prepared training output. The Kaggle bundle has a top-level CC BY declaration but no complete source-level authority/permission inventory and contains personal/account metadata plus crisis-related text. MentalChat16K includes clinical-trial-derived material whose consent and commercial training authorization are not established by its repository/dataset-card MIT label.
+The existing specialized-data processing path is implemented and has produced candidate outputs under quarantine. The registry requires positive, evidence-backed rights approval before a record can enter prepared training output. The Kaggle bundle has a top-level CC BY declaration but no complete source-level authority/permission inventory and contains personal/account metadata plus crisis-related text. MentalChat16K includes clinical-trial-derived material whose consent and commercial training authorization are not established by its repository/dataset-card MIT label.
 
-Adding a general ingestion adapter that writes outputs before these gates could create a trainable-looking derivative and obscure provenance. No processing code, registry entries, staged data, or normalized copies were created. Implement the adapters after scope and rights review; test them with synthetic fixtures first, then approved data in isolated storage.
+The registry currently records both sources and their documents as pending/unprocessed, with no approval-history or processing-event rows. The parser's quarantined candidates are not evidence of approval and are not inputs to the governed corpus preparation path. Keep the existing candidates isolated; any future adapter changes should be tested with synthetic fixtures and should preserve explicit provenance and non-trainable quarantine status until approvals are documented.
 
 ## Status
 
-**Successfully inspected:** Kaggle archive structure/counts/quality signals; public MentalChat16K repository and dataset metadata.  
-**Successfully integrated into PAMHA:** neither.  
-**Awaiting approval:** both; MentalChat16K requires a specific clinical-trial-derived subset authorization.  
-**Training started:** no.  
-**Architecture changed:** no.
+**Successfully inspected:** Kaggle archive structure/counts/quality signals; public MentalChat16K repository and dataset metadata.
+**Present locally:** Kaggle raw archive/extracted members and MentalChat16K CSVs; candidate outputs are in quarantine.
+**Approved/prepared/training-eligible:** neither source; no prepared corpus exists.
+**Awaiting approval:** both; MentalChat16K requires a specific clinical-trial-derived subset authorization.
+**Training started:** no.
+**Architecture changed by the initial external-data review:** no.

@@ -58,7 +58,9 @@ python train.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --
 Omit `--tokenizer-dir` only to use the tokenizer bundled in the prepared corpus.
 The model vocabulary size is set to the loaded tokenizer's vocabulary, then
 the default training configuration enforces at least 500,000,000 trainable
-parameters before constructing the model. A tokenizer whose actual vocabulary
+parameters before constructing the model. The constructed trainable parameter
+count is also checked against the validated configuration before optimization.
+A tokenizer whose actual vocabulary
 would put the count below the floor is rejected explicitly. A separately
 trained tokenizer must match the verified corpus identity and train split
 checksum. When the bundled tokenizer is used, training copies its files
@@ -81,11 +83,18 @@ The output directory must be empty for a new run. An existing run is never
 silently overwritten. Outputs include:
 
 - `run_manifest.json`: resolved model/training config, source dataset version
-  and identity, exact trainable parameter count, tokenizer metadata,
-  eligible-window counts, and explicit `test_split_used: false`.
+  and identity, configured and constructed trainable parameter counts,
+  tokenizer metadata, eligible-window counts, source revision/dirty-state
+  provenance, software and host/device/kernel details, planned and consumed
+  token budgets, preparation/input document and window throughput, latest
+  checkpoint measurements, recovery history, and explicit
+  `test_split_used: false`.
 - `training_history.jsonl`: structured training and validation events with
   losses, validation perplexity, learning rate, gradient norm, tokens processed,
-  elapsed duration, and peak CUDA memory when available.
+  elapsed duration, tokens per second, peak process RSS, and peak
+  allocated/reserved CUDA memory when available. Validation events expose the
+  actual validation steps for cadence measurement. Non-finite loss, gradient,
+  or gradient norm stops training with an explicit error.
 - `validation_report.json`: latest validation result and whether it is the
   final optimizer step; validation perplexity is `exp(validation_loss)`.
 - `checkpoint.pt`: atomically replaced latest resume checkpoint. Format v2
@@ -102,7 +111,10 @@ silently overwritten. Outputs include:
 - `periodic/checkpoint-step-*.pt`: interval snapshots, each with a matching
   checksum sidecar.
 - `checkpoint-best.pt`: best observed validation-loss snapshot and checksum.
-- `checkpoint_history.jsonl`: each latest-checkpoint step and path.
+- `checkpoint_history.jsonl`: each latest-checkpoint step and path, save
+  duration, file size, and available memory measurements.
+- `recovery_history.jsonl`: durable run-start/resume events, including the
+  checkpoint step and consumed-token count at the start of each attempt.
 - Copies of the verified dataset manifest and tokenizer assets used.
 
 The inference loader reconstructs the model from the recorded architecture,
@@ -124,6 +136,13 @@ model, tokenizer = load_model_for_inference(
 Legacy format-v1 checkpoints remain readable with PyTorch's restricted
 weights-only loader, but do not have v2 sidecar integrity verification or the
 complete scheduler/provenance metadata.
+
+These run records are instrumentation, not hardware qualification. No target
+GPU benchmark has established end-to-end input throughput, validation cadence,
+checkpoint storage performance, or capacity/cost for the approved 500M
+configuration. Do not start production training until an eligible corpus and
+approved isolated target environment are available and those measurements have
+been recorded.
 
 Validation uses reproducibly sampled windows from the validation partition and
 does not update gradients. It runs initially and at `validation_every` steps

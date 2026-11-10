@@ -1,18 +1,23 @@
 # PAMHA external data quality and safety report
 
-**Review date:** 2026-11-09  
+**Initial review date:** 2026-11-09
+**State reconciled:** 2026-11-10
 **Scope:** Supplied Kaggle archive plus public metadata for MentalChat16K. No PAMHA training or clinical evaluation was performed.
+
+> **Current-state clarification:** The Kaggle bundle and both MentalChat16K CSVs are now present in local, Git-ignored raw storage. Specialized processing has generated candidate outputs in quarantine. The registry has two pending sources and 11 pending/unprocessed documents; no approval-history or processing-event rows exist. No human rights, clinical, privacy, safety, or quality approval has been recorded, and the quarantine manifest explicitly denies both training eligibility flags. See [PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md](PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md) for exact hashes and counts.
 
 ## Executive findings
 
 1. The Kaggle archive is a heterogeneous bundle, not 786,895 independent mental-health conversations. It includes duplicate representations, repeated Q/A pairs, structured survey estimates, classification rows, incomplete metadata, and a Reddit export with no post text but account identifiers.
 2. MentalChat16K combines model-generated dialogue and paraphrased interview-derived data from sensitive palliative/hospice caregiving contexts. Its authors' anonymization description is not a substitute for consent, source authority, or commercial AI-training permission.
 3. Neither source has been validated as clinically accurate, culturally representative, or safe for crisis response. Do not infer safety from content labels, supportive tone, MIT/CC BY declarations, or public availability.
-4. Neither dataset is approved for PAMHA training or evaluation. No dataset-specific normalized outputs were created.
+4. Neither dataset is approved for PAMHA training or evaluation. Parser-generated candidate outputs exist only in quarantine and are not approved or training-eligible.
 
 ## Kaggle quality findings
 
-Measured directly from the supplied archive without extraction:
+The following aggregate findings were recorded during the initial review of the supplied bundle. They are not a fresh row-level review performed during the 2026-11-10 state reconciliation.
+
+At the initial review:
 
 - Seven CSVs, 786,895 rows total; plus `conversations_training.json` with 40,237 records matching the CSV Q/A pairs.
 - `conversations_training.csv`: 40,237 rows, 20,663 exact duplicate rows.
@@ -28,9 +33,9 @@ The Kaggle page states CC BY 4.0 and claims professional curation/anonymization,
 
 ## MentalChat16K quality findings and limits
 
-Publisher metadata reports 9,775 synthetic English conversations and 6,338 pairs derived from 378 clinical-trial interview transcripts. These counts have not been independently parsed. The dataset card describes GPT-3.5 Turbo/Airoboros generation for the synthetic subset and Mistral-based paraphrasing/summarization of coach/caregiver interview transcripts for the other subset.
+Publisher metadata reports 9,775 synthetic English conversations and 6,338 pairs derived from 378 clinical-trial interview transcripts. The CSV bundles have since been acquired locally and parser candidates produced, but the publisher counts have not been independently verified here through a row-level audit. The dataset card describes GPT-3.5 Turbo/Airoboros generation for the synthetic subset and Mistral-based paraphrasing/summarization of coach/caregiver interview transcripts for the other subset.
 
-No record-level quality, duplication, PII, safety, topic-balance, or transcript-leakage measurements were made because the CSV files were not acquired. The public dataset card declares MIT, but participant/source permissions for the interview-derived subset remain unverified. The small, English-only, topic-focused dataset is not a foundation pretraining corpus.
+No independent human review or approved-data quality, privacy, safety, topic-balance, or transcript-leakage assessment has been completed. Any parser/screening output remains quarantined and is not a substitute for these reviews. The public dataset card declares MIT, but participant/source permissions for the interview-derived subset remain unverified. The small, English-only, topic-focused dataset is not a foundation pretraining corpus.
 
 ## Safety and clinical risk analysis
 
@@ -69,4 +74,4 @@ Use access-controlled review environments. Do not include raw user narratives or
 
 ## Decision
 
-**Current quality/safety disposition: HOLD.** Use neither dataset for pretraining, domain specialization, SFT, safety training, or held-out evaluation until rights and provenance have been verified and the relevant human reviews completed. This is a data-readiness decision, not a judgment that every record is unusable.
+**Current quality/safety disposition: HOLD.** Raw files and parser candidates are present locally, but candidates remain quarantined. Use neither dataset for pretraining, domain specialization, SFT, safety training, tokenizer fitting, or held-out evaluation until rights and provenance have been verified and the relevant human reviews completed. This is a data-readiness decision, not a judgment that every record is unusable.

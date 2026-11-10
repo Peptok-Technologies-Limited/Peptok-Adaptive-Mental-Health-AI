@@ -21,7 +21,9 @@ corpus = [
 	"pypdf>=5.0",
 	"python-docx>=1.1",
 	"langdetect>=1.0.9",
+	"cryptography>=42",
 ]
+knowledge = ["sentence-transformers>=3.0"]
 test = ["pytest>=7"]
 serve = ["gunicorn==23.0.0"]
 

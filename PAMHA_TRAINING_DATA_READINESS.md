@@ -1,14 +1,17 @@
 # PAMHA training data readiness
 
-**Review date:** 2026-11-09  
+**Initial review date:** 2026-11-09
+**State reconciled:** 2026-11-10
 **Decision scope:** Readiness of the supplied Kaggle bundle and MentalChat16K for PAMHA's existing from-scratch model lifecycle.
+
+> **Current-state clarification (2026-11-10):** Since the initial review, both dataset bundles are present in local, Git-ignored `data/raw` storage. Kaggle archive members have been extracted there, and specialized-parser candidate outputs are present under `data/quarantine`. Both sources are registered, but all 11 registered documents remain pending and unprocessed; there are no approval-history or processing-event records. The quarantine manifest explicitly sets `training_eligible` and `foundation_pretraining_eligible` to `false`. These are parsed/quarantined candidates—not approved data or prepared training examples. See [PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md](PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md) for the hash-based snapshot.
 
 ## Decision summary
 
 | Dataset | Inspected | Source permission status | Processing status | Training readiness |
 |---|---|---|---|---|
-| Kaggle Mental Health v1 | Archive file list, row counts, schemas, blankness, exact duplicates, cross-file QA overlap, basic topic/source labels, basic PII-pattern triage | Kaggle page declares CC BY 4.0; upstream source/licensor authority, item-level permissions, and privacy evidence remain incomplete | Original ZIP unchanged; no registry entry, extraction, normalized output, or exclusion ledger | **NOT READY — hold for rights, provenance, privacy, and domain review** |
-| MentalChat16K | GitHub root/submodule structure, README, MIT notices, Hugging Face metadata/card/file listing | Dataset card declares MIT; participant/source authority, consent and commercial AI-training permission for interview-derived material are unverified | Dataset CSV files not acquired into PAMHA; no registry entry or processing | **NOT READY — do not download/use until interview-subset clearance and licence scope verified** |
+| Kaggle Mental Health v1 | Archive file list, row counts, schemas, blankness, exact duplicates, cross-file QA overlap, basic topic/source labels, basic PII-pattern triage | Kaggle page declares CC BY 4.0; upstream source/licensor authority, item-level permissions, and privacy evidence remain incomplete | Original ZIP remains present; extracted raw members and parser candidates exist locally. Source is registered; documents remain pending/unprocessed. Candidate outputs are quarantined. | **NOT READY — hold for rights, provenance, privacy, and domain review** |
+| MentalChat16K | GitHub root/submodule structure, README, MIT notices, Hugging Face metadata/card/file listing | Dataset card declares MIT; participant/source authority, consent and commercial AI-training permission for interview-derived material are unverified | Both CSV bundles are present in local raw storage; parser candidates exist in quarantine. Source is registered; documents remain pending/unprocessed. | **NOT READY — hold; do not promote candidates until interview-subset clearance and licence scope are verified** |
 
 Neither dataset has been successfully integrated into PAMHA's train/validation/test pipeline. No model training, tokenizer fitting, benchmark run, or data approval occurred.
 
@@ -44,8 +47,8 @@ Neither dataset has been successfully integrated into PAMHA's train/validation/t
 
 ## Final status
 
-**Dataset 1 (Kaggle): inspected; not integrated; awaiting source-level licensing and privacy/clinical approval.**  
-**Dataset 2 (MentalChat16K): repository/card inspected; not acquired or integrated; awaiting interview-subset rights/consent and commercial AI-training authorization.**  
-**PAMHA architecture modified:** no.  
-**Data files overwritten or copied into the repository:** no.  
+**Dataset 1 (Kaggle): raw archive and extracted members are present locally; candidate outputs are quarantined; awaiting source-level licensing and privacy/clinical approval.**
+**Dataset 2 (MentalChat16K): CSV bundles are present locally; candidate outputs are quarantined; awaiting interview-subset rights/consent and commercial AI-training authorization.**
+**Approved or training-eligible records:** none. No prepared corpus or train/validation/test splits were created from these candidates.
+**Data files overwritten during this state reconciliation:** no. Raw and quarantine paths remain Git-ignored; no data files were added to Git.
 **Training initiated:** no.

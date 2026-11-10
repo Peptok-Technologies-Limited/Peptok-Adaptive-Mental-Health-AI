@@ -4,7 +4,7 @@
 
 PAMHA-Core now has a standalone, reproducible tokenizer experiment and training path. It reads only `train.jsonl` from an existing, verified corpus version, checks the corpus manifest and training-split checksum, and rejects any training row whose approval status is not `approved`. It never fetches a vocabulary or tokenizer from a model hub.
 
-There is currently no prepared corpus in this checkout (`data/` contains only `.gitkeep`). Therefore no production tokenizer, corpus-derived vocabulary, or meaningful corpus evaluation result is checked in or claimed. Synthetic tests exercise the algorithms and artifact handling only; they are not tokenizer training data for PAMHA-Core.
+There is currently no eligible prepared corpus or production tokenizer in this checkout. An explicitly exploratory experiment was run on 1,293 screened English ASR transcripts from a pinned, quarantined FLEURS candidate. It compared BPE, Unigram, and WordPiece at small vocabulary sizes, using the same records for fitting and evaluation. These in-sample artifacts are not a selected tokenizer, do not qualify for model-training handoff, and do not establish tokenizer quality for general-language foundation pretraining. The local corpus registry still has no approved documents, and the existing prepared-corpus manifest is ineligible. Synthetic tests exercise algorithms and artifact handling only; they are not tokenizer training data for PAMHA-Core. See [PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md](../PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md) for the dated local-state and hash snapshot.
 
 ## Approach assessment
 
@@ -50,7 +50,7 @@ Each candidate report measures:
 - Exact round-trip rate against NFKC-normalized text and mean character similarity.
 - Coverage of a fixed English/scientific/mental-health/African-name/Unicode evaluation probe list. Probe terms are evaluation-only and are not added to training.
 
-These are engineering indicators, not a complete measure of tokenizer quality. Inspect specialist terms, Unicode/name behavior, and corpus-specific unknowns alongside the aggregate metrics. Compare vocabulary sizes using the same corpus and text probes; larger vocabularies are not assumed to be better. The report's tiny synthetic test metrics must not be interpreted as corpus results.
+These are engineering indicators, not a complete measure of tokenizer quality. Inspect specialist terms, Unicode/name behavior, and corpus-specific unknowns alongside the aggregate metrics. Compare vocabulary sizes using the same corpus and text probes; larger vocabularies are not assumed to be better. The exploratory FLEURS results use in-sample evaluation and must not be interpreted as generalization results or as sufficient evidence for selecting PAMHA-Core's tokenizer.
 
 ## Special tokens and APIs
 

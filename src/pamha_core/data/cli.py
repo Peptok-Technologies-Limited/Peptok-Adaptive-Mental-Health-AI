@@ -38,6 +38,10 @@ def main() -> None:
 	command.add_argument("--name")
 	command.add_argument("--text-field", help="Required for JSON/JSONL/CSV structured inputs")
 	command.add_argument("--name-field", help="Optional display-name field for structured inputs")
+	command.add_argument(
+		"--split-group-id",
+		help="Optional opaque document/conversation/person group ID; do not use identifying personal data",
+	)
 
 	command = commands.add_parser("review-document", help="Record a human legal/privacy review decision")
 	command.add_argument("--registry", type=Path, required=True)
@@ -65,6 +69,13 @@ def main() -> None:
 	command.add_argument("--near-duplicate-threshold", type=float, default=0.9)
 	command.add_argument("--composition-json", type=Path,
 					 help="Optional JSON object mapping categories to maximum source-document counts")
+	command.add_argument(
+		"--compare-dataset",
+		type=Path,
+		action="append",
+		default=[],
+		help="Previously verified prepared corpus to include in cross-corpus duplicate screening; repeatable",
+	)
 	command.add_argument("--pii-action", choices=("quarantine", "redact"), default="quarantine",
 					 help="Quarantine direct-PII hits by default; redaction is opt-in")
 
@@ -114,7 +125,7 @@ def main() -> None:
 		print(source_id)
 	elif args.command == "register-document":
 		document_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).register_document(
-			args.source_id, args.path, args.name, args.text_field, args.name_field)
+			args.source_id, args.path, args.name, args.text_field, args.name_field, args.split_group_id)
 		print(document_id)
 	elif args.command == "review-document":
 		DatasetRegistry(args.registry, tenant_id=args.tenant_id).review_document(
@@ -133,7 +144,8 @@ def main() -> None:
 			validation_fraction=args.validation_fraction, test_fraction=args.test_fraction,
 			vocab_size=args.vocab_size, min_characters=args.min_characters,
 			near_duplicate_threshold=args.near_duplicate_threshold, dataset_version=args.dataset_version,
-			category_limits=category_limits, pii_action=args.pii_action)
+			category_limits=category_limits, pii_action=args.pii_action,
+			comparison_dataset_dirs=args.compare_dataset)
 		print(result)
 	elif args.command == "verify":
 		manifest = verify_prepared_dataset(args.dataset_dir)

@@ -5,6 +5,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from pamha_core.training.data import CausalLanguageDataset, read_split_documents
+from pamha_core.training.trainer import _require_finite_gradients, _require_finite_loss
 
 
 class FixtureTokenizer:
@@ -36,3 +37,15 @@ def test_split_reader_requires_text_per_jsonl_record(tmp_path):
 	path.write_text(json.dumps({"text": "valid"}) + "\n" + json.dumps({"wrong": "field"}), encoding="utf-8")
 	with pytest.raises(TypeError, match="train.jsonl:2"):
 		read_split_documents(path)
+
+
+def test_training_rejects_non_finite_loss_and_gradients():
+	_require_finite_loss(torch.tensor(1.0), phase="training", step=1)
+	with pytest.raises(FloatingPointError, match="Non-finite training loss"):
+		_require_finite_loss(torch.tensor(float("nan")), phase="training", step=1)
+
+	model = torch.nn.Linear(1, 1)
+	model(torch.ones(1, 1)).sum().backward()
+	model.weight.grad[0, 0] = float("inf")
+	with pytest.raises(FloatingPointError, match="Non-finite gradient"):
+		_require_finite_gradients(model, step=1)
