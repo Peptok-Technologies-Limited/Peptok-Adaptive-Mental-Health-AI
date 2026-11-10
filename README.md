@@ -6,6 +6,12 @@ This repository currently provides a causal Transformer toolkit, auditable corpu
 
 Corpus preparation uses local registered files and does not download source datasets. No external pretrained model is used.
 
+## Multi-platform deployments
+
+PAMHA-Core's tenant-aware contracts and APIs are intended to integrate with mental-health social platforms, independent therapist platforms, employee mental-wellbeing systems, healthcare and wellbeing applications, research and mental-health institutions, and third-party applications. Integrators retain their own identity, consent, user experience, and data lifecycle. These are integration targets, not claims that PAMHA supplies each platform's end-user product or clinical workflow.
+
+The versioned [tenant deployment settings schema](configs/tenant-deployments.schema.json) and [example configuration](deployment/tenant-deployments.example.json) let an operator declare a tenant's platform type, enabled assessment capabilities, and signal-size limit. Load the non-secret configuration with `TenantDeploymentSettingsProvider.from_file(...)` and inject it into `AssessmentService`. Only explicitly enabled capabilities are accepted. API authentication and scopes remain the responsibility of a trusted authenticator; do not put credentials in this settings file. This static JSON provider is a configuration adapter, not production secret management, dynamic tenant provisioning, or enforced storage isolation.
+
 ## Install
 
 Use a stable Python release supported by the installed PyTorch and Hugging Face Datasets versions. Install a PyTorch build suitable for the machine, then install the project extras:

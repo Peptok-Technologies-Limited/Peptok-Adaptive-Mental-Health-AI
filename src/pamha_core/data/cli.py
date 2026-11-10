@@ -116,7 +116,7 @@ def main() -> None:
 			"ai_training_permission", "acquisition_method", "source_type",
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
-			"date_acquired", "category", "health_content_review_status",
+			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:

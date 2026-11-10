@@ -321,7 +321,7 @@ def train(
 	):
 		raise ValueError("Training config validation_fraction must match the prepared dataset split")
 
-	input_pipeline_started = time.monotonic()
+	input_pipeline_started = time.perf_counter()
 	train_documents = read_split_documents(dataset_dir / "train.jsonl")
 	validation_documents = read_split_documents(dataset_dir / "validation.jsonl")
 	selected_tokenizer_dir = (tokenizer_dir or dataset_dir / "tokenizer").resolve(strict=True)
@@ -339,7 +339,7 @@ def train(
 		raise ValueError("Training split has no documents longer than the configured context length")
 	if len(validation_data) == 0:
 		raise ValueError("Validation split has no documents longer than the configured context length")
-	input_pipeline_seconds = time.monotonic() - input_pipeline_started
+	input_pipeline_seconds = time.perf_counter() - input_pipeline_started
 	steps_per_epoch = math.ceil(len(train_data) / (config.batch_size * config.accumulation))
 	total_steps = config.steps if config.steps is not None else config.epochs * steps_per_epoch
 	validation_every = config.validation_every or config.log_every
@@ -553,7 +553,7 @@ def train(
 		f"precision={config.precision} train_windows={len(train_data):,} "
 		f"validation_windows={len(validation_data):,} steps={total_steps:,}"
 	)
-	start_time = time.monotonic()
+	start_time = time.perf_counter()
 	model.train()
 	for step in range(start_step + 1, total_steps + 1):
 		learning_rate = scheduler.step(step)
@@ -578,7 +578,7 @@ def train(
 		step_tokens = config.batch_size * config.accumulation * config.model.context_length
 		tokens_processed += step_tokens
 		run_manifest["tokens_processed"] = tokens_processed
-		elapsed = elapsed_before_resume + time.monotonic() - start_time
+		elapsed = elapsed_before_resume + time.perf_counter() - start_time
 		epoch = step / steps_per_epoch
 
 		should_validate = step % validation_every == 0 or step == total_steps
@@ -665,7 +665,7 @@ def train(
 			)
 	print(
 		f"Finished through step {total_steps} in "
-		f"{elapsed_before_resume + time.monotonic() - start_time:.1f}s; checkpoint: {checkpoint_path}"
+		f"{elapsed_before_resume + time.perf_counter() - start_time:.1f}s; checkpoint: {checkpoint_path}"
 	)
 
 
@@ -694,7 +694,7 @@ def _save_training_checkpoint(
 	periodic: bool = False,
 	final: bool = False,
 ) -> None:
-	checkpoint_started = time.monotonic()
+	checkpoint_started = time.perf_counter()
 	training_state = {
 		"tokens_processed": tokens_processed,
 		"elapsed_seconds": elapsed_seconds,
@@ -725,7 +725,7 @@ def _save_training_checkpoint(
 		periodic=periodic,
 		final=final,
 	)
-	checkpoint_duration = time.monotonic() - checkpoint_started
+	checkpoint_duration = time.perf_counter() - checkpoint_started
 	checkpoint_record = {
 		"event": "checkpoint",
 		"step": step,

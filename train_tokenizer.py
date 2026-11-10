@@ -23,11 +23,23 @@ def main() -> None:
 	parser.add_argument("--output", type=Path, required=True,
 						help="New independent tokenizer experiment output directory")
 	parser.add_argument("--config", type=Path, default=Path("configs/tokenizer-training.json"))
-	parser.add_argument("--algorithms", nargs="+", choices=("bpe", "unigram", "wordpiece"))
+	parser.add_argument(
+		"--algorithms",
+		nargs="+",
+		choices=("bytelevel_bpe", "bpe", "unigram", "wordpiece"),
+	)
 	parser.add_argument("--vocab-sizes", nargs="+", type=int)
-	parser.add_argument("--selected-algorithm", choices=("bpe", "unigram", "wordpiece"))
+	parser.add_argument(
+		"--selected-algorithm",
+		choices=("bytelevel_bpe", "bpe", "unigram", "wordpiece"),
+	)
 	parser.add_argument("--selected-vocab-size", type=int)
 	parser.add_argument("--character-coverage", type=float)
+	parser.add_argument(
+		"--specialist-benchmark",
+		type=Path,
+		help="Approved JSON benchmark containing at least 5,000 verified unique terms",
+	)
 	args = parser.parse_args()
 	config = _read_config(args.config)
 	selected = train_tokenizer_experiments(
@@ -42,6 +54,8 @@ def main() -> None:
 		character_coverage=(
 			args.character_coverage if args.character_coverage is not None
 			else config["character_coverage"]),
+		composition=config.get("composition"),
+		specialist_benchmark=args.specialist_benchmark,
 	)
 	print(f"Selected tokenizer: {selected.resolve()}")
 	print(f"Evaluation report: {(args.output / 'evaluation_report.json').resolve()}")

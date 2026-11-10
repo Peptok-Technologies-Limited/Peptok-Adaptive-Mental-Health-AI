@@ -1,5 +1,5 @@
 {
-  "taxonomy_version": "1.0.0",
+  "taxonomy_version": "1.1.0",
   "domains": [
     {
       "id": "psychology",
@@ -232,7 +232,7 @@
     {
       "id": "mental_health_research_evidence",
       "name": "Mental-health Research and Evidence",
-      "family": "professional_support",
+      "family": "clinical_scientific",
       "description": "Scientific literature, clinical studies, research methods, evidence quality, and knowledge validation.",
       "scope": {
         "includes": ["Research methods, findings, and limitations", "Evidence synthesis and source appraisal"],

@@ -57,6 +57,44 @@ def test_document_requires_explicit_review_evidence(tmp_path):
 		assert connection.execute("SELECT COUNT(*) FROM approval_history").fetchone()[0] == 1
 
 
+def test_source_tokenizer_category_is_preserved_in_document_provenance(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = registry.register_source(
+		dataset_name="Synthetic categorization source",
+		original_source="Synthetic test fixture",
+		publisher="Test publisher",
+		license_name="Test-only permission",
+		license_version="1",
+		commercial_ml_training_permission=True,
+		ai_training_permission=True,
+		acquisition_method="synthetic test fixture",
+		source_type="other_approved",
+		modification_restrictions="Test only",
+		redistribution_restrictions="Test only",
+		attribution_requirements="Test attribution",
+		date_acquired="2026-01-01",
+		category="educational_material",
+		tokenizer_category="medical_terminology",
+	)
+	document_path = tmp_path / "terms.txt"
+	document_path.write_text("Synthetic term category fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	assert registry.get_document(document_id)["tokenizer_category"] == "medical_terminology"
+
+
+def test_source_rejects_unknown_tokenizer_category(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	with pytest.raises(ValueError, match="tokenizer_category must be one of"):
+		registry.register_source(
+			dataset_name="Synthetic source", original_source="Synthetic fixture", publisher="Test",
+			license_name="Test-only permission", license_version="1",
+			commercial_ml_training_permission=True, ai_training_permission=True,
+			acquisition_method="synthetic test fixture", source_type="other_approved",
+			modification_restrictions="Test only", redistribution_restrictions="Test only",
+			attribution_requirements="Test attribution", date_acquired="2026-01-01",
+			category="general_language", tokenizer_category="unclassified")
+
+
 def test_approval_rejected_when_source_lacks_commercial_permission(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry, commercial_permission=None)

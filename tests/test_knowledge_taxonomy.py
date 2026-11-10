@@ -1,11 +1,10 @@
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 import pytest
 
 from pamha_core.knowledge import TaxonomyRegistry
-
 
 KNOWLEDGE_DIR = Path(__file__).parents[1] / "knowledge"
 
@@ -22,6 +21,17 @@ def test_taxonomy_has_twenty_domains_and_valid_references(registry: TaxonomyRegi
 	assert len(registry.subdomains) >= len(registry.domains)
 	assert registry.relationships
 	assert set(registry.sources) == set()
+
+
+def test_cross_cutting_collection_covers_all_domains_without_duplicate_records(
+	registry: TaxonomyRegistry,
+):
+	contextual_domains = set(registry.collections["cultural_contextual"]["domain_ids"])
+	assert contextual_domains == set(registry.domains)
+	assert registry.domains["mental_health_research_evidence"]["family"] == "clinical_scientific"
+	assert "mental_health_research_evidence" not in registry.collections[
+		"assessment_measurement"
+	]["domain_ids"]
 
 
 def test_module_routes_are_explicit_about_implementation_status(registry: TaxonomyRegistry):
@@ -49,10 +59,13 @@ def test_item_classification_requires_registered_source_and_matching_subdomain(
 		"title": "Synthetic test source",
 		"source_type": "other",
 		"publisher": "Test fixture",
+		"acquired_on": "2026-01-01",
 		"license": {
 			"name": "test-only",
 			"version": "1",
 			"commercial_ai_use_permission": "unknown",
+			"knowledge_retrieval_permission": "unknown",
+			"redistribution_permission": "unknown",
 			"model_training_permission": "unknown",
 			"attribution_requirements": "test",
 			"modification_restrictions": "test",
@@ -89,6 +102,7 @@ def test_item_classification_requires_registered_source_and_matching_subdomain(
 		"domain_id": "psychology",
 		"subdomain_ids": ["psychology_cognition"],
 		"source_id": source["source_id"],
+		"source_version": "1",
 		"evidence_classification": "educational_reference",
 		"confidence": "not_assessed",
 		"applicable_populations": ["adults"],
@@ -98,6 +112,8 @@ def test_item_classification_requires_registered_source_and_matching_subdomain(
 		"review_status": "pending",
 		"record_version": "1",
 		"updated_on": "2026-01-01",
+		"limitations": [],
+		"age_groups": ["adults"],
 	}
 
 	registry.validate_item(item)
@@ -109,4 +125,37 @@ def test_item_classification_requires_registered_source_and_matching_subdomain(
 	item["subdomain_ids"] = ["psychology_cognition"]
 	item["source_id"] = "unregistered"
 	with pytest.raises(ValueError, match="Unknown source_id"):
+		registry.validate_item(item)
+
+
+def test_runtime_item_schema_requires_limits_and_age_groups(registry: TaxonomyRegistry):
+	item = {
+		"item_id": "item",
+		"title": "Title",
+		"content_ref": "knowledge://item",
+		"content_sha256": "a" * 64,
+		"domain_id": "psychology",
+		"subdomain_ids": ["psychology_cognition"],
+		"source_id": "source",
+		"source_version": "1",
+		"evidence_classification": "educational_reference",
+		"confidence": "not_assessed",
+		"applicable_populations": ["adults"],
+		"age_groups": ["adults"],
+		"geographic_relevance": [],
+		"languages": ["en"],
+		"limitations": [],
+		"clinical_review_status": "pending",
+		"review_status": "pending",
+		"record_version": "1",
+		"updated_on": "2026-01-01",
+	}
+	with pytest.raises(ValueError, match="Unknown source_id"):
+		registry.validate_item(item)
+	item["source_id"] = "registered"
+	registry.sources["registered"] = {
+		"source_id": "registered",
+	}
+	item.pop("limitations")
+	with pytest.raises(ValueError, match="limitations"):
 		registry.validate_item(item)

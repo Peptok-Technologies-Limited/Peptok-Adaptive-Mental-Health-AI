@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "scope": {
+    "objective": "English-only, from-scratch PAMHA foundation tokenizer",
+    "commercial_use_required": true,
+    "target_proportions": {
+      "mental_health_psychology": 0.4,
+      "biomedical_neuroscience": 0.2,
+      "general_english": 0.25,
+      "conversational_everyday": 0.1,
+      "medical_terminology": 0.05
+    }
+  },
+  "sources": [
+    {
+      "id": "PMC-OA-ARTICLES",
+      "name": "PubMed Central Open Access Subset",
+      "publisher": "U.S. National Library of Medicine",
+      "official_url": "https://pmc.ncbi.nlm.nih.gov/tools/openftlist/",
+      "release": "Unpinned; per-article selection required",
+      "license": "Article-specific; consider only individually verified CC0 or CC BY terms",
+      "commercial_ml_status": "pending_article_and_third_party_rights_checks",
+      "acquisition_status": "not_acquired",
+      "retrieval_constraint": "Use only PMC-authorized OAI-PMH, FTP, or Cloud services for automated retrieval",
+      "target_categories": [
+        "mental_health_psychology",
+        "biomedical_neuroscience"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "Record each article licence and attribution; exclude third-party content without rights evidence.",
+      "blockers": [
+        "Pin exact article IDs and versions",
+        "Verify each article licence and commercial AI-training rights",
+        "Screen third-party figures, tables, privacy, and quality",
+        "Record an authorized review decision before corpus registration"
+      ]
+    },
+    {
+      "id": "NCBI-BOOKSHELF",
+      "name": "NCBI Bookshelf",
+      "publisher": "U.S. National Library of Medicine",
+      "official_url": "https://www.ncbi.nlm.nih.gov/books/",
+      "release": "Unpinned; individual publications required",
+      "license": "Publication-specific; no blanket reuse assumption",
+      "commercial_ml_status": "pending_publication_and_component_rights_checks",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "mental_health_psychology",
+        "biomedical_neuroscience"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "Preserve each publication's rights statement and required attribution.",
+      "blockers": [
+        "Select exact publication versions",
+        "Verify publication and embedded-content rights",
+        "Record source-specific approval before corpus registration"
+      ]
+    },
+    {
+      "id": "MESH-2026",
+      "name": "Medical Subject Headings 2026 XML descriptors and qualifiers",
+      "publisher": "U.S. National Library of Medicine",
+      "official_url": "https://www.nlm.nih.gov/databases/download/mesh.html",
+      "release": "2026 production year; descriptor source desc2026.gz",
+      "license": "NLM Terms and Conditions; attribution required; jurisdictional/reuse assessment pending",
+      "commercial_ml_status": "pending_rights_and_attribution_review",
+      "acquisition_status": "candidate_quarantined_pending_review",
+      "target_categories": [
+        "medical_terminology",
+        "biomedical_neuroscience"
+      ],
+      "download_date": "2026-11-10",
+      "source_file_sha256": "ccd4d0d33bebfd4c836a59e7dd0c635b1d4e20c4f5a6abc55e2eb0ba4c8716dd",
+      "source_file_bytes": 16812612,
+      "extracted_unique_terms": 267012,
+      "terms_sha256": "823ab7d253b5a8f7311bc60bdaaaf868ce9dbb0fcc893677356266f9dfe768da",
+      "attribution_and_restrictions": "NLM requests the acknowledgement 'Courtesy of the U.S. National Library of Medicine' and prohibits implying NLM endorsement.",
+      "terms_url": "https://www.nlm.nih.gov/databases/download/terms_and_conditions.html",
+      "blockers": [
+        "Review NLM terms and applicable jurisdictional status",
+        "Pin source-file hashes and exact retrieval date",
+        "Preserve NLM attribution and non-endorsement notice",
+        "Record an approved benchmark/source decision"
+      ]
+    },
+    {
+      "id": "PUBMED-RECORDS",
+      "name": "PubMed bibliographic records and abstracts",
+      "publisher": "U.S. National Library of Medicine",
+      "official_url": "https://pubmed.ncbi.nlm.nih.gov/",
+      "release": "Query-bounded E-utilities retrieval; query, retrieval date, and record IDs must be pinned",
+      "license": "Record- and article-specific; bibliographic availability does not grant abstract reuse rights",
+      "commercial_ml_status": "pending_record_rights_checks",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "biomedical_neuroscience",
+        "mental_health_psychology"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "Use official NCBI E-utilities with rate limits; verify rights at the record/article level and exclude records without commercial AI-training permission.",
+      "blockers": [
+        "Use an explicit, bounded query and pin all returned PMID values",
+        "Verify commercial text reuse and AI-training rights for every abstract",
+        "Record attribution, source revision, and authorized approval before corpus registration"
+      ]
+    },
+    {
+      "id": "MEDLINEPLUS-HEALTH-TOPICS",
+      "name": "MedlinePlus English public-domain health-topic summaries",
+      "publisher": "U.S. National Library of Medicine",
+      "official_url": "https://medlineplus.gov/xml.html",
+      "release": "Latest official health-topic XML release; release date and file hash recorded per acquisition",
+      "license": "Public-domain-only content subset; other embedded content is copyrighted",
+      "commercial_ml_status": "candidate_for_whitelisted_subset_only",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "mental_health_psychology",
+        "biomedical_neuroscience",
+        "general_english"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "MedlinePlus requires a source acknowledgement; exclude A.D.A.M., drug monographs, and protected images/content.",
+      "rights_url": "https://medlineplus.gov/about/using/usingcontent/",
+      "blockers": [
+        "Whitelist only documented public-domain fields and content",
+        "Exclude copyrighted embedded text, images, and third-party material",
+        "Pin exact XML release and checksum",
+        "Record jurisdiction-specific public-domain verification and source approval"
+      ]
+    },
+    {
+      "id": "OPENSTAX-PSYCHOLOGY-2E",
+      "name": "OpenStax Psychology 2e",
+      "publisher": "Rice University / OpenStax",
+      "official_url": "https://openstax.org/books/psychology-2e/pages/preface",
+      "release": "Current web edition; exact downloadable release unpinned",
+      "license": "CC BY-NC-SA 4.0",
+      "commercial_ml_status": "rejected_for_commercial_core",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "mental_health_psychology"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "The official preface states non-commercial use; commercial users should seek permission.",
+      "blockers": [
+        "Do not use for the commercial tokenizer corpus unless a separate written commercial permission is obtained"
+      ]
+    },
+    {
+      "id": "GENERAL-ENGLISH",
+      "name": "Commercially cleared general English corpus",
+      "publisher": "Not identified",
+      "official_url": null,
+      "release": "Not identified",
+      "license": "Not identified",
+      "commercial_ml_status": "unresolved",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "general_english"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "Use only Peptok-owned or individually cleared/licensed sources.",
+      "blockers": [
+        "Identify a sufficiently broad source and record exact commercial AI-training rights"
+      ]
+    },
+    {
+      "id": "CONVERSATIONAL-ENGLISH",
+      "name": "Commercially cleared everyday/conversational English",
+      "publisher": "Not identified",
+      "official_url": null,
+      "release": "Not identified",
+      "license": "Not identified",
+      "commercial_ml_status": "unresolved",
+      "acquisition_status": "not_acquired",
+      "target_categories": [
+        "conversational_everyday"
+      ],
+      "download_date": null,
+      "attribution_and_restrictions": "Prefer Peptok-owned or commissioned text with written rights; do not substitute sensitive user conversations.",
+      "blockers": [
+        "Identify a source with documented rights, privacy terms, provenance, and group IDs"
+      ]
+    }
+  ]
+}

@@ -13,9 +13,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from .tokenizer import SentencePieceTokenizer, WordPieceTokenizer
+from .composition import balance_training_records
+from .term_benchmark import load_specialist_term_benchmark
+from .tokenizer import ByteLevelBPETokenizer, SentencePieceTokenizer, WordPieceTokenizer
 
-ALGORITHMS = ("bpe", "unigram", "wordpiece")
+ALGORITHMS = ("bytelevel_bpe", "bpe", "unigram", "wordpiece")
 SPECIALIST_TERMS = (
 	"psychotherapy", "neuroplasticity", "cognitive-behavioural", "psychopharmacology",
 	"alexithymia", "psychoeducation", "trauma-informed", "psychosocial",
@@ -48,28 +50,46 @@ def _canonical_sha256(value: Any) -> str:
 	return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _load_training_text(dataset_dir: Path, manifest: dict[str, Any]) -> tuple[list[str], str]:
-	train_path = dataset_dir / "train.jsonl"
-	expected_hash = manifest["file_sha256"].get("train.jsonl")
-	actual_hash = _sha256_file(train_path)
+def _load_split_records(
+	dataset_dir: Path,
+	manifest: dict[str, Any],
+	split_name: str,
+) -> tuple[list[dict[str, Any]], str]:
+	split_path = dataset_dir / f"{split_name}.jsonl"
+	file_hashes = manifest.get("file_sha256")
+	if not isinstance(file_hashes, dict):
+		raise TypeError("Verified corpus manifest file_sha256 must be an object")
+	expected_hash = file_hashes.get(split_path.name)
+	if expected_hash is None:
+		raise ValueError(f"Verified corpus manifest has no {split_name} split checksum")
+	if not isinstance(expected_hash, str):
+		raise TypeError(f"Verified corpus manifest {split_name} checksum must be text")
+	actual_hash = _sha256_file(split_path)
 	if actual_hash != expected_hash:
-		raise ValueError("Training split checksum does not match the verified corpus manifest")
-	texts = []
-	with train_path.open(encoding="utf-8") as stream:
+		raise ValueError(f"{split_name.capitalize()} split checksum does not match the verified corpus manifest")
+	records = []
+	with split_path.open(encoding="utf-8") as stream:
 		for line_number, line in enumerate(stream, start=1):
 			record = json.loads(line)
+			if not isinstance(record, dict):
+				raise TypeError(f"Invalid {split_name} record at line {line_number}")
 			text = record.get("text")
 			if not isinstance(text, str) or not text.strip():
-				raise ValueError(f"Invalid training text at line {line_number}")
+				raise ValueError(f"Invalid {split_name} text at line {line_number}")
 			if record.get("approval_status") != "approved":
-				raise ValueError(f"Non-approved document found in training split at line {line_number}")
-			texts.append(text)
-	if not texts:
-		raise ValueError("Verified training split is empty")
-	return texts, actual_hash
+				raise ValueError(f"Non-approved document found in {split_name} split at line {line_number}")
+			if record.get("assigned_split") != split_name:
+				raise ValueError(f"Record has an invalid split assignment at line {line_number}")
+			records.append(record)
+	if not records:
+		raise ValueError(f"Verified {split_name} split is empty")
+	return records, actual_hash
 
 
-def _write_vocabulary(tokenizer: SentencePieceTokenizer | WordPieceTokenizer, output: Path) -> None:
+def _write_vocabulary(
+	tokenizer: SentencePieceTokenizer | WordPieceTokenizer | ByteLevelBPETokenizer,
+	output: Path,
+) -> None:
 	if isinstance(tokenizer, SentencePieceTokenizer):
 		import sentencepiece as spm
 		processor = spm.SentencePieceProcessor(model_file=str(tokenizer.model_path))
@@ -149,10 +169,38 @@ def _train_wordpiece(texts: Sequence[str], output: Path, vocab_size: int) -> Wor
 	return WordPieceTokenizer(output / "tokenizer.model.json")
 
 
+def _train_bytelevel_bpe(
+	texts: Sequence[str],
+	output: Path,
+	vocab_size: int,
+) -> ByteLevelBPETokenizer:
+	if vocab_size < 260:
+		raise ValueError("Byte-level BPE vocabulary must reserve at least 256 byte symbols and 4 special tokens")
+	try:
+		from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+	except ImportError as exc:
+		raise RuntimeError("Install pamha-core[tokenizer] for byte-level BPE training") from exc
+	tokenizer = Tokenizer(models.BPE(unk_token="<unk>"))
+	tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+	tokenizer.decoder = decoders.ByteLevel()
+	trainer = trainers.BpeTrainer(
+		vocab_size=vocab_size,
+		min_frequency=2,
+		special_tokens=["<pad>", "<s>", "</s>", "<unk>"],
+		initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
+	)
+	tokenizer.train_from_iterator(texts, trainer=trainer, length=len(texts))
+	model_path = output / "tokenizer.model.json"
+	tokenizer.save(str(model_path))
+	return ByteLevelBPETokenizer(model_path)
+
+
 def _train_one(
 	texts: Sequence[str], output: Path, *, algorithm: str, vocab_size: int,
 	character_coverage: float,
-) -> SentencePieceTokenizer | WordPieceTokenizer:
+) -> SentencePieceTokenizer | WordPieceTokenizer | ByteLevelBPETokenizer:
+	if algorithm == "bytelevel_bpe":
+		return _train_bytelevel_bpe(texts, output, vocab_size)
 	if algorithm in ("bpe", "unigram"):
 		return _train_sentencepiece(
 			texts, output, algorithm=algorithm, vocab_size=vocab_size,
@@ -162,7 +210,10 @@ def _train_one(
 	raise ValueError(f"Unsupported tokenizer algorithm: {algorithm}")
 
 
-def _coverage(tokenizer: SentencePieceTokenizer | WordPieceTokenizer, terms: Sequence[str]) -> dict[str, Any]:
+def _coverage(
+	tokenizer: SentencePieceTokenizer | WordPieceTokenizer | ByteLevelBPETokenizer,
+	terms: Sequence[str],
+) -> dict[str, Any]:
 	covered = []
 	term_token_counts = {}
 	for term in terms:
@@ -181,7 +232,7 @@ def _coverage(tokenizer: SentencePieceTokenizer | WordPieceTokenizer, terms: Seq
 
 
 def evaluate_tokenizer(
-	tokenizer: SentencePieceTokenizer | WordPieceTokenizer,
+	tokenizer: SentencePieceTokenizer | WordPieceTokenizer | ByteLevelBPETokenizer,
 	documents: Sequence[str],
 	*,
 	specialist_terms: Sequence[str] = SPECIALIST_TERMS,
@@ -200,7 +251,7 @@ def evaluate_tokenizer(
 		unknown_count += sum(token_id == tokenizer.unk_id for token_id in ids)
 		total_bytes += len(text.encode("utf-8"))
 		decoded = tokenizer.decode(ids)
-		target = unicodedata.normalize("NFKC", text)
+		target = text if isinstance(tokenizer, ByteLevelBPETokenizer) else unicodedata.normalize("NFKC", text)
 		if decoded == target:
 			exact_round_trips += 1
 		total_similarity += SequenceMatcher(None, decoded, target).ratio()
@@ -232,6 +283,8 @@ def evaluate_tokenizer(
 
 def _write_candidate(
 	texts: Sequence[str],
+	validation_texts: Sequence[str],
+	validation_records: Sequence[dict[str, Any]],
 	output: Path,
 	*,
 	algorithm: str,
@@ -239,6 +292,10 @@ def _write_candidate(
 	character_coverage: float,
 	dataset_manifest: dict[str, Any],
 	training_corpus_sha256: str,
+	training_sample_sha256: str,
+	validation_corpus_sha256: str,
+	composition_report: dict[str, Any] | None,
+	specialist_terms: Sequence[str],
 ) -> dict[str, Any]:
 	output.mkdir(parents=True)
 	started = time.perf_counter()
@@ -259,6 +316,8 @@ def _write_candidate(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"training_corpus_sha256": training_corpus_sha256,
+		"training_sample_sha256": training_sample_sha256,
+		"validation_corpus_sha256": validation_corpus_sha256,
 		"algorithm": algorithm,
 		"pretrained_assets_used": False,
 	})
@@ -268,12 +327,18 @@ def _write_candidate(
 		"algorithm": algorithm,
 		"requested_vocab_size": vocab_size,
 		"actual_vocab_size": tokenizer.vocab_size,
-		"normalization": "Unicode NFKC; SentencePiece nmt_nfkc or WordPiece NFKC",
+		"normalization": (
+			"none; reversible UTF-8 byte mapping" if algorithm == "bytelevel_bpe"
+			else "Unicode NFKC; SentencePiece nmt_nfkc or WordPiece NFKC"),
+		"byte_fallback": algorithm == "bytelevel_bpe",
 		"character_coverage": character_coverage if algorithm in ("bpe", "unigram") else None,
 		"training_split": "train.jsonl only",
+		"evaluation_split": "validation.jsonl only",
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"training_corpus_sha256": training_corpus_sha256,
+		"training_sample_sha256": training_sample_sha256,
+		"validation_corpus_sha256": validation_corpus_sha256,
 		"special_tokens": SPECIAL_TOKENS if algorithm != "wordpiece" else {
 			"pad_token": "[PAD]", "bos_token": "[BOS]", "eos_token": "[EOS]", "unk_token": "[UNK]",
 			"pad_id": 0, "bos_id": 1, "eos_id": 2, "unk_id": 3,
@@ -282,7 +347,20 @@ def _write_candidate(
 	}
 	(output / "tokenizer_config.json").write_text(
 		json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
-	evaluation = evaluate_tokenizer(tokenizer, texts)
+	evaluation = evaluate_tokenizer(
+		tokenizer, validation_texts, specialist_terms=specialist_terms)
+	grouped_texts: dict[str, list[str]] = {}
+	for record in validation_records:
+		text = record["text"]
+		for dimension in ("language", "tokenizer_category"):
+			value = record.get(dimension)
+			if isinstance(value, str) and value:
+				grouped_texts.setdefault(f"{dimension}:{value}", []).append(text)
+	evaluation["group_metrics"] = {}
+	for group, group_documents in sorted(grouped_texts.items()):
+		group_metrics = evaluate_tokenizer(tokenizer, group_documents, specialist_terms=())
+		group_metrics.pop("specialist_term_coverage")
+		evaluation["group_metrics"][group] = group_metrics
 	evaluation.update({
 		"algorithm": algorithm,
 		"requested_vocab_size": vocab_size,
@@ -290,15 +368,19 @@ def _write_candidate(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"training_corpus_sha256": training_corpus_sha256,
+		"training_sample_sha256": training_sample_sha256,
+		"evaluation_split": "validation.jsonl",
+		"validation_corpus_sha256": validation_corpus_sha256,
+		"corpus_composition": composition_report,
 	})
 	(output / "evaluation.json").write_text(
 		json.dumps(evaluation, ensure_ascii=False, indent=2), encoding="utf-8")
-	model_name = "tokenizer.model.json" if algorithm == "wordpiece" else "tokenizer.model"
+	model_name = "tokenizer.model.json" if algorithm in ("wordpiece", "bytelevel_bpe") else "tokenizer.model"
 	version_assets = {
 		name: _sha256_file(output / name)
 		for name in (model_name, "token_to_id.json", "tokenizer_config.json")
 	}
-	vocab_name = "vocab.txt" if algorithm == "wordpiece" else "tokenizer.vocab"
+	vocab_name = "vocab.txt" if algorithm in ("wordpiece", "bytelevel_bpe") else "tokenizer.vocab"
 	version_assets[vocab_name] = _sha256_file(output / vocab_name)
 	artifact_hash = _canonical_sha256(version_assets)
 	metadata["tokenizer_version"] = f"pamha-tok-v1-{artifact_hash[:16]}"
@@ -311,6 +393,9 @@ def _write_candidate(
 		f"actual_vocab_size={tokenizer.vocab_size}",
 		f"dataset_version={dataset_manifest['dataset_version']}",
 		f"training_corpus_sha256={training_corpus_sha256}",
+		f"training_sample_sha256={training_sample_sha256}",
+		"evaluation_split=validation.jsonl",
+		f"validation_corpus_sha256={validation_corpus_sha256}",
 		"pretrained_assets_used=false",
 		f"elapsed_seconds={time.perf_counter() - started:.6f}",
 	]
@@ -324,7 +409,10 @@ def _write_candidate(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"training_corpus_sha256": training_corpus_sha256,
+		"training_sample_sha256": training_sample_sha256,
+		"validation_corpus_sha256": validation_corpus_sha256,
 		"files": {path.relative_to(output).as_posix(): _sha256_file(path) for path in checksummed},
+		"corpus_composition": composition_report,
 	}
 	artifact["manifest_sha256"] = _canonical_sha256(artifact)
 	(output / "artifact.json").write_text(
@@ -336,17 +424,21 @@ def train_tokenizer_experiments(
 	dataset_dir: Path,
 	output_dir: Path,
 	*,
-	algorithms: Sequence[str] = ("bpe", "unigram", "wordpiece"),
-	vocab_sizes: Sequence[int] = (16000, 21255, 32000),
-	selected_algorithm: str = "bpe",
-	selected_vocab_size: int = 21255,
+	algorithms: Sequence[str] = ("bytelevel_bpe",),
+	vocab_sizes: Sequence[int] = (16000, 32000, 48000),
+	selected_algorithm: str = "bytelevel_bpe",
+	selected_vocab_size: int = 32000,
 	character_coverage: float = 0.9995,
+	composition: dict[str, Any] | None = None,
+	specialist_benchmark: Path | None = None,
 ) -> Path:
 	"""Train and evaluate local tokenizer candidates from a verified corpus train split."""
 	if not algorithms or any(algorithm not in ALGORITHMS for algorithm in algorithms):
 		raise ValueError(f"algorithms must be selected from: {', '.join(ALGORITHMS)}")
 	if not vocab_sizes or any(isinstance(size, bool) or not isinstance(size, int) or size < 8 for size in vocab_sizes):
 		raise ValueError("vocab_sizes must contain integers of at least 8")
+	if "bytelevel_bpe" in algorithms and any(size < 260 for size in vocab_sizes):
+		raise ValueError("bytelevel_bpe vocab_sizes must be at least 260")
 	if selected_algorithm not in algorithms or selected_vocab_size not in vocab_sizes:
 		raise ValueError("Selected tokenizer algorithm and vocabulary size must be included in the experiment grid")
 	if not 0 < character_coverage <= 1:
@@ -355,7 +447,39 @@ def train_tokenizer_experiments(
 
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
-	texts, training_corpus_sha256 = _load_training_text(dataset_dir, dataset_manifest)
+	training_records, training_corpus_sha256 = _load_split_records(
+		dataset_dir, dataset_manifest, "train")
+	validation_records, validation_corpus_sha256 = _load_split_records(
+		dataset_dir, dataset_manifest, "validation")
+	composition_report = None
+	if composition is not None:
+		if not isinstance(composition, dict):
+			raise TypeError("composition must be a JSON object")
+		composition_report = composition
+		training_records, composition_report = balance_training_records(
+			training_records,
+			proportions=composition.get("target_proportions", {}),
+			max_source_fraction=composition.get("max_source_fraction", 0.25),
+			max_absolute_deviation=composition.get("max_absolute_deviation", 0.05),
+			seed=composition.get("seed", 42),
+		)
+	texts = [record["text"] for record in training_records]
+	validation_texts = [record["text"] for record in validation_records]
+	training_sample_sha256 = _canonical_sha256([
+		{
+			"document_id": record["document_id"],
+			"source_id": record["source_id"],
+			"tokenizer_category": record.get("tokenizer_category"),
+			"processed_sha256": record["processed_sha256"],
+		}
+		for record in training_records
+	])
+	benchmark = (
+		load_specialist_term_benchmark(specialist_benchmark)
+		if specialist_benchmark is not None
+		else None
+	)
+	specialist_terms = benchmark["terms"] if benchmark else SPECIALIST_TERMS
 	output_dir = output_dir.resolve()
 	output_dir.parent.mkdir(parents=True, exist_ok=True)
 	if output_dir.exists():
@@ -369,10 +493,15 @@ def train_tokenizer_experiments(
 				candidate_id = f"{algorithm}-vocab-{vocab_size}"
 				candidate_path = staging / "candidates" / candidate_id
 				result = _write_candidate(
-					texts, candidate_path, algorithm=algorithm, vocab_size=vocab_size,
+					texts, validation_texts, validation_records, candidate_path,
+					algorithm=algorithm, vocab_size=vocab_size,
 					character_coverage=character_coverage,
 					dataset_manifest=dataset_manifest,
-					training_corpus_sha256=training_corpus_sha256)
+					training_corpus_sha256=training_corpus_sha256,
+					training_sample_sha256=training_sample_sha256,
+					validation_corpus_sha256=validation_corpus_sha256,
+					composition_report=composition_report,
+					specialist_terms=specialist_terms)
 				candidate_paths[(algorithm, vocab_size)] = candidate_path
 				candidate_results.append(result)
 		selected_path = candidate_paths[(selected_algorithm, selected_vocab_size)]
@@ -382,6 +511,17 @@ def train_tokenizer_experiments(
 			"dataset_version": dataset_manifest["dataset_version"],
 			"dataset_identity": dataset_manifest["dataset_identity"],
 			"training_corpus_sha256": training_corpus_sha256,
+			"training_sample_sha256": training_sample_sha256,
+			"evaluation_split": "validation.jsonl",
+			"validation_corpus_sha256": validation_corpus_sha256,
+			"corpus_composition": composition_report,
+			"specialist_benchmark": (
+				benchmark["metadata"] if benchmark else {
+					"status": "not_provided",
+					"required_unique_term_count": 5000,
+					"probe_term_count": len(SPECIALIST_TERMS),
+				}
+			),
 			"algorithms": list(algorithms),
 			"vocabulary_sizes": list(vocab_sizes),
 			"selected_candidate": {
@@ -392,8 +532,9 @@ def train_tokenizer_experiments(
 			},
 			"candidates": candidate_results,
 			"selection_note": (
-				"Candidate metrics describe only this approved corpus version. The selected candidate is an "
-				"explicit configuration choice; do not infer a production optimum from vocabulary size alone."
+				"Candidate metrics are measured on the disjoint validation split of this approved corpus "
+				"version. The selected candidate is an explicit configuration choice; do not infer a "
+				"production optimum from vocabulary size alone."
 			),
 			"python_version": platform.python_version(),
 		}
@@ -428,6 +569,10 @@ def validate_tokenizer_for_dataset(tokenizer_dir: Path, dataset_dir: Path) -> di
 		raise ValueError("Tokenizer artifact and tokenizer metadata algorithms do not match")
 	if artifact_manifest.get("vocabulary_size") != tokenizer_metadata.get("vocab_size"):
 		raise ValueError("Tokenizer artifact and tokenizer metadata vocabulary sizes do not match")
+	if artifact_manifest.get("training_sample_sha256") != tokenizer_metadata.get("training_sample_sha256"):
+		raise ValueError("Tokenizer artifact and metadata training samples do not match")
+	if artifact_manifest.get("validation_corpus_sha256") != tokenizer_metadata.get("validation_corpus_sha256"):
+		raise ValueError("Tokenizer artifact and metadata validation splits do not match")
 	if tokenizer_metadata.get("dataset_version") != manifest["dataset_version"]:
 		raise ValueError("Standalone tokenizer was trained from a different dataset version")
 	if tokenizer_metadata.get("dataset_identity") != manifest["dataset_identity"]:
@@ -437,7 +582,7 @@ def validate_tokenizer_for_dataset(tokenizer_dir: Path, dataset_dir: Path) -> di
 	required_assets = {"tokenizer.json", "token_to_id.json", "tokenizer_config.json"}
 	if tokenizer_metadata.get("type") == "sentencepiece":
 		required_assets.update(("tokenizer.model", "tokenizer.vocab"))
-	elif tokenizer_metadata.get("type") == "wordpiece":
+	elif tokenizer_metadata.get("type") == "wordpiece" or tokenizer_metadata.get("type") == "bytelevel_bpe":
 		required_assets.update(("tokenizer.model.json", "vocab.txt"))
 	else:
 		raise ValueError("Standalone tokenizer artifact has an unsupported tokenizer type")

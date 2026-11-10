@@ -64,6 +64,16 @@
     "redistribution_restrictions": {"type": "string", "minLength": 1},
     "attribution_requirements": {"type": "string", "minLength": 1},
     "category": {"type": "string", "minLength": 1},
+    "tokenizer_category": {
+      "enum": [
+        "mental_health_psychology",
+        "biomedical_neuroscience",
+        "general_english",
+        "conversational_everyday",
+        "medical_terminology",
+        null
+      ]
+    },
     "language": {"type": "string", "minLength": 2},
     "text": {"type": "string", "minLength": 1},
     "processed_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

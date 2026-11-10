@@ -58,6 +58,16 @@
         "african_cultural_linguistic_wellbeing"
       ]
     },
+    "tokenizer_category": {
+      "enum": [
+        "mental_health_psychology",
+        "biomedical_neuroscience",
+        "general_english",
+        "conversational_everyday",
+        "medical_terminology",
+        null
+      ]
+    },
     "health_content_review_status": {
       "enum": ["pending", "approved", "restricted", "not_applicable"]
     }

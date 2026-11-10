@@ -507,7 +507,9 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"modification_restrictions": registered["modification_restrictions"],
 					"redistribution_restrictions": registered["redistribution_restrictions"],
 					"attribution_requirements": registered["attribution_requirements"],
-					"category": registered["category"], "language": language, "text": text,
+					"category": registered["category"],
+					"tokenizer_category": registered["tokenizer_category"],
+					"language": language, "text": text,
 					"processed_sha256": processed_hash, "pii_redacted_types": redacted_types,
 				})
 				row_records[-1].update(_approval_fields(registered))
@@ -517,6 +519,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"document_name": name, "source_id": registered["source_id"], "status": "accepted",
 					"processed_sha256": processed_hash, "source_file_sha256": registered["document_sha256"],
 					"language": language, "category": registered["category"],
+					"tokenizer_category": registered["tokenizer_category"],
 					"source_type": registered["source_type"], "acquisition_method": registered["acquisition_method"],
 					"original_source": registered["original_source"], "source_url": registered["source_url"],
 					"publisher": registered["publisher"], "author_rightsholder": registered["author_rightsholder"],

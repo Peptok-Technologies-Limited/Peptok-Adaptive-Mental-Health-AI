@@ -43,7 +43,7 @@ def _set_test_key(monkeypatch):
 	monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "synthetic-tests-v1")
 
 
-def _register_source(registry, *, category="general_language"):
+def _register_source(registry, *, category="general_language", tokenizer_category=None):
 	metadata = {
 		"dataset_name": "Synthetic test collection",
 		"original_source": "Generated synthetic fixture",
@@ -61,6 +61,7 @@ def _register_source(registry, *, category="general_language"):
 		"attribution_requirements": "Synthetic test fixture",
 		"date_acquired": "2026-01-01",
 		"category": category,
+		"tokenizer_category": tokenizer_category,
 	}
 	source_schema = json.loads(
 		(Path(__file__).parents[1] / "configs" / "corpus-source.schema.json").read_text(encoding="utf-8")
@@ -172,7 +173,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 ):
 	_set_test_key(monkeypatch)
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="synthetic-test")
-	general_source = _register_source(registry)
+	general_source = _register_source(registry, tokenizer_category="general_english")
 	excluded_source = _register_source(registry, category="educational_material")
 	evidence_path = tmp_path / "synthetic-review-evidence.txt"
 	evidence_path.write_text("Synthetic review fixture, not legal clearance.", encoding="utf-8")
@@ -275,6 +276,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert len(load_prepared_split(output, "train")) == manifest["counts"]["training_records"]
 	assert all(len(item["source_file_sha256"]) == 64 for item in accepted)
 	assert all(item["approval_status"] == "approved" for item in accepted)
+	assert all(item["tokenizer_category"] == "general_english" for item in accepted)
 	assert not (output / "test.jsonl").exists()
 	assert (output / "test.jsonl.enc").is_file()
 	assert not (output / "hf_dataset" / "test").exists()
@@ -329,6 +331,8 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	evaluation_report = json.loads((experiments_root / "evaluation_report.json").read_text(encoding="utf-8"))
 	assert len(evaluation_report["candidates"]) == 6
 	assert evaluation_report["selected_candidate"]["algorithm"] == "bpe"
+	assert evaluation_report["evaluation_split"] == "validation.jsonl"
+	assert evaluation_report["validation_corpus_sha256"] == manifest["file_sha256"]["validation.jsonl"]
 	for algorithm in ("bpe", "unigram", "wordpiece"):
 		candidate = experiments_root / "candidates" / f"{algorithm}-vocab-64"
 		assert (candidate / "training.log").is_file()
@@ -338,6 +342,8 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		assert metrics["utf8_bytes_per_content_token"] > 0
 		assert metrics["encoding_tokens_per_second"] > 0
 		assert 0 <= metrics["decoded_exact_document_rate"] <= 1
+		assert metrics["evaluation_split"] == "validation.jsonl"
+		assert metrics["validation_corpus_sha256"] == manifest["file_sha256"]["validation.jsonl"]
 		assert metrics["specialist_term_coverage"]["covered_term_count"] >= 0
 		loaded = load_tokenizer(candidate)
 		assert loaded.vocab_size == metrics["actual_vocab_size"]

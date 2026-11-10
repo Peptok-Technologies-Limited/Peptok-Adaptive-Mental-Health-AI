@@ -21,6 +21,10 @@ SOURCE_TYPES = (
 	"peptok_owned", "licensed_educational", "public_domain",
 	"open_access_research", "other_approved",
 )
+TOKENIZER_CATEGORIES = (
+	"mental_health_psychology", "biomedical_neuroscience", "general_english",
+	"conversational_everyday", "medical_terminology",
+)
 
 
 class DatasetRegistry:
@@ -67,6 +71,7 @@ class DatasetRegistry:
 				attribution_requirements TEXT NOT NULL,
 				date_acquired TEXT NOT NULL,
 				category TEXT NOT NULL,
+				tokenizer_category TEXT,
 				health_content_review_status TEXT NOT NULL DEFAULT 'not_applicable',
 				registered_at TEXT NOT NULL
 			);
@@ -128,6 +133,7 @@ class DatasetRegistry:
 				"source_type": "TEXT NOT NULL DEFAULT 'other_approved'",
 				"public_domain_jurisdiction": "TEXT NOT NULL DEFAULT ''",
 				"public_domain_verification": "TEXT NOT NULL DEFAULT ''",
+				"tokenizer_category": "TEXT",
 			}
 			for name, definition in migrations.items():
 				if name not in source_columns:
@@ -157,7 +163,8 @@ class DatasetRegistry:
 					attribution_requirements: str, date_acquired: str,
 					category: str, health_content_review_status: str = "not_applicable",
 					public_domain_jurisdiction: str = "",
-					public_domain_verification: str = "") -> str:
+					public_domain_verification: str = "",
+					tokenizer_category: str | None = None) -> str:
 		for name, value in (("dataset_name", dataset_name), ("original_source", original_source),
 						("publisher", publisher), ("license_name", license_name),
 						("license_version", license_version), ("modification_restrictions", modification_restrictions),
@@ -172,6 +179,9 @@ class DatasetRegistry:
 			raise ValueError("A public-domain licence label requires public_domain source classification and jurisdiction review")
 		if category not in CATEGORIES:
 			raise ValueError(f"category must be one of: {', '.join(CATEGORIES)}")
+		if tokenizer_category is not None and tokenizer_category not in TOKENIZER_CATEGORIES:
+			raise ValueError(
+				f"tokenizer_category must be one of: {', '.join(TOKENIZER_CATEGORIES)}")
 		if health_content_review_status not in ("pending", "approved", "restricted", "not_applicable"):
 			raise ValueError("health_content_review_status must be pending, approved, restricted, or not_applicable")
 		try:
@@ -192,15 +202,15 @@ class DatasetRegistry:
 				license_name, license_version, commercial_ml_training_permission, ai_training_permission,
 				acquisition_method, source_type, public_domain_jurisdiction, public_domain_verification,
 				modification_restrictions, redistribution_restrictions, attribution_requirements,
-				date_acquired, category, health_content_review_status, registered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				date_acquired, category, tokenizer_category, health_content_review_status, registered_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
 				self.tenant_id, source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
 				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip(),
 				license_version.strip(), None if commercial_ml_training_permission is None else int(commercial_ml_training_permission),
 				None if ai_training_permission is None else int(ai_training_permission), acquisition_method.strip(),
 				source_type, public_domain_jurisdiction.strip(), public_domain_verification.strip(),
 				modification_restrictions.strip(), redistribution_restrictions.strip(),
-				attribution_requirements.strip(), date_acquired, category, health_content_review_status,
+				attribution_requirements.strip(), date_acquired, category, tokenizer_category, health_content_review_status,
 				datetime.now(timezone.utc).isoformat(),
 			))
 		return source_id
@@ -314,7 +324,7 @@ class DatasetRegistry:
 				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
-				s.category, s.health_content_review_status
+				s.category, s.tokenizer_category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.document_id = ? AND d.tenant_id = ?""",
 				(document_id, self.tenant_id)).fetchone()
@@ -328,7 +338,7 @@ class DatasetRegistry:
 				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
-				s.category, s.health_content_review_status
+				s.category, s.tokenizer_category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.tenant_id = ? ORDER BY d.document_id""", (self.tenant_id,)).fetchall()
 			return [dict(row) for row in rows]
@@ -342,7 +352,7 @@ class DatasetRegistry:
 				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
-				s.category, s.health_content_review_status
+				s.category, s.tokenizer_category, s.health_content_review_status
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.tenant_id = ? AND d.approval_status = 'approved'""",
 				(self.tenant_id,)).fetchall()
@@ -370,7 +380,7 @@ class DatasetRegistry:
 			"acquisition_method", "source_type", "public_domain_jurisdiction",
 			"public_domain_verification", "modification_restrictions",
 			"redistribution_restrictions", "attribution_requirements", "date_acquired",
-			"category", "health_content_review_status",
+			"category", "tokenizer_category", "health_content_review_status",
 		)
 		document_fields = (
 			"document_id", "source_id", "document_name", "document_sha256", "metadata_json",
@@ -385,7 +395,7 @@ class DatasetRegistry:
 					s.acquisition_method, s.source_type, s.public_domain_jurisdiction,
 					s.public_domain_verification, s.modification_restrictions,
 					s.redistribution_restrictions, s.attribution_requirements,
-					s.date_acquired, s.category, s.health_content_review_status
+					s.date_acquired, s.category, s.tokenizer_category, s.health_content_review_status
 					FROM documents d JOIN sources s
 					ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 					WHERE d.tenant_id = ? AND d.document_id IN ({placeholders})""",

@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "status_values": [
+    "Pending review",
+    "Technically verified",
+    "Rights verified",
+    "Approved for commercial tokenizer training",
+    "Rejected",
+    "Requires further investigation"
+  ],
+  "sources": {
+    "medlineplus": {
+      "source_name": "MedlinePlus English health-topic summaries",
+      "publisher_or_rightsholder": "U.S. National Library of Medicine; summary content identified as U.S. federal public domain",
+      "source_url": "https://medlineplus.gov/xml.html",
+      "exact_license_name_and_version": "Public domain under U.S. law; health-topic summaries only",
+      "license_evidence": [
+        "https://medlineplus.gov/about/using/usingcontent/"
+      ],
+      "commercial_machine_learning_training": "Permitted on the stated U.S. public-domain basis; other jurisdictions and third-party material require further review",
+      "attribution_obligations": "Use 'Courtesy of MedlinePlus from the National Library of Medicine' or 'Source: MedlinePlus, National Library of Medicine'; do not imply NLM endorsement",
+      "share_alike_obligations": "None stated for eligible public-domain summaries",
+      "third_party_material_exclusions": "Exclude copyrighted A.D.A.M. content, drug monographs, protected imagery, and any embedded third-party material",
+      "geographic_or_other_restrictions": "Public-domain statement is under U.S. law; rights in other target jurisdictions are unresolved",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "The candidate field is limited to health-topic summaries, but jurisdictional, per-record third-party, and flagged-content review remains."
+    },
+    "mesh_2026": {
+      "source_name": "NLM Medical Subject Headings 2026 descriptor data",
+      "publisher_or_rightsholder": "U.S. National Library of Medicine; contributor-level rights not individually established",
+      "source_url": "https://www.nlm.nih.gov/databases/download/mesh.html",
+      "exact_license_name_and_version": "NLM Terms and Conditions for data downloads; MeSH 2026",
+      "license_evidence": [
+        "https://www.nlm.nih.gov/databases/download/terms_and_conditions.html"
+      ],
+      "commercial_machine_learning_training": "Unresolved; no comprehensive commercial training or derivative-work grant identified",
+      "attribution_obligations": "Conspicuously state 'Courtesy of the U.S. National Library of Medicine'; do not imply endorsement; disclose stale data if redistributed",
+      "share_alike_obligations": "No share-alike term identified; derivative database and redistribution rights remain unresolved",
+      "third_party_material_exclusions": "Contributor-level provenance and any third-party terminology rights have not been independently cleared",
+      "geographic_or_other_restrictions": "NLM terms apply; territorial scope of training and derivative-use rights requires legal review",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "Attribution and no-fee terms are verified, but do not establish comprehensive commercial training permission."
+    },
+    "pmc": {
+      "source_name": "PubMed Central article-level Open Access records",
+      "publisher_or_rightsholder": "Article-specific; use article copyright/licensor statement",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/tools/oai/",
+      "exact_license_name_and_version": "Article-specific CC BY 4.0 or CC BY 2.0 for individually recorded pilot articles",
+      "license_evidence": [
+        "Article-level JATS license references recorded in acquisition and document review reports",
+        "https://pmc.ncbi.nlm.nih.gov/tools/oai/",
+        "https://creativecommons.org/licenses/by/4.0/",
+        "https://creativecommons.org/licenses/by/2.0/"
+      ],
+      "commercial_machine_learning_training": "The cited CC BY versions permit commercial sharing/adaptation subject to terms; per-article authority and excluded material still require review",
+      "attribution_obligations": "Credit authors and source, link exact license, indicate extraction/adaptation changes, and do not imply endorsement",
+      "share_alike_obligations": "None for CC BY 2.0 or CC BY 4.0",
+      "third_party_material_exclusions": "Article licenses may not cover third-party figures, tables, quotations, or other separately credited content",
+      "geographic_or_other_restrictions": "Privacy, publicity, moral rights, and licensor authority may impose additional restrictions",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "License and technical provenance are article-specific; third-party and other rights are not yet cleared."
+    },
+    "google_fleurs_en": {
+      "source_name": "Google FLEURS English en_us train transcript subset",
+      "publisher_or_rightsholder": "Dataset-card attribution; underlying contributor rights not independently established",
+      "source_url": "https://huggingface.co/datasets/google/fleurs",
+      "exact_license_name_and_version": "CC BY 4.0 as declared by the pinned dataset card",
+      "license_evidence": [
+        "https://huggingface.co/datasets/google/fleurs/blob/70bb2e84b976b7e960aa89f1c648e09c59f894dd/README.md",
+        "https://creativecommons.org/licenses/by/4.0/"
+      ],
+      "commercial_machine_learning_training": "Permitted under CC BY 4.0 if the license validly covers the selected material; record-level rights remain to be verified",
+      "attribution_obligations": "Provide appropriate credit, link the license, indicate modifications, and do not imply endorsement",
+      "share_alike_obligations": "None",
+      "third_party_material_exclusions": "Underlying utterance contributors and privacy/publicity rights have not been independently verified",
+      "geographic_or_other_restrictions": "Dataset-card declaration is not a legal determination for every underlying record",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "Pinned dataset metadata and screening are recorded, but contributor-level rights and suitability require independent review."
+    },
+    "mentalchat16k": {
+      "source_name": "MentalChat16K candidate records",
+      "publisher_or_rightsholder": "Upstream rights holders not established for all records",
+      "source_url": "https://github.com/PennShenLab/MentalChat16K",
+      "exact_license_name_and_version": "Not conclusively established for all candidate records",
+      "license_evidence": [
+        "https://github.com/PennShenLab/MentalChat16K"
+      ],
+      "commercial_machine_learning_training": "Unknown; no commercial training permission established",
+      "attribution_obligations": "Unknown pending upstream rights review",
+      "share_alike_obligations": "Unknown",
+      "third_party_material_exclusions": "Sensitive personal narratives, minors, private disclosures, and any unlicensed upstream material require exclusion or separate review",
+      "geographic_or_other_restrictions": "Privacy, consent, sensitive-data, and jurisdictional requirements unresolved",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "Specialized health-related material has unresolved rights, privacy, consent, and suitability."
+    },
+    "kaggle_mental_health": {
+      "source_name": "Kaggle Mental Health mixed-lineage candidate records",
+      "publisher_or_rightsholder": "Record- and component-specific upstream owners not established",
+      "source_url": "https://www.kaggle.com/datasets/nguyenletruongthien/mental-health",
+      "exact_license_name_and_version": "Not conclusively established for every archive component and record",
+      "license_evidence": [
+        "https://www.kaggle.com/datasets/nguyenletruongthien/mental-health"
+      ],
+      "commercial_machine_learning_training": "Unknown; no comprehensive permission established",
+      "attribution_obligations": "Unknown pending component-level upstream review",
+      "share_alike_obligations": "Unknown",
+      "third_party_material_exclusions": "Reddit-derived records are excluded from this objective; duplicate representations are not separate sources; sensitive personal material requires review",
+      "geographic_or_other_restrictions": "Mixed lineage, privacy, consent, terms-of-service, and jurisdictional requirements unresolved",
+      "rights_review_date": "2026-11-10",
+      "reviewer": null,
+      "review_status": "Requires further investigation",
+      "approval_status": "Pending review",
+      "reason": "The aggregate dataset label cannot clear heterogeneous upstream sources, private/sensitive content, or excluded Reddit-derived material."
+    }
+  }
+}

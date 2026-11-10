@@ -8,7 +8,13 @@ from .cleaning import (
 					   sensitive_data_findings,
 )
 from .preparation import load_prepared_split, prepare_corpus, verify_prepared_dataset
-from .registry import APPROVAL_STATUSES, CATEGORIES, SOURCE_TYPES, DatasetRegistry
+from .registry import (
+	APPROVAL_STATUSES,
+	CATEGORIES,
+	SOURCE_TYPES,
+	TOKENIZER_CATEGORIES,
+	DatasetRegistry,
+)
 from .specialized import (
 	discover_specialized_datasets,
 	load_approved_specialized_records,
@@ -17,7 +23,8 @@ from .specialized import (
 from .splitting import split_document_groups
 
 __all__ = [
-	"APPROVAL_STATUSES", "CATEGORIES", "SOURCE_TYPES", "DatasetRegistry", "clean_text",
+	"APPROVAL_STATUSES", "CATEGORIES", "SOURCE_TYPES", "TOKENIZER_CATEGORIES",
+	"DatasetRegistry", "clean_text",
 	"discover_specialized_datasets", "identify_language", "load_approved_specialized_records",
 	"load_prepared_split", "near_duplicate_pairs",
 	"prepare_specialized_datasets",

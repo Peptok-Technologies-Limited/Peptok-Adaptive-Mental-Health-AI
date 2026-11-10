@@ -22,7 +22,7 @@
       "id": "assessment_measurement",
       "name": "Assessment and Measurement Knowledge",
       "description": "Screening instruments, wellbeing indicators, measurement methodology, and longitudinal interpretation.",
-      "domain_ids": ["mental_health_assessment_screening", "mental_health_research_evidence"]
+      "domain_ids": ["mental_health_assessment_screening"]
     },
     {
       "id": "safety_crisis",
@@ -33,8 +33,8 @@
     {
       "id": "cultural_contextual",
       "name": "Cultural and Contextual Knowledge",
-      "description": "Cross-domain cultural, linguistic, developmental, regional, and socioeconomic context.",
-      "domain_ids": ["psychology", "clinical_mental_health", "psychotherapy_counselling", "trauma_recovery", "relationships_social_psychology", "mental_health_assessment_screening", "crisis_intervention_suicide_prevention", "mental_health_research_evidence"]
+      "description": "Cross-cutting cultural, linguistic, developmental, regional, and socioeconomic context for every knowledge domain; contextual metadata does not duplicate knowledge records.",
+      "domain_ids": ["psychology", "psychiatry", "clinical_mental_health", "psychopathology", "neuroscience", "psychotherapy_counselling", "trauma_recovery", "addiction_behavioural_dependencies", "emotional_intelligence", "stress_anxiety_management", "positive_psychology", "human_behaviour_behavioural_science", "sleep_physical_wellbeing", "relationships_social_psychology", "personal_development_resilience", "mental_health_assessment_screening", "crisis_intervention_suicide_prevention", "mental_health_ethics_professional_practice", "psychiatric_mental_health_treatments", "mental_health_research_evidence"]
     }
   ]
 }
