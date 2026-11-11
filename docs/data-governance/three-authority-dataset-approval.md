@@ -1,0 +1,133 @@
+# Three-authority dataset approval governance
+
+## Authority
+
+PAMHA dataset approval is an internal company governance responsibility
+exercised separately by:
+
+1. The Data Compliance Officer, for provenance, ownership, licence and
+   permissions, privacy/data protection, and restrictions by activity.
+2. The Approved Mental Health Professional, for clinical relevance, accuracy,
+   safety, quality, and required annotation, filtering, or exclusion.
+3. The Chief Executive Officer (CEO), for strategic suitability, acquisition
+   and development authorization, and the final executive decision.
+
+Copilot and other software may assist with implementation or assessment
+materials, but have no approval or rejection authority. Registry identities
+are recorded as supplied; the CLI does not authenticate officers. Restrict
+registry access to authorized operators and retain the original decision
+records.
+
+These are internal decisions only. They do not create licences, grant
+third-party rights, satisfy contract terms, override applicable law, or amount
+to legal clearance. Where an actual restriction applies, record it as
+`RESTRICTED_BY_LAW_OR_LICENCE` for the affected use and present available
+options to the responsible officers. A missing licence attachment or
+unresolved assessment is not proof that use is prohibited and does not by
+itself reject a dataset. An external legal opinion is not mandatory for every
+dataset.
+
+## Use-specific workflow
+
+Record one decision for a source, an exact set of registered documents, one
+purpose, and one authority. Supported purposes are `internal_research`,
+`tokenizer_fitting`, `foundation_model_pretraining`, and
+`supervised_finetuning`, plus `commercial_deployment`; approval of one does
+not authorize another. Internal research is limited to human review and
+analysis and does not authorize model or tokenizer training; its decisions
+must be conditional and state the human-only scope explicitly.
+
+Each decision records the officer role, identity, date, decision, rationale,
+conditions, optional evidence references, and optional expiry. A conditional
+approval must identify its conditions. Evidence references are helpful but
+not mandatory, and the workflow does not require an uploaded licence document,
+external legal opinion, or fabricated clearance.
+
+The current status is derived from the latest unexpired decisions for each
+authority, document, and purpose:
+
+| Status | Meaning |
+|---|---|
+| `PENDING_COMPLIANCE_REVIEW` | No current Data Compliance Officer decision |
+| `PENDING_CLINICAL_REVIEW` | Compliance decision exists; no current Approved Mental Health Professional decision |
+| `PENDING_CEO_APPROVAL` | Compliance and clinical decisions exist; no current CEO decision |
+| `APPROVED_FOR_TRAINING` | All three authorities approved this specific purpose |
+| `APPROVED_WITH_CONDITIONS` | All three authorities approved this purpose with conditions, or training is scoped by a recorded commercial-use restriction |
+| `DEFERRED` | An authority deferred its decision |
+| `REJECTED` | An authority rejected this purpose |
+| `RESTRICTED_BY_LAW_OR_LICENCE` | An authority recorded a restriction, or source metadata records an explicit prohibition |
+
+The three approvals must all be present for a training use. Re-recording an
+authority decision appends a new history entry and supersedes only that
+authority's current decision for the selected documents and purpose. Pending,
+deferred, rejected, and restricted records are never silently promoted.
+
+An explicit `false` commercial-training permission is recorded as a scope
+restriction: it does not automatically veto a specifically approved
+non-commercial tokenizer, pretraining, or fine-tuning activity, and any such
+approval is reported as conditional. It does restrict
+`commercial_deployment`; a training approval never authorizes that purpose.
+An explicit `false` AI-training permission blocks model/tokenizer training;
+it does not by itself decide whether human-only internal research is
+permitted. The Data Compliance Officer must assess the actual terms and define
+any allowed scope; these distinctions do not override a broader restriction
+in a licence, contract, or law. Unknown permission, an absent licence
+document, or a missing jurisdictional note is presented for assessment and is
+not silently treated as `false`. Privacy screening, provenance checks,
+checksum verification, extraction integrity, and purpose-specific safety
+controls remain in force.
+
+## Recording decisions
+
+Register the source and documents using `prepare_corpus.py init`,
+`register-source`, and `register-document`. If terms are unknown, omit
+`license_name`/`license_version` or record them as `"unknown"`; permission
+fields may be `null`. Preserve what is known and make outstanding questions
+visible to the officer rather than inventing answers.
+
+Create `document-ids.json` containing only the exact registered document IDs.
+Record each officer's decision separately:
+
+```powershell
+python prepare_corpus.py record-authority-decision `
+  --registry data/private/registry.sqlite --tenant-id local `
+  --source-id SOURCE_ID --document-ids-json data/private/document-ids.json `
+  --purpose tokenizer_fitting `
+  --authority-role "Data Compliance Officer" `
+  --decision APPROVED_WITH_CONDITIONS `
+  --identity "Officer identity" --decided-at 2026-11-11 `
+  --rationale "Assessment and remaining considerations." `
+  --conditions-json data/private/conditions.json
+```
+
+Use the corresponding role values `Approved Mental Health Professional` and
+`Chief Executive Officer` for their separate records. `conditions.json` is a
+JSON array of clear conditions; omit it for unconditional decisions. Optional
+evidence references can be passed as a JSON string array using
+`--evidence-references-json`. A SHA-256 checksum or external legal opinion is
+not a mandatory prerequisite for recording an internal decision.
+
+Inspect the latest status and full append-only history with:
+
+```powershell
+python prepare_corpus.py show-approval-status `
+  --registry data/private/registry.sqlite --tenant-id local `
+  --document-id DOCUMENT_ID --purpose tokenizer_fitting
+
+python prepare_corpus.py show-authority-decisions `
+  --registry data/private/registry.sqlite --tenant-id local `
+  --source-id SOURCE_ID --document-id DOCUMENT_ID --purpose tokenizer_fitting
+```
+
+Corpus preparation and tokenizer experiments use the `tokenizer_fitting`
+status. Foundation model training separately requires
+`foundation_model_pretraining` approvals for every accepted source document;
+specialized-data loading uses `supervised_finetuning`. Each activity requires
+all three approvals for that exact purpose. Training records and rechecks its
+own approval snapshot, so tokenizer-fitting approval does not authorize
+foundation pretraining. Historical document reviews and earlier management
+decisions remain in their original tables and do not satisfy the new workflow.
+Existing pending records remain pending until the three officers make and
+record their own decisions. Legacy evidence references remain historical:
+missing attachment files neither authorize a use nor block a new authority
+assessment.

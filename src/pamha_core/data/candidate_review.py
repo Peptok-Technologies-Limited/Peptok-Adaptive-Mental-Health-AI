@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .acquisition import (
-	ALLOWED_PMC_LICENSES,
 	AcquisitionError,
 	_pmc_article_from_oai,
 	_pmc_attribution,
@@ -493,10 +492,6 @@ def review_pmc_candidates(manifest_path: Path, report_path: Path) -> dict[str, A
 			language = "inconclusive"
 			language_errors += 1
 		language_counts[language] += 1
-		license_ok = (
-			len(source_metadata["license_classes"]) == 1
-			and source_metadata["license_classes"][0] in ALLOWED_PMC_LICENSES
-		)
 		checks = {
 			"raw_sha256_matches_manifest": sha256_file(raw_path) == record.get("sha256"),
 			"pmcid_matches_raw_and_extraction": (
@@ -546,7 +541,7 @@ def review_pmc_candidates(manifest_path: Path, report_path: Path) -> dict[str, A
 			"article_type": source_metadata["article_type"],
 			"license_classes": source_metadata["license_classes"],
 			"license_references": source_metadata["license_references"],
-			"commercial_reuse_in_license": license_ok,
+			"license_use_assessment": "pending_data_compliance_officer_review",
 			"training_approval_status": "pending",
 			"training_eligible": False,
 			"source_url": extracted.get("source_url"),

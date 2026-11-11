@@ -11,7 +11,7 @@ The corpus workflow already lives in `src/pamha_core/data/`:
 - `cli.py`, `prepare_corpus.py`, `train.py`, and `docs/corpus-preparation.md` expose and describe the existing governed workflow. Training already accepts a verified prepared dataset rather than raw files.
 - `tests/test_corpus_registry.py`, `tests/test_data.py`, and `tests/test_prepared_dataset.py` cover registry approval, screening helpers, tenant separation, and prepared-data integrity.
 
-The existing implementation is local-only, stores originals at their registered paths, never downloads unapproved datasets, and requires a human review with evidence before preparation. These components are retained rather than replaced.
+The existing implementation is local-only and stores originals at their registered paths. Source acquisition and training eligibility remain separate. Training preparation requires all three current authority decisions for the exact document set and `tokenizer_fitting` purpose; uploaded evidence documents are optional and legacy Founder/document reviews remain historical.
 
 ## Gaps addressed
 
@@ -23,7 +23,7 @@ The existing implementation is local-only, stores originals at their registered 
 
 ## Implementation plan
 
-1. Extend the existing registry with migration-safe provenance fields and strict approval gates. Keep all approval decisions human-reviewed, evidence-backed, and fail-closed.
+1. Extend the existing registry with migration-safe provenance fields and separate use-specific decisions from the Data Compliance Officer, Approved Mental Health Professional, and CEO. Missing attachments or unresolved questions are not automatic rejection; actual restrictions remain in force.
 2. Add machine-readable source/document metadata schemas and the two missing collection categories.
 3. Add deterministic category composition limits and optional direct-PII redaction while keeping quarantine as the default; continue quarantining sensitive narratives and possible minors' personal context.
 4. Add synthetic end-to-end and negative tests for the legal gates, composition, redaction, provenance, report, and versioned outputs.
@@ -33,4 +33,4 @@ Public accessibility, a licence label, or a software approval flag will not be t
 
 ## Delivered state
 
-The plan above is implemented in the existing data pipeline. Prepared manifests use schema v5, binding accepted source documents to a checksum-protected snapshot of current approval state, using registered split-group identifiers, and storing the held-out test split under AES-256-GCM encryption. Set `PAMHA_TEST_SET_KEY` and `PAMHA_TEST_SET_KEY_ID` from an external secret store to prepare a release; keep the key unavailable to training operators and provide it only to authorized evaluation. Verification rechecks approval expiry, revocation, source permissions, review history, and local evidence hashes before training. Use `--compare-dataset` for cross-corpus duplicate screening. Older manifests must be reassessed and regenerated. Category limits are deterministic and recorded in the manifest. PII redaction is opt-in; quarantine remains the default. End-to-end tests use synthetic text and test-only evidence, and the [sample report](examples/corpus-ingestion-report-synthetic.json) is not evidence that any real corpus has been ingested or cleared.
+The plan above is implemented in the existing data pipeline. Prepared manifests use schema v6 and bind accepted documents to a checksum-protected snapshot of current three-authority decisions, the exact use, and registered split-group identifiers. The held-out test split remains protected by AES-256-GCM. Set `PAMHA_TEST_SET_KEY` and `PAMHA_TEST_SET_KEY_ID` from an external secret store to prepare a release; keep the key unavailable to training operators and provide it only to authorized evaluation. Verification checks current authority decisions and explicit source restrictions; it does not require uploaded approval documents. Legacy review rows and prior manifests remain unchanged, but legacy approvals do not satisfy the current training gate. Use `--compare-dataset` for cross-corpus duplicate screening. Category limits are deterministic and recorded in the manifest. PII redaction is opt-in; quarantine remains the default. End-to-end tests use synthetic text, and the [sample report](examples/corpus-ingestion-report-synthetic.json) is not evidence that any real corpus has been ingested or approved.

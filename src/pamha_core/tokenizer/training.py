@@ -76,8 +76,19 @@ def _load_split_records(
 			text = record.get("text")
 			if not isinstance(text, str) or not text.strip():
 				raise ValueError(f"Invalid {split_name} text at line {line_number}")
-			if record.get("approval_status") != "approved":
+			if record.get("approval_status") not in (
+				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+			):
 				raise ValueError(f"Non-approved document found in {split_name} split at line {line_number}")
+			approvals = record.get("authority_approvals")
+			if not isinstance(approvals, list) or {
+				item.get("authority_role") for item in approvals if isinstance(item, dict)
+			} != {
+				"Data Compliance Officer",
+				"Approved Mental Health Professional",
+				"Chief Executive Officer",
+			}:
+				raise ValueError(f"Missing three-authority approval in {split_name} split at line {line_number}")
 			if record.get("assigned_split") != split_name:
 				raise ValueError(f"Record has an invalid split assignment at line {line_number}")
 			records.append(record)
@@ -443,10 +454,14 @@ def train_tokenizer_experiments(
 		raise ValueError("Selected tokenizer algorithm and vocabulary size must be included in the experiment grid")
 	if not 0 < character_coverage <= 1:
 		raise ValueError("character_coverage must be in (0, 1]")
-	from ..data.preparation import verify_prepared_dataset
+	from ..data.preparation import verify_prepared_approvals, verify_prepared_dataset
 
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
+	tokenizer_approval_snapshot = verify_prepared_approvals(
+		dataset_manifest, purpose="tokenizer_fitting")
+	if tokenizer_approval_snapshot is None:
+		raise RuntimeError("Tokenizer-fitting approval snapshot was not created")
 	training_records, training_corpus_sha256 = _load_split_records(
 		dataset_dir, dataset_manifest, "train")
 	validation_records, validation_corpus_sha256 = _load_split_records(
@@ -490,6 +505,11 @@ def train_tokenizer_experiments(
 		candidate_paths = {}
 		for algorithm in algorithms:
 			for vocab_size in vocab_sizes:
+				verify_prepared_approvals(
+					dataset_manifest,
+					purpose="tokenizer_fitting",
+					purpose_snapshot=tokenizer_approval_snapshot,
+				)
 				candidate_id = f"{algorithm}-vocab-{vocab_size}"
 				candidate_path = staging / "candidates" / candidate_id
 				result = _write_candidate(
@@ -510,6 +530,7 @@ def train_tokenizer_experiments(
 			"schema_version": 1,
 			"dataset_version": dataset_manifest["dataset_version"],
 			"dataset_identity": dataset_manifest["dataset_identity"],
+			"tokenizer_approval_snapshot": tokenizer_approval_snapshot,
 			"training_corpus_sha256": training_corpus_sha256,
 			"training_sample_sha256": training_sample_sha256,
 			"evaluation_split": "validation.jsonl",
@@ -540,6 +561,11 @@ def train_tokenizer_experiments(
 		}
 		(staging / "evaluation_report.json").write_text(
 			json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+		verify_prepared_approvals(
+			dataset_manifest,
+			purpose="tokenizer_fitting",
+			purpose_snapshot=tokenizer_approval_snapshot,
+		)
 		os.replace(staging, output_dir)
 		return output_dir / "selected"
 	except Exception:

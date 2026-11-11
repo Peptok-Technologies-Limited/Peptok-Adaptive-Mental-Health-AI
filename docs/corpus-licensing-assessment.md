@@ -130,6 +130,14 @@ restrictions, review date, reviewer, status, and reason for each source.
 Source-level status does not automatically flow into an approval for every
 document.
 
+The prior Founder-only workflow described in the 2026-11-10 assessment is
+superseded. Current internal decisions are recorded separately by the Data
+Compliance Officer, Approved Mental Health Professional, and CEO for each
+specific use. The governance workflow does not grant third-party rights or
+waive applicable law or contractual limits; missing evidence is an unresolved
+assessment for the responsible officer, not proof of prohibition. See the
+[current three-authority workflow](./data-governance/three-authority-dataset-approval.md).
+
 The corpus inventory also writes `document-rights-register.jsonl` beside its
 JSON report. Each candidate record includes its source/document identifier,
 text hashes, applicable license evidence, attribution, language result,
@@ -147,3 +155,25 @@ verified, Approved for commercial tokenizer training, Rejected, and Requires
 further investigation. Technical verification concerns integrity and
 provenance only. No entry currently has status Approved for commercial
 tokenizer training.
+
+## Preserved source documents
+
+The source-specific preserved-document inventory is
+[`source-register.json`](./data-governance/licenses/source-register.json).
+It records retrieval URLs, source revisions, retrieval status, and SHA-256
+hashes for the publisher license files, dataset cards, and official NLM,
+MedlinePlus, PMC, and Apache documents under
+[`docs/data-governance/licenses/`](./data-governance/licenses/). The five
+existing PMC article license reviews are preserved separately at
+[`article-license-register.json`](./data-governance/licenses/pmc/article-license-register.json);
+their article-specific terms remain controlling.
+
+The Synthetic Mental Health SFT repository's pinned file listing and direct
+`LICENSE` request did not provide a separate license file; its Apache-2.0
+metadata declaration is recorded as a declaration, not a substitute license.
+The pinned Common Corpus card describes document-level `license` and
+`identifier`/source fields, but its technical-report link is a literal
+`[link]` placeholder and the row-level Parquet data was not acquired for this
+documentation task. Those report and document-level records therefore remain
+outstanding rather than being represented as preserved or cleared. This
+evidence capture does not change any source or document approval status.

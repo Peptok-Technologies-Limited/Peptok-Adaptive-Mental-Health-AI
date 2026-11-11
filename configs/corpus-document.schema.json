@@ -20,8 +20,6 @@
     "commercial_ml_training_permission",
     "ai_training_permission",
     "date_acquired",
-    "public_domain_jurisdiction",
-    "public_domain_verification",
     "modification_restrictions",
     "redistribution_restrictions",
     "attribution_requirements",
@@ -31,11 +29,9 @@
     "processed_sha256",
     "pii_redacted_types",
     "approval_status",
-    "approval_reviewer",
-    "approval_reviewed_at",
-    "approval_evidence_ref",
-    "approval_evidence_sha256",
-    "approval_review_details"
+    "authority_approvals",
+    "approval_conditions",
+    "approval_restrictions"
   ],
   "properties": {
     "document_id": {"type": "string", "minLength": 1},
@@ -55,8 +51,8 @@
     "acquisition_method": {"type": "string", "minLength": 1},
     "license_name": {"type": "string", "minLength": 1},
     "license_version": {"type": "string", "minLength": 1},
-    "commercial_ml_training_permission": {"const": true},
-    "ai_training_permission": {"const": true},
+    "commercial_ml_training_permission": {"type": ["boolean", "null"]},
+    "ai_training_permission": {"type": ["boolean", "null"]},
     "date_acquired": {"type": "string", "format": "date"},
     "public_domain_jurisdiction": {"type": "string"},
     "public_domain_verification": {"type": "string"},
@@ -78,28 +74,43 @@
     "text": {"type": "string", "minLength": 1},
     "processed_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "pii_redacted_types": {"type": "array", "items": {"type": "string"}},
-    "approval_status": {"const": "approved"},
-    "approval_reviewer": {"type": "string", "minLength": 1},
-    "approval_reviewed_at": {"type": "string", "minLength": 1},
-    "approval_expires_at": {"type": ["string", "null"]},
-    "approval_evidence_ref": {"type": "string", "minLength": 1},
-    "approval_evidence_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "approval_review_details": {"type": "object"}
-  },
-  "allOf": [
-    {
-      "if": {"properties": {"source_type": {"const": "public_domain"}}, "required": ["source_type"]},
-      "then": {
+    "approval_status": {
+      "enum": ["APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"]
+    },
+    "authority_approvals": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "authority_role",
+          "decision",
+          "identity",
+          "decided_at",
+          "rationale",
+          "conditions"
+        ],
         "properties": {
-          "public_domain_jurisdiction": {"type": "string", "minLength": 1},
-          "approval_review_details": {
-            "type": "object",
-            "required": ["public_domain_verified", "public_domain_verification_notes"],
-            "properties": {"public_domain_verified": {"const": true}}
-          }
+          "authority_role": {
+            "enum": [
+              "Data Compliance Officer",
+              "Approved Mental Health Professional",
+              "Chief Executive Officer"
+            ]
+          },
+          "decision": {
+            "enum": ["APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"]
+          },
+          "identity": {"type": "string", "minLength": 1},
+          "decided_at": {"type": "string", "format": "date"},
+          "rationale": {"type": "string", "minLength": 1},
+          "conditions": {"type": "array", "items": {"type": "string"}},
+          "evidence_references": {"type": "array", "items": {"type": "string"}}
         }
       }
-    }
-  ],
+    },
+    "approval_conditions": {"type": "array", "items": {"type": "string"}},
+    "approval_restrictions": {"type": "array", "items": {"type": "string"}}
+  },
   "additionalProperties": true
 }

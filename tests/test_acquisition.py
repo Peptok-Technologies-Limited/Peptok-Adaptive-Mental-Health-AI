@@ -138,7 +138,7 @@ def _oai_record(license_url: str, license_text: str = "Open access") -> bytes:
 	</OAI-PMH>""".encode()
 
 
-def test_pmc_metadata_only_accepts_cc0_or_cc_by(monkeypatch):
+def test_pmc_metadata_preserves_license_classes_for_authority_review(monkeypatch):
 	response = _oai_record(
 		"https://creativecommons.org/licenses/by/4.0/",
 		"This open access article is licensed under CC BY 4.0.",
@@ -180,7 +180,7 @@ def test_pmc_metadata_only_accepts_cc0_or_cc_by(monkeypatch):
 		else b"",
 	)
 	assert acquisition._pmc_package_metadata("PMC123")["license_classes"] == [
-		"INCOMPATIBLE_OR_UNSUPPORTED_CC"
+		"OTHER_CC_LICENSE_REQUIRES_REVIEW"
 	]
 
 
@@ -230,12 +230,14 @@ def test_pmc_topic_search_writes_incremental_report_and_keeps_all_items_pending(
 
 	def acquire_article(acquisition_manager, pmcid, *, reprocess, verified_metadata):
 		assert acquisition_manager is manager
-		assert pmcid == "PMC123"
+		assert pmcid in {"PMC123", "PMC456"}
 		assert reprocess is False
-		assert verified_metadata["license_classes"] == ["CC BY"]
+		assert verified_metadata["license_classes"] == [
+			"CC BY" if pmcid == "PMC123" else "CC BY-NC"
+		]
 		return {
 			"pmcid": pmcid,
-			"license": "CC BY",
+			"license": verified_metadata["license_classes"][0],
 			"approval_status": "pending",
 			"training_eligible": False,
 		}
@@ -261,9 +263,10 @@ def test_pmc_topic_search_writes_incremental_report_and_keeps_all_items_pending(
 	assert report["target_reached"] is False
 	assert report["stop_reason"] == "configured_candidate_search_exhausted_before_target"
 	assert report["discovered_unique_candidates"] == 2
-	assert report["articles_downloaded_and_extracted"] == 1
-	assert report["articles_rejected_before_full_text_download"] == 1
+	assert report["articles_downloaded_and_extracted"] == 2
+	assert report["articles_rejected_before_full_text_download"] == 0
 	assert report["accepted_articles"][0]["training_eligible"] is False
+	assert {item["pmcid"] for item in report["accepted_articles"]} == {"PMC123", "PMC456"}
 	assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == (
 		"incomplete_candidate_search_exhausted")
 	assert manager._read_manifest()["pmc_discovery_runs"][0]["status"] == (
@@ -504,7 +507,12 @@ def test_pmc_resume_persists_known_continuation_counts_without_filling_legacy_un
 	monkeypatch.setattr(acquisition, "_pmc_package_metadata", package_metadata)
 	monkeypatch.setattr(
 		acquisition, "acquire_pmc",
-		lambda *args, **kwargs: pytest.fail("A noncommercial article must not be downloaded"),
+		lambda _manager, pmcid, *, reprocess, verified_metadata: {
+			"pmcid": pmcid,
+			"license": "CC BY-NC",
+			"approval_status": "pending",
+			"training_eligible": False,
+		},
 	)
 	monkeypatch.setattr(acquisition.time, "sleep", lambda seconds: None)
 
@@ -525,15 +533,14 @@ def test_pmc_resume_persists_known_continuation_counts_without_filling_legacy_un
 	assert result["continuation_counters"] == {
 		"new_unique_candidate_ids_persisted": 1,
 		"metadata_records_inspected": 1,
-		"articles_rejected_before_full_text_download": 1,
-		"verified_extractions_added": 0,
+		"articles_rejected_before_full_text_download": 0,
+		"verified_extractions_added": 1,
 		"download_failures": 0,
 		"extraction_failures": 0,
 		"search_errors": 0,
 		"metadata_or_processing_errors": 0,
 	}
-	assert result["rejected_articles"][0]["reason"].startswith(
-		"license_not_exclusively_cc0_or_cc_by")
+	assert result["accepted_articles"][-1]["license"] == "CC BY-NC"
 
 	def no_repeat_search(query, limit):
 		pytest.fail("The persisted topic search must not be repeated on resume")
@@ -552,6 +559,7 @@ def test_pmc_resume_persists_known_continuation_counts_without_filling_legacy_un
 	assert resumed["continuation_counters"] == result["continuation_counters"]
 	assert resumed["discovered_unique_candidates"] is None
 	assert resumed["articles_rejected_before_full_text_download"] is None
+	assert [item["pmcid"] for item in resumed["accepted_articles"]] == ["PMC123", "PMC456"]
 	assert len(search_calls) == 1
 
 

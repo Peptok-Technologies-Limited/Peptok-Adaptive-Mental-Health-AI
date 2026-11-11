@@ -312,6 +312,10 @@ def train(
 ) -> None:
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
+	training_approval_snapshot = verify_prepared_approvals(
+		dataset_manifest, purpose="foundation_model_pretraining")
+	if training_approval_snapshot is None:
+		raise RuntimeError("Foundation pretraining approval snapshot was not created")
 	prepared_validation_fraction = dataset_manifest["processing_configuration"]["validation_fraction"]
 	if not math.isclose(
 		config.validation_fraction,
@@ -368,6 +372,7 @@ def train(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
+		"training_approval_snapshot": training_approval_snapshot,
 		"config": config.to_dict(),
 		"trainable_parameter_count": config.model.trainable_parameter_count,
 		"actual_parameter_count": actual_parameter_count,
@@ -421,6 +426,8 @@ def train(
 		previous_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 		if previous_manifest.get("identity") != identity:
 			raise ValueError("Training run configuration or dataset identity changed since checkpoint")
+		if previous_manifest.get("training_approval_snapshot") != training_approval_snapshot:
+			raise ValueError("Foundation pretraining approval changed since the checkpoint")
 		recovery_history = previous_manifest.get("recovery_history", [])
 		if not isinstance(recovery_history, list):
 			raise ValueError("Training run manifest recovery history is invalid")
@@ -524,7 +531,11 @@ def train(
 		)
 		if device.type == "cuda":
 			torch.cuda.reset_peak_memory_stats(device)
-		verify_prepared_approvals(dataset_manifest)
+		verify_prepared_approvals(
+			dataset_manifest,
+			purpose="foundation_model_pretraining",
+			purpose_snapshot=training_approval_snapshot,
+		)
 		_save_training_checkpoint(
 			checkpoint_path,
 			model,
@@ -638,7 +649,11 @@ def train(
 				},
 			)
 		if should_validate or step % config.save_every == 0 or step == total_steps:
-			verify_prepared_approvals(dataset_manifest)
+			verify_prepared_approvals(
+				dataset_manifest,
+				purpose="foundation_model_pretraining",
+				purpose_snapshot=training_approval_snapshot,
+			)
 			_save_training_checkpoint(
 				checkpoint_path,
 				model,

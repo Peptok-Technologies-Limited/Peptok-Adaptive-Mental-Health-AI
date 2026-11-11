@@ -7,8 +7,6 @@
     "dataset_name",
     "original_source",
     "publisher",
-    "license_name",
-    "license_version",
     "commercial_ml_training_permission",
     "ai_training_permission",
     "acquisition_method",
@@ -72,17 +70,5 @@
       "enum": ["pending", "approved", "restricted", "not_applicable"]
     }
   },
-  "allOf": [
-    {
-      "if": {"properties": {"source_type": {"const": "public_domain"}}, "required": ["source_type"]},
-      "then": {
-        "required": ["public_domain_jurisdiction", "public_domain_verification"],
-        "properties": {
-          "public_domain_jurisdiction": {"type": "string", "minLength": 1},
-          "public_domain_verification": {"type": "string", "minLength": 1}
-        }
-      }
-    }
-  ],
   "additionalProperties": false
 }

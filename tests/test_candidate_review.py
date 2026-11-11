@@ -166,6 +166,7 @@ def test_pmc_review_verifies_raw_extract_license_and_attribution(tmp_path):
 	assert report["summary"]["extracted_documents"] == 1
 	assert report["summary"]["training_eligible_documents"] == 0
 	assert report["summary"]["specialist_term_counts"]["anxiety"]["documents"] == 1
+	assert document["license_use_assessment"] == "pending_data_compliance_officer_review"
 
 
 def test_candidate_text_extracts_nested_dialogue_content_not_metadata():

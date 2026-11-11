@@ -67,7 +67,9 @@ def balance_training_records(
 			raise ValueError(f"Training record {index} has no stable document_id")
 		if not isinstance(text, str) or not text.strip():
 			raise ValueError(f"Training record {index} has no text")
-		if record.get("approval_status") != "approved" or record.get("assigned_split") != "train":
+		if record.get("approval_status") not in (
+			"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+		) or record.get("assigned_split") != "train":
 			raise ValueError(f"Training record {index} is not approved for the training split")
 		token_count = reference_token_count(text)
 		if token_count == 0:

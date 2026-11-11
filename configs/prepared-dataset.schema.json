@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:pamha:schemas:prepared-dataset:v5",
+  "$id": "urn:pamha:schemas:prepared-dataset:v6",
   "title": "PAMHA-Core Prepared Dataset Manifest",
   "type": "object",
   "required": [
@@ -25,7 +25,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 5
+      "const": 6
     },
     "tenant_scope": {
       "type": "string",
@@ -170,26 +170,54 @@
           },
           "approval_status": {
             "enum": [
-              "pending",
-              "approved",
-              "rejected",
-              "restricted",
-              "expired",
-              "reassessment_required"
+              "PENDING_COMPLIANCE_REVIEW",
+              "PENDING_CLINICAL_REVIEW",
+              "PENDING_CEO_APPROVAL",
+              "APPROVED_FOR_TRAINING",
+              "APPROVED_WITH_CONDITIONS",
+              "DEFERRED",
+              "REJECTED",
+              "RESTRICTED_BY_LAW_OR_LICENCE"
             ]
           },
-          "approval_evidence_ref": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "authority_approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "authority_role",
+                "decision",
+                "identity",
+                "decided_at",
+                "rationale",
+                "conditions"
+              ],
+              "properties": {
+                "authority_role": {
+                  "enum": [
+                    "Data Compliance Officer",
+                    "Approved Mental Health Professional",
+                    "Chief Executive Officer"
+                  ]
+                },
+                "decision": {
+                  "enum": [
+                    "APPROVED_FOR_TRAINING",
+                    "APPROVED_WITH_CONDITIONS",
+                    "DEFERRED",
+                    "REJECTED",
+                    "RESTRICTED_BY_LAW_OR_LICENCE"
+                  ]
+                },
+                "identity": {"type": "string", "minLength": 1},
+                "decided_at": {"type": "string", "format": "date"},
+                "rationale": {"type": "string", "minLength": 1},
+                "conditions": {"type": "array", "items": {"type": "string"}}
+              }
+            }
           },
-          "approval_evidence_sha256": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
+          "approval_conditions": {"type": "array", "items": {"type": "string"}},
+          "approval_restrictions": {"type": "array", "items": {"type": "string"}},
           "assigned_split": {
             "enum": [
               "train",
@@ -206,12 +234,13 @@
         "schema_version",
         "registry_path",
         "tenant_id",
+        "purpose",
         "documents",
         "snapshot_sha256"
       ],
       "properties": {
         "schema_version": {
-          "const": 1
+          "const": 2
         },
         "registry_path": {
           "type": "string",
@@ -220,6 +249,9 @@
         "tenant_id": {
           "type": "string",
           "minLength": 1
+        },
+        "purpose": {
+          "enum": ["internal_research", "tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning"]
         },
         "documents": {
           "type": "object",

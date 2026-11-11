@@ -1,0 +1,616 @@
+{
+  "schema_version": 1,
+  "report_type": "pmc_document_level_integrity_and_quality_review",
+  "generated_at": "2026-11-10T13:48:35.089545+00:00",
+  "source_manifest": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\acquisition-manifest.json",
+  "summary": {
+    "source_documents": 5,
+    "extracted_documents": 5,
+    "extraction_failures": 0,
+    "unique_documents_after_exact_normalized_deduplication": 5,
+    "exact_duplicate_documents": 0,
+    "exact_duplicate_rate": 0.0,
+    "near_duplicate_documents_at_jaccard_0_90": 0,
+    "language_distribution": {
+      "en": 5
+    },
+    "language_detector_errors": 0,
+    "total_characters": 147239,
+    "total_words": 21762,
+    "average_characters_per_document": 29447.8,
+    "average_words_per_document": 4352.4,
+    "estimated_tokens_characters_divided_by_four": 36810,
+    "token_estimate_method": "rough characters/4 heuristic; not tokenizer-measured",
+    "training_eligible_documents": 0,
+    "specialist_term_counts": {
+      "anxiety": {
+        "occurrences": 212,
+        "documents": 3
+      },
+      "depression": {
+        "occurrences": 48,
+        "documents": 4
+      },
+      "depressive disorder": {
+        "occurrences": 7,
+        "documents": 1
+      },
+      "psychiatry": {
+        "occurrences": 86,
+        "documents": 2
+      },
+      "psychiatric": {
+        "occurrences": 11,
+        "documents": 3
+      },
+      "psychology": {
+        "occurrences": 6,
+        "documents": 2
+      },
+      "psychological": {
+        "occurrences": 36,
+        "documents": 2
+      },
+      "psychotherapy": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "cognitive behavioral therapy": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "cognitive behavioural therapy": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "trauma": {
+        "occurrences": 1,
+        "documents": 1
+      },
+      "post-traumatic stress disorder": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "ptsd": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "emotion regulation": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "mood disorder": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "bipolar": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "schizophrenia": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "suicide": {
+        "occurrences": 3,
+        "documents": 1
+      },
+      "adhd": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "autism": {
+        "occurrences": 1,
+        "documents": 1
+      },
+      "sleep disorder": {
+        "occurrences": 0,
+        "documents": 0
+      }
+    },
+    "biomedical_term_counts": {
+      "clinical": {
+        "occurrences": 95,
+        "documents": 5
+      },
+      "diagnosis": {
+        "occurrences": 6,
+        "documents": 2
+      },
+      "diagnostic": {
+        "occurrences": 8,
+        "documents": 2
+      },
+      "treatment": {
+        "occurrences": 30,
+        "documents": 5
+      },
+      "patient": {
+        "occurrences": 29,
+        "documents": 3
+      },
+      "symptom": {
+        "occurrences": 10,
+        "documents": 3
+      },
+      "disorder": {
+        "occurrences": 108,
+        "documents": 2
+      },
+      "medication": {
+        "occurrences": 4,
+        "documents": 2
+      },
+      "neuroscience": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "neurodevelopmental": {
+        "occurrences": 0,
+        "documents": 0
+      },
+      "hormone": {
+        "occurrences": 17,
+        "documents": 1
+      },
+      "thyroid": {
+        "occurrences": 50,
+        "documents": 1
+      },
+      "clinical outcome": {
+        "occurrences": 5,
+        "documents": 1
+      },
+      "psychometric": {
+        "occurrences": 17,
+        "documents": 2
+      },
+      "prevalence": {
+        "occurrences": 5,
+        "documents": 2
+      },
+      "intervention": {
+        "occurrences": 11,
+        "documents": 2
+      }
+    },
+    "subject_document_counts": {
+      "addiction": 2,
+      "anxiety": 3,
+      "child_adolescent": 3,
+      "clinical_psychology": 2,
+      "depression": 4,
+      "neuroscience_biomedicine": 1,
+      "psychiatry": 3,
+      "therapy": 5,
+      "trauma_ptsd": 3
+    },
+    "documents_with_extraction_artifact_matches": 0,
+    "documents_with_pii_pattern_findings": 0,
+    "documents_with_metadata_markers": 3,
+    "total_metadata_marker_matches": 5,
+    "all_documents_pending_approval": true
+  },
+  "documents": [
+    {
+      "pmcid": "PMC5756279",
+      "title": "The Psychological Assessment of Clerics",
+      "doi": "10.1007/s11089-017-0784-y",
+      "authors": [
+        "Alexander Jack",
+        "Daniel T. Wilcox"
+      ],
+      "language": "en",
+      "article_type": "research-article",
+      "license_classes": [
+        "CC BY"
+      ],
+      "license_references": [
+        "http://creativecommons.org/licenses/by/4.0",
+        "https://creativecommons.org/licenses/by/4.0"
+      ],
+      "commercial_reuse_in_license": true,
+      "training_approval_status": "pending",
+      "training_eligible": false,
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5756279/",
+      "attribution": "Alexander Jack; Daniel T. Wilcox. The Psychological Assessment of Clerics. DOI: 10.1007/s11089-017-0784-y. CC BY: http://creativecommons.org/licenses/by/4.0. Adapted: abstract/body text extracted; non-prose XML elements excluded and whitespace normalized. Source: https://pmc.ncbi.nlm.nih.gov/articles/PMC5756279/",
+      "raw_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\raw\\pmc\\PMC5756279.xml",
+      "raw_bytes": 64410,
+      "raw_sha256": "7319b327a5b022d92be4ce118c09c94b35b890c2a45e1546587c0b9025359b6a",
+      "extracted_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\extracted\\pmc\\PMC5756279.json",
+      "extracted_bytes": 29917,
+      "extraction_load_error": null,
+      "character_count": 28684,
+      "word_count": 4166,
+      "estimated_tokens_characters_divided_by_four": 7171,
+      "subject_tags": [
+        "clinical_psychology",
+        "depression",
+        "anxiety",
+        "trauma_ptsd",
+        "child_adolescent",
+        "addiction",
+        "therapy"
+      ],
+      "quality_findings": [],
+      "pii_pattern_findings": [],
+      "extraction_artifacts": {
+        "html_tag_matches": 0,
+        "html_entity_matches": 0,
+        "unicode_replacement_character_matches": 0,
+        "metadata_marker_matches": 1,
+        "paragraph_count": 2,
+        "repeated_paragraph_extra_occurrences": 0,
+        "repeated_paragraphs": 0
+      },
+      "paragraphs_without_text": false,
+      "metadata_contamination_rate_estimate": 0.00024003840614498319,
+      "checks": {
+        "raw_sha256_matches_manifest": true,
+        "pmcid_matches_raw_and_extraction": true,
+        "title_matches_raw_and_extraction": true,
+        "doi_matches_raw_and_extraction": true,
+        "authors_match_raw_and_extraction": true,
+        "license_matches_raw_and_extraction": true,
+        "language_matches_raw_and_extraction": true,
+        "source_url_matches_pmcid": true,
+        "extracted_text_reproduces_from_xml": true,
+        "extracted_content_nonempty": true,
+        "attribution_preserves_authors_title_doi_license_and_source": true,
+        "attribution_indicates_extraction_changes": true,
+        "approval_remains_pending": true
+      }
+    },
+    {
+      "pmcid": "PMC4396192",
+      "title": "Managing chronic pathologies with a stepped mHealth-based approach in clinical psychology and medicine",
+      "doi": "10.3389/fpsyg.2015.00407",
+      "authors": [
+        "Gianluca Castelnuovo",
+        "Italo Zoppis",
+        "Eugenio Santoro",
+        "Martina Ceccarini",
+        "Giada Pietrabissa",
+        "Gian Mauro Manzoni",
+        "Stefania Corti",
+        "Maria Borrello",
+        "Emanuele Maria Giusti",
+        "Roberto Cattivelli",
+        "Anna Melesi",
+        "Giancarlo Mauri",
+        "Enrico Molinari",
+        "Francesco Sicurello"
+      ],
+      "language": "en",
+      "article_type": "research-article",
+      "license_classes": [
+        "CC BY"
+      ],
+      "license_references": [
+        "https://creativecommons.org/licenses/by/4.0"
+      ],
+      "commercial_reuse_in_license": true,
+      "training_approval_status": "pending",
+      "training_eligible": false,
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4396192/",
+      "attribution": "Gianluca Castelnuovo; Italo Zoppis; Eugenio Santoro; Martina Ceccarini; Giada Pietrabissa; Gian Mauro Manzoni; Stefania Corti; Maria Borrello; Emanuele Maria Giusti; Roberto Cattivelli; Anna Melesi; Giancarlo Mauri; Enrico Molinari; Francesco Sicurello. Managing chronic pathologies with a stepped mHealth-based approach in clinical psychology and medicine. DOI: 10.3389/fpsyg.2015.00407. CC BY: https://creativecommons.org/licenses/by/4.0. Adapted: abstract/body text extracted; non-prose XML elements excluded and whitespace normalized. Source: https://pmc.ncbi.nlm.nih.gov/articles/PMC4396192/",
+      "raw_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\raw\\pmc\\PMC4396192.xml",
+      "raw_bytes": 120281,
+      "raw_sha256": "343dda70e5efe5bd61da8507b64759c591bc8fec869d394e05c81153b2414bfa",
+      "extracted_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\extracted\\pmc\\PMC4396192.json",
+      "extracted_bytes": 26153,
+      "extraction_load_error": null,
+      "character_count": 24276,
+      "word_count": 3370,
+      "estimated_tokens_characters_divided_by_four": 6069,
+      "subject_tags": [
+        "clinical_psychology",
+        "depression",
+        "anxiety",
+        "trauma_ptsd",
+        "therapy"
+      ],
+      "quality_findings": [],
+      "pii_pattern_findings": [],
+      "extraction_artifacts": {
+        "html_tag_matches": 0,
+        "html_entity_matches": 0,
+        "unicode_replacement_character_matches": 0,
+        "metadata_marker_matches": 1,
+        "paragraph_count": 2,
+        "repeated_paragraph_extra_occurrences": 0,
+        "repeated_paragraphs": 0
+      },
+      "paragraphs_without_text": false,
+      "metadata_contamination_rate_estimate": 0.0002967359050445104,
+      "checks": {
+        "raw_sha256_matches_manifest": true,
+        "pmcid_matches_raw_and_extraction": true,
+        "title_matches_raw_and_extraction": true,
+        "doi_matches_raw_and_extraction": true,
+        "authors_match_raw_and_extraction": true,
+        "license_matches_raw_and_extraction": true,
+        "language_matches_raw_and_extraction": true,
+        "source_url_matches_pmcid": true,
+        "extracted_text_reproduces_from_xml": true,
+        "extracted_content_nonempty": true,
+        "attribution_preserves_authors_title_doi_license_and_source": true,
+        "attribution_indicates_extraction_changes": true,
+        "approval_remains_pending": true
+      }
+    },
+    {
+      "pmcid": "PMC4422873",
+      "title": "Factors Affecting Recruitment into Psychiatry: a Canadian Experience",
+      "doi": "10.1007/s40596-014-0269-6",
+      "authors": [
+        "Timothy Lau",
+        "Delara Zamani",
+        "Elliott Kyung Lee",
+        "Khashayar D. Asli",
+        "Jasbir Gill",
+        "Nancy Brager",
+        "Raed Hawa",
+        "Wei-Yi Song",
+        "Eunice Gill",
+        "Renee Fitzpatrick",
+        "Natasja M. Menezes",
+        "Vu H. Pham",
+        "Alan Bruce Douglass",
+        "Suzanne Allain",
+        "Greg B. Meterissian",
+        "Nadine Gagnon",
+        "Hadi Toeg",
+        "Cheryl Murphy"
+      ],
+      "language": "en",
+      "article_type": "case-report",
+      "license_classes": [
+        "CC BY"
+      ],
+      "license_references": [
+        "https://creativecommons.org/licenses/by/4.0"
+      ],
+      "commercial_reuse_in_license": true,
+      "training_approval_status": "pending",
+      "training_eligible": false,
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4422873/",
+      "attribution": "Timothy Lau; Delara Zamani; Elliott Kyung Lee; Khashayar D. Asli; Jasbir Gill; Nancy Brager; Raed Hawa; Wei-Yi Song; Eunice Gill; Renee Fitzpatrick; Natasja M. Menezes; Vu H. Pham; Alan Bruce Douglass; Suzanne Allain; Greg B. Meterissian; Nadine Gagnon; Hadi Toeg; Cheryl Murphy. Factors Affecting Recruitment into Psychiatry: a Canadian Experience. DOI: 10.1007/s40596-014-0269-6. CC BY: https://creativecommons.org/licenses/by/4.0. Adapted: abstract/body text extracted; non-prose XML elements excluded and whitespace normalized. Source: https://pmc.ncbi.nlm.nih.gov/articles/PMC4422873/",
+      "raw_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\raw\\pmc\\PMC4422873.xml",
+      "raw_bytes": 60933,
+      "raw_sha256": "53512a4773d6b54ed49a50525ec50c7c7a61124b0346fd6fd1bb84fe2837f38f",
+      "extracted_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\extracted\\pmc\\PMC4422873.json",
+      "extracted_bytes": 23924,
+      "extraction_load_error": null,
+      "character_count": 22154,
+      "word_count": 3321,
+      "estimated_tokens_characters_divided_by_four": 5538,
+      "subject_tags": [
+        "psychiatry",
+        "child_adolescent",
+        "addiction",
+        "therapy"
+      ],
+      "quality_findings": [],
+      "pii_pattern_findings": [],
+      "extraction_artifacts": {
+        "html_tag_matches": 0,
+        "html_entity_matches": 0,
+        "unicode_replacement_character_matches": 0,
+        "metadata_marker_matches": 0,
+        "paragraph_count": 2,
+        "repeated_paragraph_extra_occurrences": 0,
+        "repeated_paragraphs": 0
+      },
+      "paragraphs_without_text": false,
+      "metadata_contamination_rate_estimate": 0.0,
+      "checks": {
+        "raw_sha256_matches_manifest": true,
+        "pmcid_matches_raw_and_extraction": true,
+        "title_matches_raw_and_extraction": true,
+        "doi_matches_raw_and_extraction": true,
+        "authors_match_raw_and_extraction": true,
+        "license_matches_raw_and_extraction": true,
+        "language_matches_raw_and_extraction": true,
+        "source_url_matches_pmcid": true,
+        "extracted_text_reproduces_from_xml": true,
+        "extracted_content_nonempty": true,
+        "attribution_preserves_authors_title_doi_license_and_source": true,
+        "attribution_indicates_extraction_changes": true,
+        "approval_remains_pending": true
+      }
+    },
+    {
+      "pmcid": "PMC3968440",
+      "title": "Thyroid hormones association with depression severity and clinical outcome in patients with major depressive disorder",
+      "doi": "10.1007/s11033-014-3097-6",
+      "authors": [
+        "Dominika Berent",
+        "Krzysztof Zboralski",
+        "Agata Orzechowska",
+        "Piotr Gałecki"
+      ],
+      "language": "en",
+      "article_type": "research-article",
+      "license_classes": [
+        "CC BY"
+      ],
+      "license_references": [
+        "https://creativecommons.org/licenses/by/2.0"
+      ],
+      "commercial_reuse_in_license": true,
+      "training_approval_status": "pending",
+      "training_eligible": false,
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3968440/",
+      "attribution": "Dominika Berent; Krzysztof Zboralski; Agata Orzechowska; Piotr Gałecki. Thyroid hormones association with depression severity and clinical outcome in patients with major depressive disorder. DOI: 10.1007/s11033-014-3097-6. CC BY: https://creativecommons.org/licenses/by/2.0. Adapted: abstract/body text extracted; non-prose XML elements excluded and whitespace normalized. Source: https://pmc.ncbi.nlm.nih.gov/articles/PMC3968440/",
+      "raw_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\raw\\pmc\\PMC3968440.xml",
+      "raw_bytes": 73194,
+      "raw_sha256": "7e2839ae3c415c2809d568a3bcecc5746109902a9b09feb460e48887ad334a33",
+      "extracted_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\extracted\\pmc\\PMC3968440.json",
+      "extracted_bytes": 24552,
+      "extraction_load_error": null,
+      "character_count": 23144,
+      "word_count": 3477,
+      "estimated_tokens_characters_divided_by_four": 5786,
+      "subject_tags": [
+        "psychiatry",
+        "depression",
+        "neuroscience_biomedicine",
+        "therapy"
+      ],
+      "quality_findings": [],
+      "pii_pattern_findings": [],
+      "extraction_artifacts": {
+        "html_tag_matches": 0,
+        "html_entity_matches": 0,
+        "unicode_replacement_character_matches": 0,
+        "metadata_marker_matches": 0,
+        "paragraph_count": 2,
+        "repeated_paragraph_extra_occurrences": 0,
+        "repeated_paragraphs": 0
+      },
+      "paragraphs_without_text": false,
+      "metadata_contamination_rate_estimate": 0.0,
+      "checks": {
+        "raw_sha256_matches_manifest": true,
+        "pmcid_matches_raw_and_extraction": true,
+        "title_matches_raw_and_extraction": true,
+        "doi_matches_raw_and_extraction": true,
+        "authors_match_raw_and_extraction": true,
+        "license_matches_raw_and_extraction": true,
+        "language_matches_raw_and_extraction": true,
+        "source_url_matches_pmcid": true,
+        "extracted_text_reproduces_from_xml": true,
+        "extracted_content_nonempty": true,
+        "attribution_preserves_authors_title_doi_license_and_source": true,
+        "attribution_indicates_extraction_changes": true,
+        "approval_remains_pending": true
+      }
+    },
+    {
+      "pmcid": "PMC5243875",
+      "title": "The Youth Anxiety Measure for DSM-5 (YAM-5): Development and First Psychometric Evidence of a New Scale for Assessing Anxiety Disorders Symptoms of Children and Adolescents",
+      "doi": "10.1007/s10578-016-0648-1",
+      "authors": [
+        "Peter Muris",
+        "Ellin Simon",
+        "Hester Lijphart",
+        "Arjan Bos",
+        "William Hale III",
+        "Kelly Schmeitz",
+        "International Child and Adolescent Anxiety Assessment Expert Group (ICAAAEG)AlbanoAnne MarieBar-HaimYairBeesdo-BaumKatjaBeidelDeborahBenderPatrickBorelliJessicaBroerenSuzanneCartwright-HattonSamCraskeMichelleCrawfordErikaCreswellCathyDeSousaDiogoDoddHelenEleyThaliaHoff EsbjørnBarbaraHudsonJenniferde HulluEvaFarrellLaraFieldAndyFliekLorraineGarcia-LopezLuis JoaquinGrillsAmieHadwinJulieHogendoornSanneHollyLindsayHuijdingJorgIshikawaShin-ichiKendallPhilipKnappeSusanneLeBeauRichardLeikangerEinarLesterKathrynLoxtonHeleneMcLellanLaurenMeestersCorNautaMaaikeOllendickThomasPereiraAnaPinaArmandoRapeeRonSadehAviSpenceSusanStorchEric A.VreekeLeonieWaitePollyWoltersLidewij",
+        "Anne Marie Albano",
+        "Yair Bar-Haim",
+        "Katja Beesdo-Baum",
+        "Deborah Beidel",
+        "Patrick Bender",
+        "Jessica Borelli",
+        "Suzanne Broeren",
+        "Sam Cartwright-Hatton",
+        "Michelle Craske",
+        "Erika Crawford",
+        "Cathy Creswell",
+        "Diogo DeSousa",
+        "Helen Dodd",
+        "Thalia Eley",
+        "Barbara Hoff Esbjørn",
+        "Jennifer Hudson",
+        "Eva de Hullu",
+        "Lara Farrell",
+        "Andy Field",
+        "Lorraine Fliek",
+        "Luis Joaquin Garcia-Lopez",
+        "Amie Grills",
+        "Julie Hadwin",
+        "Sanne Hogendoorn",
+        "Lindsay Holly",
+        "Jorg Huijding",
+        "Shin-ichi Ishikawa",
+        "Philip Kendall",
+        "Susanne Knappe",
+        "Richard LeBeau",
+        "Einar Leikanger",
+        "Kathryn Lester",
+        "Helene Loxton",
+        "Lauren McLellan",
+        "Cor Meesters",
+        "Maaike Nauta",
+        "Thomas Ollendick",
+        "Ana Pereira",
+        "Armando Pina",
+        "Ron Rapee",
+        "Avi Sadeh",
+        "Susan Spence",
+        "Eric A. Storch",
+        "Leonie Vreeke",
+        "Polly Waite",
+        "Lidewij Wolters"
+      ],
+      "language": "en",
+      "article_type": "research-article",
+      "license_classes": [
+        "CC BY"
+      ],
+      "license_references": [
+        "http://creativecommons.org/licenses/by/4.0",
+        "https://creativecommons.org/licenses/by/4.0"
+      ],
+      "commercial_reuse_in_license": true,
+      "training_approval_status": "pending",
+      "training_eligible": false,
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5243875/",
+      "attribution": "Peter Muris; Ellin Simon; Hester Lijphart; Arjan Bos; William Hale III; Kelly Schmeitz; International Child and Adolescent Anxiety Assessment Expert Group (ICAAAEG)AlbanoAnne MarieBar-HaimYairBeesdo-BaumKatjaBeidelDeborahBenderPatrickBorelliJessicaBroerenSuzanneCartwright-HattonSamCraskeMichelleCrawfordErikaCreswellCathyDeSousaDiogoDoddHelenEleyThaliaHoff EsbjørnBarbaraHudsonJenniferde HulluEvaFarrellLaraFieldAndyFliekLorraineGarcia-LopezLuis JoaquinGrillsAmieHadwinJulieHogendoornSanneHollyLindsayHuijdingJorgIshikawaShin-ichiKendallPhilipKnappeSusanneLeBeauRichardLeikangerEinarLesterKathrynLoxtonHeleneMcLellanLaurenMeestersCorNautaMaaikeOllendickThomasPereiraAnaPinaArmandoRapeeRonSadehAviSpenceSusanStorchEric A.VreekeLeonieWaitePollyWoltersLidewij; Anne Marie Albano; Yair Bar-Haim; Katja Beesdo-Baum; Deborah Beidel; Patrick Bender; Jessica Borelli; Suzanne Broeren; Sam Cartwright-Hatton; Michelle Craske; Erika Crawford; Cathy Creswell; Diogo DeSousa; Helen Dodd; Thalia Eley; Barbara Hoff Esbjørn; Jennifer Hudson; Eva de Hullu; Lara Farrell; Andy Field; Lorraine Fliek; Luis Joaquin Garcia-Lopez; Amie Grills; Julie Hadwin; Sanne Hogendoorn; Lindsay Holly; Jorg Huijding; Shin-ichi Ishikawa; Philip Kendall; Susanne Knappe; Richard LeBeau; Einar Leikanger; Kathryn Lester; Helene Loxton; Lauren McLellan; Cor Meesters; Maaike Nauta; Thomas Ollendick; Ana Pereira; Armando Pina; Ron Rapee; Avi Sadeh; Susan Spence; Eric A. Storch; Leonie Vreeke; Polly Waite; Lidewij Wolters. The Youth Anxiety Measure for DSM-5 (YAM-5): Development and First Psychometric Evidence of a New Scale for Assessing Anxiety Disorders Symptoms of Children and Adolescents. DOI: 10.1007/s10578-016-0648-1. CC BY: http://creativecommons.org/licenses/by/4.0. Adapted: abstract/body text extracted; non-prose XML elements excluded and whitespace normalized. Source: https://pmc.ncbi.nlm.nih.gov/articles/PMC5243875/",
+      "raw_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\raw\\pmc\\PMC5243875.xml",
+      "raw_bytes": 189564,
+      "raw_sha256": "3d59c027d94522c28d50d309be45bb0028569865b60d2e0c0387cf3acfd6feb2",
+      "extracted_path": "D:\\Abibama Technologies Projects\\peptok\\pamha-core\\data\\tokenizer\\extracted\\pmc\\PMC5243875.json",
+      "extracted_bytes": 53944,
+      "extraction_load_error": null,
+      "character_count": 48981,
+      "word_count": 7428,
+      "estimated_tokens_characters_divided_by_four": 12245,
+      "subject_tags": [
+        "psychiatry",
+        "depression",
+        "anxiety",
+        "trauma_ptsd",
+        "child_adolescent",
+        "therapy"
+      ],
+      "quality_findings": [],
+      "pii_pattern_findings": [],
+      "extraction_artifacts": {
+        "html_tag_matches": 0,
+        "html_entity_matches": 0,
+        "unicode_replacement_character_matches": 0,
+        "metadata_marker_matches": 3,
+        "paragraph_count": 2,
+        "repeated_paragraph_extra_occurrences": 0,
+        "repeated_paragraphs": 0
+      },
+      "paragraphs_without_text": false,
+      "metadata_contamination_rate_estimate": 0.0004038772213247173,
+      "checks": {
+        "raw_sha256_matches_manifest": true,
+        "pmcid_matches_raw_and_extraction": true,
+        "title_matches_raw_and_extraction": true,
+        "doi_matches_raw_and_extraction": true,
+        "authors_match_raw_and_extraction": true,
+        "license_matches_raw_and_extraction": true,
+        "language_matches_raw_and_extraction": true,
+        "source_url_matches_pmcid": true,
+        "extracted_text_reproduces_from_xml": true,
+        "extracted_content_nonempty": true,
+        "attribution_preserves_authors_title_doi_license_and_source": true,
+        "attribution_indicates_extraction_changes": true,
+        "approval_remains_pending": true
+      }
+    }
+  ],
+  "limitations": [
+    "License metadata and archive integrity checks are technical evidence, not legal approval.",
+    "CC BY permissions do not necessarily cover third-party content, privacy, publicity, or other rights.",
+    "Metadata-marker counts are heuristic and may match meaningful text; they are not automatically removed.",
+    "Token counts are rough character-based estimates, not measured with a selected tokenizer."
+  ]
+}

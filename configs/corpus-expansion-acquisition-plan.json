@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-11-10",
+  "purpose": "Planning-only register for the requested corpus expansion; this file does not register source permissions or authorize corpus acquisition, preparation, tokenizer fitting, or training.",
+  "evidence_capture": {
+    "scope": "Dataset cards, pinned Hugging Face repository metadata, available repository LICENSE files, and official NLM, MedlinePlus, PMC, Creative Commons, and Apache documentation only. No dataset payloads were downloaded for this review.",
+    "retrieved_at": "2026-11-10",
+    "local_ignored_directory": "data/tokenizer/source-evidence/2026-11-10-expansion",
+    "manifest": "data/tokenizer/source-evidence/2026-11-10-expansion/evidence-manifest.json",
+    "manifest_sha256": "94cf8f5b6ec204da36e803b9b6accc5ea0fc31bd5910b8ea19aa905f7c0b9a04",
+    "documents_captured": 24,
+    "bytes_captured": 1288369,
+    "note": "The evidence directory is Git-ignored. The manifest hash and pinned source references are recorded here; preserve the local evidence directory with controlled project evidence storage."
+  },
+  "global_disposition": {
+    "new_dataset_payloads_acquired": 0,
+    "new_training_approved_documents": 0,
+    "existing_approval_decisions_changed": false,
+    "tokenizer_training_started": false,
+    "existing_medlineplus_and_pmc_candidates_redownloaded": false,
+    "existing_mesh_candidate_redownloaded": false
+  },
+  "management_authorization": {
+    "decision": "CEO attests to internal management authorization to consider all listed source candidates for tokenizer fitting only; this is not the final dataset approval.",
+    "attested_at": "2026-11-10T19:20:25.876+03:00",
+    "attested_by_role": "CEO (self-identified in chat; identity and delegated authority not independently authenticated)",
+    "scope": "Tokenizer fitting only; does not authorize foundation-model pretraining or SFT.",
+    "sources_in_scope": [
+      "PLEIAS-COMMON-CORPUS",
+      "OPENASSISTANT-OASST1",
+      "MENTALCHAT16K synthetic component",
+      "MENTALCHAT16K interview component",
+      "SYNTHETIC-MENTAL-HEALTH-CONVOS",
+      "MEDICAL-PSYCHOLOGY-169PI",
+      "MESH-2026",
+      "MEDLINEPLUS-HEALTH-TOPICS",
+      "PMC-OA-ARTICLES"
+    ],
+    "effect": "Records an executive authorization to consider candidates only. It is not a three-authority dataset approval and does not create or expand third-party licenses, establish contributor authority or participant consent, or override privacy, clinical, contractual, or legal restrictions.",
+    "source_and_document_legal_statuses_changed": false,
+    "source_and_document_privacy_statuses_changed": false,
+    "source_and_document_clinical_statuses_changed": false,
+    "technical_and_training_eligibility": "No candidate is approved for tokenizer fitting by this authorization. Training requires separate current decisions from all three authorities for the exact documents and use, plus applicable technical checks. Missing documentation is an unresolved assessment, not proof of prohibition."
+  },
+  "status_definitions": {
+    "legal_review_status": "Rights holder, licence scope, commercial model-training permission, attribution, derivatives, share-alike, territorial rules, and third-party rights.",
+    "privacy_review_status": "Personal and sensitive data, consent/lawful basis, anonymisation limits, contributor disclosures, and minors.",
+    "clinical_review_status": "Clinical factuality, safety, harmful content, and domain suitability; not a legal status.",
+    "technical_review_status": "Source identity, pinned revision, file integrity, extraction, language, duplicates, and schema; not rights approval.",
+    "candidate_status": "No candidate becomes training-eligible until all three authorities record decisions for the exact documents and use; unknown or missing evidence must be surfaced for assessment, not treated automatically as prohibition."
+  },
+  "sources": [
+    {
+      "source_id": "PLEIAS-COMMON-CORPUS",
+      "name": "PleIAs Common Corpus",
+      "source_url": "https://huggingface.co/datasets/PleIAs/common_corpus",
+      "repository_id": "PleIAs/common_corpus",
+      "revision": "307910e4c5d040d6f318e6edf2a2b97849155771",
+      "revision_last_modified": "2026-05-06T00:28:17Z",
+      "upstream_license_declaration": "No single repository license was declared in the captured Hub metadata or separate LICENSE file. The dataset card describes document-level public-domain and heterogeneous free-license metadata and claims commercial and non-commercial use.",
+      "evidence_files": [
+        {
+          "path": "pleias-common-corpus/repo-metadata.json",
+          "sha256": "907d602b32eddffab35876a6f7cde98d6b2e05a3f17f7d997fcd0d29c32378fc"
+        },
+        {
+          "path": "pleias-common-corpus/README.md",
+          "sha256": "4ed3a9d4b42d05bcaf8430ddd09a6dbfc0d31f0937fbb6c67e2ee492373d820c"
+        }
+      ],
+      "legal_review_status": "pending_document_level_rights_and_source_scope",
+      "privacy_review_status": "pending_record_screening",
+      "clinical_review_status": "pending_topic_and_quality_screening",
+      "technical_review_status": "pinned_metadata_and_card_only; no_dataset_payload_or_schema_verified",
+      "acquisition_status": "documentation_only",
+      "training_eligible": false,
+      "acquisition_plan": "Do not clone or download the full collection. First validate a bounded English-only file/record sample, schema, per-record license values, original source URLs, dates, and attribution. Route missing or ambiguous rights/source data to the Data Compliance Officer; their absence alone is not proof of prohibition. Record any actual restrictions or use-specific conditions, and present available options to the officers."
+    },
+    {
+      "source_id": "OPENASSISTANT-OASST1",
+      "name": "OpenAssistant OASST1",
+      "source_url": "https://huggingface.co/datasets/OpenAssistant/oasst1",
+      "repository_id": "OpenAssistant/oasst1",
+      "revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b",
+      "revision_last_modified": "2023-05-02T13:21:21Z",
+      "upstream_license_declaration": "Apache-2.0 in dataset metadata and README; repository LICENSE file captured. This does not independently establish contributor authority or that every message is covered.",
+      "evidence_files": [
+        {
+          "path": "openassistant-oasst1/repo-metadata.json",
+          "sha256": "ab1e220dcb8772c813074b78d1bb7aa4147c65c3bfdb069c117bfbd457445939"
+        },
+        {
+          "path": "openassistant-oasst1/README.md",
+          "sha256": "68483ac2fcc2f3f7779f453352363827678070ef35b6d746ccb2ca6958540fff"
+        },
+        {
+          "path": "openassistant-oasst1/LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "legal_review_status": "pending_contributor_rights_and_license_scope",
+      "privacy_review_status": "pending_sensitive_disclosure_and_identifier_screening",
+      "clinical_review_status": "pending_harmful_and_health_content_screening",
+      "technical_review_status": "pinned_metadata_card_and_license_only; no_dataset_payload_verified",
+      "acquisition_status": "documentation_only",
+      "training_eligible": false,
+      "acquisition_plan": "If legal and privacy review permits a pilot, pin this revision, select only reviewed English messages, preserve tree/message IDs and attribution, exclude deleted/spam/negative-review material, detect health/sensitive disclosures, and split by conversation tree rather than row."
+    },
+    {
+      "source_id": "MENTALCHAT16K",
+      "name": "MentalChat16K",
+      "source_url": "https://huggingface.co/datasets/ShenLab/MentalChat16K",
+      "repository_id": "ShenLab/MentalChat16K",
+      "current_metadata_revision": "5f60cd380cfc58f0f12d44892bed41ee3670a70a",
+      "revision_last_modified": "2025-07-14T23:27:21Z",
+      "upstream_license_declaration": "MIT in dataset card metadata; no repository LICENSE file was present in the pinned Hub file list. The local repository already contains candidate data from an earlier acquisition; do not download another copy or infer that the card license covers underlying interview material.",
+      "evidence_files": [
+        {
+          "path": "shenlab-mentalchat16k/repo-metadata.json",
+          "sha256": "bab6bd4089bf8afde5a18c179e196d6f0a4360454e5e5157df37dabbd516b8ab"
+        },
+        {
+          "path": "shenlab-mentalchat16k/README.md",
+          "sha256": "77eb3bfe7ada441e8020eef8544084faf9acf4f36dbcec9d867336b73372507d"
+        },
+        {
+          "path": "official/mit-license.html",
+          "sha256": "9f1d388e840e908a54d4091f9a4e651b62e473e6e23c872e443fa2af2dfe9835"
+        }
+      ],
+      "legal_review_status": "pending_component_specific_rights",
+      "privacy_review_status": "pending; interview_component_has_high_sensitivity_and_consent_gaps",
+      "clinical_review_status": "pending",
+      "technical_review_status": "current_upstream_metadata_pinned; existing_local_candidate_not_modified_or_reacquired",
+      "acquisition_status": "existing_candidate_preserved_no_redownload",
+      "training_eligible": false,
+      "components": [
+        {
+          "name": "Synthetic Data 10K",
+          "card_claim": "9,775 synthetic counselor/client conversations generated using GPT-3.5 Turbo and an adapted Airoboros framework.",
+          "legal_review_status": "pending_output_rights_prompt_and_source_material_review",
+          "privacy_review_status": "pending_leakage_and_sensitive_content_screen",
+          "clinical_review_status": "pending_independent_quality_and_safety_review",
+          "recommendation": "Not for foundation tokenizer training at this stage; consider only a separately governed specialist evaluation or SFT use after rights and quality review."
+        },
+        {
+          "name": "Interview Data 6K",
+          "card_claim": "6,338 Q&A pairs summarized from 378 interview transcripts based on behavioral intervention recordings involving caregivers of people in palliative or hospice care.",
+          "legal_review_status": "pending_original_rightsholder_and_commercial_permission",
+          "privacy_review_status": "pending_trial_authorization_consent_and_reidentification_assessment",
+          "clinical_review_status": "pending",
+          "recommendation": "Present trial/institution authority, participant-consent scope, privacy, and re-identification findings to the responsible officers before any use. Do not treat unresolved consent scope as proof of prohibition; any actual limits, including commercial-use restrictions, remain binding."
+        }
+      ],
+      "acquisition_plan": "Use existing local candidate bytes only for controlled review; reconcile local file hashes and original upstream revision before any new registration. Keep the synthetic and interview components as distinct rights/privacy units."
+    },
+    {
+      "source_id": "SYNTHETIC-MENTAL-HEALTH-CONVOS",
+      "name": "Synthetic Mental Health SFT",
+      "source_url": "https://huggingface.co/datasets/hllzmz/synthetic-mental-health-convos",
+      "repository_id": "hllzmz/synthetic-mental-health-convos",
+      "revision": "eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f",
+      "revision_last_modified": "2025-12-11T23:33:31Z",
+      "upstream_license_declaration": "Apache-2.0 in dataset card metadata; no repository LICENSE file in the pinned file list. The README describes generated synthetic roleplay, but does not sufficiently identify or license the seed/source materials or settle teacher/judge model output rights.",
+      "evidence_files": [
+        {
+          "path": "synthetic-mental-health-convos/repo-metadata.json",
+          "sha256": "3943d4719d5e5ebd00d0cb7d08f2c12d89efc89287175c5e0a2109a37759a710"
+        },
+        {
+          "path": "synthetic-mental-health-convos/README.md",
+          "sha256": "7ce20de7bfe4820d4ac71322161735688a161f95690ec35a8bbd7f1d4a0e5b17"
+        }
+      ],
+      "legal_review_status": "pending_model_output_seed_material_and_license_scope",
+      "privacy_review_status": "pending_synthetic_leakage_and_persona_data_screening",
+      "clinical_review_status": "pending_independent_safety_and_factuality_validation",
+      "technical_review_status": "pinned_metadata_and_card_only; no_dataset_payload_verified",
+      "acquisition_status": "documentation_only",
+      "training_eligible": false,
+      "acquisition_plan": "Do not mix into a general tokenizer corpus. Obtain documented seed provenance and rights, exact model versions/terms, reproducible generation records, and independent clinical/privacy review before any bounded candidate acquisition."
+    },
+    {
+      "source_id": "MEDICAL-PSYCHOLOGY-169PI",
+      "name": "Medical Psychology",
+      "source_url": "https://huggingface.co/datasets/169Pi/medical_psychology",
+      "repository_id": "169Pi/medical_psychology",
+      "revision": "23b2b004ac7f5a4dd15d342a5f428f490eb96e62",
+      "revision_last_modified": "2025-09-19T14:50:03Z",
+      "upstream_license_declaration": "Apache-2.0 in dataset metadata and card; repository LICENSE file captured. The card claims synthetic data and advanced distillation but does not identify the teacher outputs, source corpora, or source-level rights chain.",
+      "evidence_files": [
+        {
+          "path": "medical-psychology/repo-metadata.json",
+          "sha256": "e607ece40d7ddb363b5f7a79ecf2344f08be49460dc22f509f11416e95bf9afa"
+        },
+        {
+          "path": "medical-psychology/README.md",
+          "sha256": "3b87e8f3716a5c2dae0e2b71d10dd1d80719e1f8cea348ebca6d208e7935f993"
+        },
+        {
+          "path": "medical-psychology/LICENSE",
+          "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+        }
+      ],
+      "legal_review_status": "pending_distillation_lineage_and_license_scope",
+      "privacy_review_status": "pending_synthetic_claim_and_memorization_screen",
+      "clinical_review_status": "pending; clinical_chain_of_thought_requires_specialist_review",
+      "technical_review_status": "pinned_metadata_card_and_license_only; no_dataset_payload_verified",
+      "acquisition_status": "documentation_only",
+      "training_eligible": false,
+      "acquisition_plan": "No bulk download. First obtain provenance for source/teacher models and training materials; if cleared for a distinct SFT objective, inspect a tightly bounded sample for clinical factuality, unsafe advice, copied text, personal data, and output quality."
+    },
+    {
+      "source_id": "MESH-2026",
+      "name": "NLM Medical Subject Headings 2026",
+      "source_url": "https://www.nlm.nih.gov/databases/download/mesh.html",
+      "release": "MeSH 2026; existing local candidate is the descriptor XML release.",
+      "existing_candidate": {
+        "status": "technically_verified_candidate_pending_rights",
+        "archive_sha256": "ccd4d0d33bebfd4c836a59e7dd0c635b1d4e20c4f5a6abc55e2eb0ba4c8716dd",
+        "archive_bytes": 16812612,
+        "unique_extracted_terms": 267012,
+        "term_sha256": "823ab7d253b5a8f7311bc60bdaaaf868ce9dbb0fcc893677356266f9dfe768da"
+      },
+      "upstream_license_declaration": "NLM Terms and Conditions require conspicuous attribution, non-endorsement, and currentness notice if redistributed; no comprehensive commercial-training or derivative-database grant was established.",
+      "evidence_files": [
+        {
+          "path": "official/nlm-mesh-download.html",
+          "sha256": "4d1b90f705516685cb5079ce8eb18f360fccc12fc89d3874273330eb98516c0d"
+        },
+        {
+          "path": "official/nlm-terms.html",
+          "sha256": "f1fb494447a54d2190e496410163c8e1fc138a601d83d8c124f267f7103026b3"
+        }
+      ],
+      "legal_review_status": "pending_commercial_training_and_derivative_rights",
+      "privacy_review_status": "not_assessed_no_personal_data_expected",
+      "clinical_review_status": "pending_terminology_scope_and_quality_review",
+      "technical_review_status": "existing_extraction_and_checksums_verified",
+      "acquisition_status": "existing_candidate_preserved_no_redownload",
+      "training_eligible": false,
+      "acquisition_plan": "Do not re-download. Resolve rights and attribution/currentness conditions for this exact release; keep terminology as a separate non-prose source and do not count it as prose volume."
+    },
+    {
+      "source_id": "MEDLINEPLUS-HEALTH-TOPICS",
+      "name": "MedlinePlus English health-topic summaries",
+      "source_url": "https://medlineplus.gov/xml.html",
+      "release": "2026-11-10 official compressed health-topic XML.",
+      "existing_candidate": {
+        "status": "technically_verified_candidate_pending_rights",
+        "source_sha256": "a29b98cd647927fe5307c613f7436c702b91e69b53839aeb2f604a11a2d77266",
+        "source_bytes": 4791763,
+        "extracted_summaries": 1015,
+        "language": "English"
+      },
+      "upstream_license_declaration": "NLM identifies health-topic page summaries as U.S. public-domain material and requests MedlinePlus/NLM attribution. Other content on the site, including A.D.A.M. content, drug monographs, and images, may be copyrighted.",
+      "evidence_files": [
+        {
+          "path": "official/medlineplus-xml.html",
+          "sha256": "070bfbfc2d9694579f0d6c16b21e0e4b95f21efbf47dfdd1e526a842a8831602"
+        },
+        {
+          "path": "official/medlineplus-using-content.html",
+          "sha256": "d5bdab8977cc62ef7929ae2d930bc6b7944e79cbc9d10fe1793fe61c77a5c9b1"
+        }
+      ],
+      "legal_review_status": "pending_jurisdiction_and_record_scope_review",
+      "privacy_review_status": "pending_review_of_existing_flagged_candidates",
+      "clinical_review_status": "pending_content_scope_review",
+      "technical_review_status": "existing_candidate_source_match_and_extraction_verified",
+      "acquisition_status": "existing_candidate_preserved_no_redownload",
+      "training_eligible": false,
+      "acquisition_plan": "Do not re-download the same release. Review only the existing whitelisted summary fields, exclude embedded copyrighted/third-party material, resolve applicable jurisdictions and flagged records, and preserve requested attribution."
+    },
+    {
+      "source_id": "PMC-OA-ARTICLES",
+      "name": "PubMed Central Open Access Subset",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/tools/openftlist/",
+      "retrieval_service": "https://pmc.ncbi.nlm.nih.gov/api/oai/v1/mh/",
+      "existing_candidate": {
+        "status": "five_articles_technically_verified_pending_rights",
+        "pmcids": [
+          "PMC5756279",
+          "PMC4396192",
+          "PMC4422873",
+          "PMC3968440",
+          "PMC5243875"
+        ],
+        "license_versions": "Four articles cite CC BY 4.0; PMC3968440 cites CC BY 2.0. Preserve each article's separate record.",
+        "extracted_documents": 5,
+        "new_download_performed": false
+      },
+      "upstream_license_declaration": "PMC states terms vary by article and only designated official services may be used for automated retrieval. Its article-dataset page classifies CC0, CC BY, CC BY-SA, and CC BY-ND as commercial-use categories, and CC BY-NC variants as non-commercial-only. Preserve article-level terms and assess each intended use; this planning record imposes no automated license allowlist.",
+      "evidence_files": [
+        {
+          "path": "official/pmc-oai.html",
+          "sha256": "2765c0a67a03186e63ac1cc155a36e4aa84539ad5d4bb18c16deac2bc59a866f"
+        },
+        {
+          "path": "official/pmc-open-access-subset.html",
+          "sha256": "04368ec5ee11f5926b27d88e22cbfe0d64399c543965a1f63c5a0495f32ff857"
+        },
+        {
+          "path": "official/pmc-article-datasets.html",
+          "sha256": "42fef70944857b80b47c3da5dcb44ddd6721823ad4c2ac3a7a4b532da66fca02"
+        },
+        {
+          "path": "official/cc-by-4.0.html",
+          "sha256": "58230517b7895aa219ff46a6ed63e67057a1582fb9ea054b16728a8c13525650"
+        },
+        {
+          "path": "official/cc-by-2.0.html",
+          "sha256": "a949dd5d7f931e974f835f62fac19b1c812e55fa2d5aa053dcd4ed53f2d30536"
+        },
+        {
+          "path": "official/cc0-1.0.html",
+          "sha256": "b43732f4c1463b087cf10d4daf8d8766514b2bf8f21bc5ef50905f95be227726"
+        }
+      ],
+      "legal_review_status": "pending_per_article_licensor_and_third_party_rights",
+      "privacy_review_status": "pending_article_specific_privacy_and_sensitive_content",
+      "clinical_review_status": "pending_article_relevance_and_quality_review",
+      "technical_review_status": "five_existing_packages_and_texts_verified",
+      "acquisition_status": "existing_candidates_preserved_no_redownload",
+      "training_eligible": false,
+      "acquisition_plan": "Resume candidate discovery only under current PMC terms, with no concurrent requests, no more than 3 requests/second, and >100-request jobs outside weekday 05:00-21:00 US Eastern time. Record discovery/acquisition counters. Preserve each article's license metadata without using an automated license allowlist; review third-party components, provenance, and attribution. Training use requires three current authority decisions for the exact purpose."
+    }
+  ]
+}

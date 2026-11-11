@@ -32,39 +32,32 @@ day:
 | First objective | From-scratch, general-language foundation pretraining. The planned 500M parameter configuration is not authorized or committed until corpus sufficiency and target-hardware qualification are established. |
 | Initial supported language | English only. This is a training-scope decision, not a claim that the model or PAMHA products are validated for English clinical use. |
 | Intended role | A general-language base model underlying future PAMHA products and integrations, not a standalone mental-health or clinical system. |
-| Target age range | Ages 14–68 inclusive. This includes minors aged 14–17 and therefore requires explicit legal/privacy/ethical treatment of minors' data. The range is a proposed intended-use boundary, not a model validation result. People under 14 or over 68 are outside the stated target scope; this does not establish that the model will reliably refuse or avoid serving them. |
-| Target jurisdictions | United Kingdom, United States, European Union, and additional “major English-speaking countries.” The additional countries are not enumerated, and the exact EU member-state / territorial and UK scope has not been specified. Legal review must resolve the covered countries/territories and applicable data-source rules before source approval. |
+| Target age range | Ages 14–68 inclusive. This includes minors aged 14–17 and therefore requires explicit consideration of minors' data. The range is a proposed intended-use boundary, not a model validation result. People under 14 or over 68 are outside the stated target scope; this does not establish that the model will reliably refuse or avoid serving them. |
+| Target jurisdictions | United Kingdom, United States, European Union, and additional “major English-speaking countries.” The additional countries are not enumerated, and the exact EU member-state / territorial and UK scope has not been specified. The Data Compliance Officer should identify relevant jurisdictions and seek specialist advice when a specific question warrants it. |
 | Intended role and deployment | A general-language base model underlying future PAMHA products and integrations. The intended platform types include social, therapist, employee wellbeing, healthcare/wellbeing, research/institution, and API deployments. These are not individually approved deployment contexts; each requires its own downstream assessment. |
 | Non-goals | No autonomous diagnosis, treatment, clinical decision-making, or crisis response; no clinical-readiness claim; no mental-health domain adaptation, conversational SFT, or safety tuning in this foundation-pretraining phase; no capability claim for languages other than English. Those later objectives require separate scope, data, and evaluation approvals. |
-| Accountable reviews | Legal reviewer nominated: **Anebo Amutuhaire**; legal qualification and delegated authority for this review must be verified. Privacy reviewer: **not assigned**. Qualified clinical/data steward: **not assigned**. No approvals or reviewer evidence references have been supplied. |
-| Evidence location | An approved internal evidence repository and reference convention are **not established**. Do not put confidential review documents or sensitive data in this Git repository. |
+| Accountable reviews | Data Compliance Officer: provenance, rights, privacy, and restrictions. Approved Mental Health Professional: clinical relevance, safety, and quality. CEO: strategic and final executive decision. Their decision identities are recorded by the workflow but are not authenticated by the CLI. |
+| Evidence location | No shared evidence repository is established. Use access-controlled storage where needed; an uploaded evidence attachment is not a prerequisite for an officer's decision. Do not put confidential review documents or sensitive data in this Git repository. |
 
 These are scope decisions only. They do not approve any dataset, create training
 permission, or authorize acquisition, preparation, tokenizer fitting, or
 training.
 
-## Updated general-language source eligibility policy
+## Three-authority approval policy
 
-On 2026-11-10, the project owner selected a source-evidence rule to remove
-case-by-case organizational sign-off as a prerequisite for general-language,
-non-health sources whose exact, pinned licence explicitly permits AI training,
-commercial use, and adaptation. PAMHA must retain the official source/licence
-evidence, source revision and hashes, comply with attribution, and exclude
-records with unresolved provenance, privacy, sensitive-content, or other
-rights concerns. A public URL, public download, or dataset-card label alone is
-not sufficient evidence that the licence covers the records. Ambiguous or
-incompatible terms remain excluded.
+The earlier owner-selected source-eligibility policy in this document is
+superseded. Each training use requires separate decisions from the Data
+Compliance Officer, Approved Mental Health Professional, and CEO for the
+exact registered documents and purpose. Missing license attachments or
+unresolved assessments go to the responsible officer; they are not automatic
+rejections. An explicit restriction remains binding for the activity it
+covers. Internal company decisions do not create third-party rights, override
+contracts or law, or require an external legal opinion for every dataset.
 
-This policy does not waive content screening, source/document provenance,
-deduplication and group-split checks, locked test handling, or independent
-release verification. It does not extend to mental-health or other sensitive
-corpora. The current registry and preparation code still require a human
-`approved` review record; this policy change has not yet been implemented in
-the runtime. Until that is deliberately implemented and tested, the existing
-training-time gate remains authoritative.
-
-The immediate review owners and required follow-up are tracked in the
-[source-by-source approval worklist and decision templates](corpus-source-approval-worklist.md).
+The [source-by-source worklist](corpus-source-approval-worklist.md) is a
+historical research record, not a decision substitute. Technical, privacy,
+rights, and clinical checks continue to apply; acquisition is not training
+approval.
 
 ## Phase 1 source and subset dispositions
 
@@ -87,11 +80,12 @@ any future approval.
 | MentalChat16K `Synthetic_Data_10K.csv` | Separate pending subset; not selected for general-language foundation pretraining. | Verify data rights beyond the dataset-card label, synthetic-generation provenance, privacy, content quality, and clinical/safety suitability before any separate SFT decision. |
 | MentalChat16K `Interview_Data_6K.csv` | Separate pending subset; not selected for general-language foundation pretraining. | Require source/trial-controller authority, participant consent scope, privacy/re-identification review, commercial AI-training permission, retention/withdrawal terms, and transcript-level grouping. It must not inherit any decision for the synthetic subset. |
 
-No positive decisions are recorded in the local registry: source permission
-fields are unknown, health-content review is pending, all 11 documents are
-pending/unprocessed, and the approval-history table is empty. Do not write
-approval records or change permission fields until accountable reviewers have
-provided affirmative, source- and subset-specific evidence.
+The 2026-11-10 local-registry snapshot recorded no affirmative decisions in
+the legacy approval-history table; source permission fields were unknown and
+the 11 registered documents were pending/unprocessed. That historical record
+does not determine current three-authority status. Do not invent permission
+facts; record each officer's actual decision and rationale, including
+unresolved questions and any conditions.
 
 ## English general-language source shortlist
 
@@ -105,8 +99,8 @@ production tokenizer. No eligible-token inventory is available.
 
 | Candidate | Potential contribution | Disposition and decision gate |
 |---|---|---|
-| [Project Gutenberg](https://www.gutenberg.org/policy/permission.html) | English literary and historical prose; potentially a substantial public-domain subset. | Candidate only. Its permissions page says most ebooks are US public domain and warns users outside the US to confirm rights locally. Review each title/edition and intended jurisdictions; exclude items without jurisdiction-specific rights evidence and separate Project Gutenberg trademark/branding from content rights. |
-| [English Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights) | Broad encyclopedic English prose. | Hold for qualified counsel. Wikipedia documents CC BY-SA 4.0 and GFDL terms with attribution and share-alike obligations; compatibility with PAMHA's commercial model, distribution, and obligations has not been decided. Do not acquire or count it as eligible pending that decision. |
+| [Project Gutenberg](https://www.gutenberg.org/policy/permission.html) | English literary and historical prose; potentially a substantial public-domain subset. | Candidate only. Its permissions page says most ebooks are US public domain and warns users outside the US to confirm rights locally. Present title/edition and jurisdiction questions to the Data Compliance Officer; missing jurisdiction evidence is unresolved, not proof of prohibition. Separate Project Gutenberg trademark/branding from content rights. |
+| [English Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights) | Broad encyclopedic English prose. | Candidate for authority review. Wikipedia documents CC BY-SA 4.0 and GFDL terms with attribution and share-alike obligations; compatibility with PAMHA's commercial model and distribution has not been decided. The Data Compliance Officer may seek specialist advice if needed; no routine external legal opinion is required. |
 | [PMC Open Access Subset](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | Scientific/medical language, not broad general prose. | Candidate only for a separately bounded scientific subset. Review per-article licence, third-party material, privacy, and PMC retrieval terms; not sufficient alone for a general-language corpus. |
 | [Mozilla Common Voice dataset documentation](https://github.com/common-voice/cv-dataset/blob/main/README.md) | Contributed sentences that may add spoken-language text coverage. | Hold. It is not a broad general-text corpus; verify exact release terms, sentence provenance, contributor consent, and any restrictions before considering text-only use. Do not ingest audio or speaker metadata by default. |
 | [Google FLEURS](https://huggingface.co/datasets/google/fleurs) | English speech-recognition transcriptions only; not broad general prose. | Pinned English `train.tsv` screened as a candidate; 1,293 unique English texts (~28,884 whitespace-delimited words) remain after exclusions and exact deduplication. The official dataset card declares CC BY 4.0, but this candidate is too small/narrow for foundation training and is not an immutable prepared release. Candidate hashes and reason-coded exclusions are recorded in the source worklist and local quarantine manifest. |
@@ -116,19 +110,17 @@ objective needs enough appropriately licensed, diverse English text; the
 eligible source mix must be determined after review. No corpus tokens may be
 counted as eligible from current raw or quarantined candidates.
 
-The current corpus registry still requires a human reviewer, evidence and its
-checksum, explicit commercial ML-training and AI-training permission,
-attribution and other rights review, privacy screening, and subject-matter
-review for health-related content. The project-owner policy change above is
-not yet reflected in that runtime. Preparation also verifies source and
-output hashes; a public URL or public download alone never establishes
-eligibility.
+The current registry requires separate decisions from the three designated
+authorities for each training use, but does not require an uploaded evidence
+document or checksum. Unknown rights information is recorded for assessment;
+explicit restrictions remain binding. Preparation verifies source and output
+hashes; a public URL or download alone does not establish approval.
 
 ## Initial external-source screening
 
 | Candidate | Potential collection | Official evidence reviewed | Initial disposition |
 |---|---|---|---|
-| [PMC Open Access Subset](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | Psychology, mental-health education, and scientific language | [PMC Article Datasets](https://pmc.ncbi.nlm.nih.gov/tools/textmining/) identifies licence classes it lists as commercial-use allowed and says licence terms vary; [PMC copyright notice](https://pmc.ncbi.nlm.nih.gov/about/copyright/) says to follow each article's copyright and licence statement and restricts automated retrieval to designated services. | **Candidate, not approved.** Consider only individually identified articles whose own licence and complete reuse rights are verified. Initial review should prioritize CC0 or CC BY items; separately escalate other licence classes and any third-party content. Exclude NC, untagged/custom, or unclear records. Screen for personal or sensitive health information and illustrations or quoted third-party works. Follow PMC's authorized retrieval route; do not crawl article pages. |
+| [PMC Open Access Subset](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | Psychology, mental-health education, and scientific language | [PMC Article Datasets](https://pmc.ncbi.nlm.nih.gov/tools/textmining/) identifies licence classes it lists as commercial-use allowed and says licence terms vary; [PMC copyright notice](https://pmc.ncbi.nlm.nih.gov/about/copyright/) says to follow each article's copyright and licence statement and restricts automated retrieval to designated services. | **Candidate, not approved.** Preserve each article's licence and assess its exact scope, third-party content, and privacy. Non-commercial terms may restrict commercial uses, but metadata classification or absent terms alone is not a PAMHA rejection; the Data Compliance Officer records the actual scope and options. Screen for personal or sensitive health information and illustrations or quoted third-party works. Follow PMC's authorized retrieval route; do not crawl article pages. |
 | [Mozilla Common Voice dataset documentation](https://github.com/common-voice/cv-dataset/blob/main/README.md) | Possible general-language and African-language text coverage | The [scripted-speech dataset documentation](https://github.com/common-voice/cv-dataset/blob/main/datasets/scripted-speech/README.md) describes contributed sentences, source metadata, and optional speaker demographics; downloads are directed to Mozilla Data Collective. The documentation reviewed here did not establish the terms applicable to every sentence or release. | **Hold for terms and provenance review. Not approved.** Obtain the exact release's data card/terms and verify the rights covering each text sentence, source, applicable contributor consent, release version, and any restrictions before acquisition. For a text-only use, assess whether sentence-level provenance and consent can be retained; do not ingest speaker metadata or audio by default. |
 
 These are deliberately narrow leads, not a claim that either resource is ready
@@ -162,18 +154,21 @@ material merely because it is publicly viewable.
    case-by-case organizational sign-off only when its exact licence explicitly
    permits AI training, commercial use, and adaptation; licence scope and
    attribution are evidenced; and provenance, privacy, and safety checks pass.
-   Ambiguity or sensitive content remains blocked. Until the runtime implements
-   this route, its existing human-review gate still applies.
+   Missing or ambiguous information is surfaced to the responsible officer
+   for a decision; it is not itself a finding of prohibition. Actual terms
+   and legal restrictions remain binding.
 4. **Acquire and screen locally.** Keep originals access-controlled and
    separate from prepared text. Record the acquisition date/method and source
    hashes. Inspect schema and licence metadata, retain item-level provenance,
-   exclude restricted records, and review privacy/PII and health-content risks.
+   route unresolved rights questions to the Data Compliance Officer, and
+   review privacy/PII and health-content risks. Exclude only where an actual
+   restriction or a recorded authority decision requires exclusion.
 5. **Prepare and verify a new version.** Use the existing governed CLI to
    produce a versioned corpus. Review rejection/quarantine and quality reports;
-   verify manifest, file/content hashes, legal permissions, PII outcomes, source
-   isolation, and category composition. Do not start tokenizer experiments
-   until the prepared version and every contributing source satisfy the
-   eligibility rule and the runtime verification supports that rule.
+   verify manifest, file/content hashes, recorded decisions, PII outcomes,
+   source isolation, and category composition. Do not start tokenizer
+   experiments until the prepared version has three current decisions for
+   tokenizer fitting and the runtime verifies that approval snapshot.
 
 ## Evidence to retain per source
 
@@ -184,11 +179,11 @@ Use the existing [source schema](../configs/corpus-source.schema.json) and
   method/date;
 - licence name/version and evidence at the dataset level and, where rights
   vary, the individual-work level;
-- separate explicit commercial-use and AI-training permissions, restrictions,
-  attribution obligations, and jurisdiction-specific public-domain evidence
-  when applicable;
-- named reviewer, review date, review rationale, approval status, and a
-  checksum-verified evidence reference;
+- known commercial-use and AI-training permissions (unknown is permitted as
+  an unresolved value), restrictions, attribution obligations, and
+  jurisdictional information where applicable;
+- the three named authority identities, decision dates, rationales,
+  conditions, current status, optional evidence references, and expiry;
 - original-file checksum, stable item identifiers, privacy/PII screening
   decision, health-content review status, and any exclusions.
 
@@ -199,24 +194,24 @@ advice or a substitute for source review.
 
 ## Next actions
 
-1. Verify the legal reviewer's qualifications and authority; assign an
-   accountable privacy reviewer and qualified clinical/data steward. Establish
-   a protected evidence repository and reference convention. No approvals are
-   currently recorded.
+1. Use the three designated authorities for separate purpose-specific
+   decisions. Keep identities and decision records access-controlled; an
+   external legal opinion or evidence repository is not required for every
+   source.
 2. Resolve the 14–68 scope's minor-data requirements, the exact covered
    countries/territories, and which deployment settings the first model is
    actually intended to support. These questions remain relevant to downstream
    use even when a general-language source passes the source-licence rule.
 3. Decide whether to pursue each English source candidate above. Pin its exact
-   release and terms; apply the updated eligibility rule and privacy/provenance
-   checks. Keep unresolved records quarantined and training-ineligible.
+   release and available terms; route unknown rights information to the Data
+   Compliance Officer and preserve any actual restrictions. Do not equate
+   unresolved documentation with prohibition.
 4. If any specialized dataset is pursued for a later task, split its source
    decisions first. Register MentalChat synthetic and interview-derived
    subsets independently; split Kaggle files by verified upstream source
    rather than inheriting the bundle's top-level licence.
-5. Implement and test a registry/preparation eligibility path matching the
-   updated policy; do not bypass the current human-review implementation with
-   hand-edited registry state.
+5. Use the implemented registry/preparation workflow; do not bypass its
+   three-authority checks with hand-edited registry state.
 6. Acquire and measure appropriately licensed, access-controlled general
    sources; record exclusions, attribution, deduplication, and token/language/
    source composition. The FLEURS candidate alone is far too small.
@@ -250,16 +245,18 @@ python -m pamha_core.data.acquisition --all-approved
 
 PMC retrieval supports explicit PMCID values and bounded topic searches via
 E-utilities. Article front matter is checked through the official OAI-PMH
-service before full-text retrieval; only unambiguous CC0 or CC BY records
-proceed, and third-party content still needs review. PubMed acquisition
+service and its licence metadata is retained for review; missing, mixed, and
+non-commercial declarations do not automatically prevent candidate
+acquisition. Third-party content still needs review. PubMed acquisition
 requires a bounded query and is capped at 1,000 records; abstracts remain
 rights-pending candidates. MedlinePlus retrieval selects the latest official
 compressed health-topic feed, but only English full-summary fields are emitted as
 candidates; embedded site links and other elements are not copied into those
 records. The original XML package is retained unchanged. MeSH acquisition
 retains NLM attribution and non-endorsement requirements. OpenStax Psychology
-2e is blocked because CC BY-NC-SA 4.0 does not permit the proposed commercial
-use absent separate written permission.
+2e's CC BY-NC-SA 4.0 terms restrict commercial use. Any proposed use outside
+that scope must be decided by the authorities without representing their
+decision as a licence override.
 
 Use `--resume` with the same source arguments to resume an interrupted raw
 download. Existing raw files are checksum-verified and reused.
@@ -272,7 +269,8 @@ manifest's verification command checks
 recorded raw-file hashes; it does not certify source rights, extraction
 correctness, corpus quality, or training approval. The source register
 currently contains no commercially approved source, so `--all-approved`
-intentionally acquires nothing. Large PubMed baseline and PMC bulk archives
+intentionally acquires nothing. This acquisition selector is not a substitute
+for the three-authority training workflow. Large PubMed baseline and PMC bulk archives
 are not fetched automatically; the configured disk budget and rights
 constraints require bounded, individually justified retrieval.
 
@@ -295,9 +293,10 @@ hashes. These reports do not approve any dataset for training.
 PMC discovery uses NCBI E-utilities for bounded topic searches and the
 official [PMC OAI-PMH service](https://pmc.ncbi.nlm.nih.gov/tools/oai/) for
 article-level `pmc_fm` license metadata followed by the `pmc` full-text XML.
-Only one unambiguous CC0 or CC BY record proceeds to download. Search and
-retrieval are sequential and rate-limited; non-commercial, mixed, missing, or
-unclear licenses are rejected before full-text retrieval. The default query
+Each discovered article's metadata is retained and candidate acquisition may
+proceed without a blanket license allowlist. Search and retrieval are
+sequential and rate-limited; this does not approve any article for training.
+The default query
 set is in `configs/pmc-search-queries.json`.
 
 An example bounded 500-article target (not a claim that 500 articles will be

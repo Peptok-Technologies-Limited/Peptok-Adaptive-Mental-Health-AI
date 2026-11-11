@@ -459,7 +459,7 @@ def prepare_specialized_datasets(catalog_path: Path, workspace_root: Path) -> di
 
 	report = {
 		"schema_version": 1,
-		"status": "quarantined_pending_legal_privacy_clinical_review",
+		"status": "quarantined_pending_three_authority_review",
 		"training_eligible": False,
 		"foundation_pretraining_eligible": False,
 		"created_at": datetime.now(timezone.utc).isoformat(),
@@ -494,7 +494,7 @@ def discover_specialized_datasets(catalog_path: Path, workspace_root: Path) -> l
 	if registry_path.is_file():
 		registry_documents = DatasetRegistry(
 			registry_path, tenant_id=catalog["tenant_id"]
-		).approved_documents()
+		).approved_documents(purpose="supervised_finetuning")
 	result = []
 	for dataset in catalog["datasets"]:
 		dataset_documents = [
@@ -502,10 +502,9 @@ def discover_specialized_datasets(catalog_path: Path, workspace_root: Path) -> l
 		]
 		approved_hashes = {
 			item["document_sha256"] for item in dataset_documents
-			if item["approval_status"] == "approved"
-			and item["commercial_ml_training_permission"] == 1
-			and item["ai_training_permission"] == 1
-			and item["health_content_review_status"] == "approved"
+			if item["approval_status"] in (
+				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+			)
 		}
 		report = reports.get(dataset["id"], {})
 		available_roles = set()
@@ -523,7 +522,13 @@ def discover_specialized_datasets(catalog_path: Path, workspace_root: Path) -> l
 		result.append({
 			"dataset_id": dataset["id"],
 			"dataset_name": dataset["dataset_name"],
-			"status": "approved" if available_roles else report.get("approval_status", "not_processed"),
+			"status": (
+				"APPROVED_WITH_CONDITIONS"
+				if any(item["approval_status"] == "APPROVED_WITH_CONDITIONS" for item in dataset_documents)
+				and available_roles
+				else "APPROVED_FOR_TRAINING" if available_roles
+				else report.get("approval_status", "not_processed")
+			),
 			"training_eligible": False,
 			"foundation_pretraining": False,
 			"approved_candidate_roles": sorted(available_roles),
@@ -571,18 +576,17 @@ def load_approved_specialized_records(
 	if not documents:
 		raise PermissionError(f"No PAMHA registry approvals exist for {dataset_id}")
 	valid_approvals = {
-		item["document_id"] for item in registry.approved_documents()
+		item["document_id"] for item in registry.approved_documents(purpose="supervised_finetuning")
 		if item["dataset_name"] == dataset["dataset_name"]
 	}
 	approved_hashes = {
 		item["document_sha256"] for item in documents
 		if item["document_id"] in valid_approvals
-		and item["commercial_ml_training_permission"] == 1
-		and item["ai_training_permission"] == 1
-		and item["health_content_review_status"] == "approved"
 	}
 	if not approved_hashes:
-		raise PermissionError(f"{dataset_id} is pending legal, privacy, and clinical review")
+		raise PermissionError(
+			f"{dataset_id} has no three-authority approval for supervised_finetuning"
+		)
 	for document in documents:
 		raw_path = Path(document["raw_path"])
 		if not raw_path.is_file() or _sha256_file(raw_path) != document["document_sha256"]:

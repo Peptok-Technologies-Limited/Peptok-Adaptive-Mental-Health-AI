@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import sqlite3
@@ -5,6 +6,7 @@ import sqlite3
 import pytest
 
 from pamha_core.data import DatasetRegistry, prepare_corpus, split_document_groups
+from pamha_core.data.preparation import _check_approval, verify_prepared_dataset
 
 
 def register_source(registry: DatasetRegistry, *, commercial_permission=True) -> str:
@@ -35,7 +37,25 @@ def approved_review_details() -> dict:
 	}
 
 
-def test_document_requires_explicit_review_evidence(tmp_path):
+def record_three_authority_approvals(
+	registry, source_id, document_ids, *, purpose="tokenizer_fitting",
+	decision="APPROVED_FOR_TRAINING", conditions=None,
+):
+	results = []
+	for role in (
+		"Data Compliance Officer",
+		"Approved Mental Health Professional",
+		"Chief Executive Officer",
+	):
+		results.append(registry.record_authority_decision(
+			source_id, document_ids, purpose=purpose, authority_role=role,
+			decision=decision, identity=f"Test {role}", decided_at="2026-01-03",
+			rationale=f"Synthetic test decision by {role}.", conditions=conditions or [],
+		))
+	return results
+
+
+def test_legacy_document_review_evidence_does_not_authorize_training(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry)
 	document_path = tmp_path / "fixture.txt"
@@ -52,9 +72,32 @@ def test_document_requires_explicit_review_evidence(tmp_path):
 	registry.review_document(document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
 						 evidence_ref=str(evidence), evidence_sha256=evidence_hash,
 						 details=approved_review_details())
-	assert len(registry.approved_documents()) == 1
+	assert registry.approved_documents() == []
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "PENDING_COMPLIANCE_REVIEW"
 	with registry._connect() as connection:
 		assert connection.execute("SELECT COUNT(*) FROM approval_history").fetchone()[0] == 1
+
+
+def test_missing_legacy_evidence_attachment_does_not_invalidate_snapshot(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "fixture.txt"
+	document_path.write_text("Synthetic legacy snapshot fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	evidence_path = tmp_path / "evidence.txt"
+	evidence_path.write_text("Historical evidence attachment.", encoding="utf-8")
+	evidence_hash = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+	registry.review_document(
+		document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path), evidence_sha256=evidence_hash,
+		details=approved_review_details(),
+	)
+	snapshot = registry.approval_snapshot([document_id])
+
+	evidence_path.unlink()
+	registry.verify_approval_snapshot(snapshot)
 
 
 def test_source_tokenizer_category_is_preserved_in_document_provenance(tmp_path):
@@ -95,21 +138,37 @@ def test_source_rejects_unknown_tokenizer_category(tmp_path):
 			category="general_language", tokenizer_category="unclassified")
 
 
-def test_approval_rejected_when_source_lacks_commercial_permission(tmp_path):
+def test_missing_license_and_permission_metadata_are_not_automatic_vetoes(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
-	source_id = register_source(registry, commercial_permission=None)
+	source_id = registry.register_source(
+		dataset_name="Synthetic source with unknown rights metadata",
+		original_source="Synthetic fixture",
+		publisher="Test",
+		license_name="unknown",
+		license_version="unknown",
+		commercial_ml_training_permission=None,
+		ai_training_permission=None,
+		acquisition_method="synthetic test fixture",
+		source_type="other_approved",
+		modification_restrictions="unknown",
+		redistribution_restrictions="unknown",
+		attribution_requirements="unknown",
+		date_acquired="2026-01-01",
+		category="general_language",
+	)
 	document_path = tmp_path / "fixture.txt"
-	document_path.write_text("Synthetic source content that cannot be approved.", encoding="utf-8")
+	document_path.write_text("Synthetic source content with unresolved permissions.", encoding="utf-8")
 	document_id = registry.register_document(source_id, document_path)
-	evidence = tmp_path / "evidence.txt"
-	evidence.write_text("Demonstration only.", encoding="utf-8")
-	with pytest.raises(ValueError, match="explicit commercial ML-training permission"):
-		registry.review_document(document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
-							 evidence_ref=str(evidence), evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest(),
-							 details=approved_review_details())
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "PENDING_COMPLIANCE_REVIEW"
+	record_three_authority_approvals(registry, source_id, [document_id])
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "APPROVED_FOR_TRAINING"
 
 
-def test_approval_requires_explicit_ai_training_permission(tmp_path):
+def test_missing_ai_training_permission_does_not_auto_reject_or_approve(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = registry.register_source(
 		dataset_name="Synthetic source", original_source="Synthetic fixture", publisher="Test",
@@ -120,30 +179,58 @@ def test_approval_requires_explicit_ai_training_permission(tmp_path):
 		attribution_requirements="Test attribution", date_acquired="2026-01-01",
 		category="general_language")
 	document_path = tmp_path / "fixture.txt"
-	document_path.write_text("Synthetic source content that cannot be approved.", encoding="utf-8")
+	document_path.write_text("Synthetic source content with unresolved permissions.", encoding="utf-8")
 	document_id = registry.register_document(source_id, document_path)
-	evidence = tmp_path / "evidence.txt"
-	evidence.write_text("Demonstration only.", encoding="utf-8")
-	with pytest.raises(ValueError, match="explicit AI-training permission"):
-		registry.review_document(document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
-							 evidence_ref=str(evidence), evidence_sha256=hashlib.sha256(
-								 evidence.read_bytes()).hexdigest(),
-							 details=approved_review_details())
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "PENDING_COMPLIANCE_REVIEW"
+	record_three_authority_approvals(registry, source_id, [document_id])
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "APPROVED_FOR_TRAINING"
 
 
-def test_public_domain_source_requires_jurisdiction_verification(tmp_path):
+def test_authority_workflow_surfaces_each_pending_decision(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
-	with pytest.raises(ValueError, match="jurisdiction-specific verification"):
-		registry.register_source(
-			dataset_name="Synthetic public-domain fixture", original_source="Synthetic fixture",
-			publisher="Test", license_name="Public domain", license_version="1",
-			commercial_ml_training_permission=True, ai_training_permission=True,
-			acquisition_method="synthetic test fixture", source_type="public_domain",
-			modification_restrictions="None", redistribution_restrictions="None",
-			attribution_requirements="None", date_acquired="2026-01-01", category="general_language")
+	source_id = register_source(registry)
+	document_path = tmp_path / "workflow.txt"
+	document_path.write_text("Synthetic workflow fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	decisions = (
+		("Data Compliance Officer", "PENDING_CLINICAL_REVIEW"),
+		("Approved Mental Health Professional", "PENDING_CEO_APPROVAL"),
+		("Chief Executive Officer", "APPROVED_FOR_TRAINING"),
+	)
+	for role, expected_status in decisions:
+		registry.record_authority_decision(
+			source_id,
+			[document_id],
+			purpose="tokenizer_fitting",
+			authority_role=role,
+			decision="APPROVED_FOR_TRAINING",
+			identity=f"Synthetic {role}",
+			decided_at="2026-01-03",
+			rationale=f"Synthetic test decision by {role}.",
+		)
+		assert registry.training_approval_status(
+			document_id, purpose="tokenizer_fitting"
+		)["status"] == expected_status
 
 
-def test_public_domain_approval_requires_jurisdiction_specific_review(tmp_path):
+def test_public_domain_source_can_be_registered_while_jurisdiction_is_unresolved(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = registry.register_source(
+		dataset_name="Synthetic public-domain fixture", original_source="Synthetic fixture",
+		publisher="Test", license_name="Public domain", license_version="1",
+		commercial_ml_training_permission=None, ai_training_permission=None,
+		acquisition_method="synthetic test fixture", source_type="public_domain",
+		modification_restrictions="Unresolved", redistribution_restrictions="Unresolved",
+		attribution_requirements="Unresolved", date_acquired="2026-01-01", category="general_language")
+	assert registry.all_documents() == []
+	assert source_id
+
+
+def test_unresolved_public_domain_metadata_is_not_an_automatic_training_veto(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = registry.register_source(
 		dataset_name="Synthetic public-domain fixture", original_source="Synthetic fixture",
@@ -166,7 +253,323 @@ def test_public_domain_approval_requires_jurisdiction_specific_review(tmp_path):
 		document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
 		evidence_ref=str(evidence), evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest(),
 		details=details)
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "PENDING_COMPLIANCE_REVIEW"
+	record_three_authority_approvals(registry, source_id, [document_id])
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "APPROVED_FOR_TRAINING"
+
+
+def _founder_assessment(allowed_uses=None, blocking_issues=None):
+	return {
+		"allowed_uses": allowed_uses or ["tokenizer_fitting"],
+		"assessment_summary": "Rights and technical evidence reviewed; approval is limited to the listed use.",
+		"assessment_prepared_by": "Copilot",
+		"decision_rationale": "Founder reviewed the documented evidence and approves this limited internal use.",
+		"evidence_reviewed": ["license.txt", "dataset-card.md", "technical-review.json"],
+		"risk_assessment": {
+			"legal": "Commercial AI training permission is documented for this fixture.",
+			"privacy": "No personal or sensitive material in the synthetic fixture.",
+			"clinical": "Not clinical content.",
+			"technical": "Source hashes and extraction have been checked.",
+			"quality": "The text passes the applicable quality checks.",
+			"unresolved_issues": [],
+			"blocking_issues": blocking_issues or [],
+		},
+	}
+
+
+def test_legacy_founder_decision_is_historical_and_does_not_authorize_training(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "founder-approved.txt"
+	document_path.write_text("Synthetic founder workflow fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	unselected_path = tmp_path / "founder-unselected.txt"
+	unselected_path.write_text("This document is outside the explicit decision scope.", encoding="utf-8")
+	unselected_id = registry.register_document(source_id, unselected_path)
+	evidence = tmp_path / "founder-evidence.txt"
+	evidence.write_text("Synthetic evidence record.", encoding="utf-8")
+	evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
+
+	details = _founder_assessment()
+	details["risk_assessment"]["unresolved_issues"] = [{
+		"issue": "Foundation-model pretraining permission is not established.",
+		"applies_to_uses": ["foundation_model_pretraining", "supervised_finetuning"],
+		"required_action": "Obtain explicit permission before authorizing those uses.",
+	}]
+	decision_id = registry.review_dataset(
+		source_id, [document_id], status="approved", decision_maker="Project Owner",
+		decided_at="2026-01-02", evidence_ref=str(evidence), evidence_sha256=evidence_hash,
+		details=details,
+	)
 	assert registry.get_document(document_id)["approval_status"] == "approved"
+	assert registry.get_document(unselected_id)["approval_status"] == "pending"
+	assert _check_approval(
+		registry.get_document(document_id), purpose="tokenizer_fitting"
+	) == "approval_status_PENDING_COMPLIANCE_REVIEW"
+	assert _check_approval(
+		registry.get_document(document_id), purpose="foundation_model_pretraining"
+	) == "approval_status_PENDING_COMPLIANCE_REVIEW"
+	assert registry.approved_documents(purpose="tokenizer_fitting") == []
+	assert registry.approved_documents(purpose="supervised_finetuning") == []
+	history = registry.dataset_decision_history(source_id)
+	assert len(history) == 1
+	assert history[0]["decision_id"] == decision_id
+	assert history[0]["decision_maker"] == "Project Owner"
+	assert history[0]["decision_role"] == "Founder and Project Owner"
+	assert history[0]["document_ids"] == [document_id]
+	assert history[0]["details"]["does_not_grant_third_party_rights"] is True
+
+
+def test_legacy_restriction_and_revocation_do_not_change_authority_status(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "restricted.txt"
+	document_path.write_text("Synthetic restricted workflow fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	evidence = tmp_path / "evidence.txt"
+	evidence.write_text("Synthetic evidence.", encoding="utf-8")
+	evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
+
+	registry.review_dataset(
+		source_id, [document_id], status="restricted", decision_maker="Project Owner",
+		decided_at="2026-01-02", evidence_ref=str(evidence), evidence_sha256=evidence_hash,
+		details=_founder_assessment(["tokenizer_fitting"]),
+	)
+	assert registry.get_document(document_id)["approval_status"] == "restricted"
+	assert _check_approval(
+		registry.get_document(document_id), purpose="tokenizer_fitting"
+	) == "approval_status_PENDING_COMPLIANCE_REVIEW"
+	assert registry.approved_documents(purpose="tokenizer_fitting") == []
+	assert registry.approved_documents(purpose="foundation_model_pretraining") == []
+
+	registry.review_dataset(
+		source_id, [document_id], status="pending", decision_maker="Project Owner",
+		decided_at="2026-01-03", evidence_ref=str(evidence), evidence_sha256=evidence_hash,
+		details={
+			"decision_rationale": "Revoked pending new rights evidence.",
+			"assessment_summary": "Commercial reuse scope needs reassessment.",
+			"assessment_prepared_by": "Copilot",
+			"evidence_reviewed": ["Prior assessment"],
+			"risk_assessment": {
+				"legal": "New rights evidence is required.",
+				"privacy": "Not reassessed.",
+				"clinical": "Not reassessed.",
+				"technical": "Existing technical evidence retained.",
+				"quality": "Not reassessed.",
+				"unresolved_issues": [{
+					"issue": "Commercial reuse scope requires reassessment.",
+					"applies_to_uses": ["tokenizer_fitting"],
+					"required_action": "Obtain adequate commercial reuse evidence.",
+				}],
+				"blocking_issues": [],
+			},
+		},
+	)
+	assert registry.get_document(document_id)["approval_status"] == "pending"
+	assert registry.approved_documents(purpose="tokenizer_fitting") == []
+	assert [item["status"] for item in registry.dataset_decision_history(source_id)] == [
+		"restricted", "pending",
+	]
+	assert registry.dataset_decision_history(source_id)[0]["details"]["decision_id"] != (
+		registry.dataset_decision_history(source_id)[1]["details"]["decision_id"])
+
+
+def test_actual_restriction_and_non_authority_identity_are_enforced(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = registry.register_source(
+		dataset_name="Restricted synthetic source", original_source="Synthetic fixture",
+		publisher="Test", license_name="Terms explicitly prohibit AI training", license_version="1",
+		commercial_ml_training_permission=False, ai_training_permission=False,
+		acquisition_method="synthetic test fixture", source_type="other_approved",
+		modification_restrictions="No AI training", redistribution_restrictions="Test",
+		attribution_requirements="Test", date_acquired="2026-01-01", category="general_language",
+	)
+	document_path = tmp_path / "blocked.txt"
+	document_path.write_text("Synthetic restriction fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	record_three_authority_approvals(registry, source_id, [document_id])
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "RESTRICTED_BY_LAW_OR_LICENCE"
+	with pytest.raises(ValueError, match="authority_role must be one of"):
+		registry.record_authority_decision(
+			source_id, [document_id], purpose="tokenizer_fitting",
+			authority_role="Copilot", decision="APPROVED_FOR_TRAINING",
+			identity="Copilot", decided_at="2026-01-03", rationale="Not an authority.",
+		)
+
+
+def test_noncommercial_training_can_be_conditionally_approved_without_commercial_deployment(
+	tmp_path, monkeypatch,
+):
+	monkeypatch.setenv("PAMHA_TEST_SET_KEY", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
+	monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "noncommercial-training-test")
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = registry.register_source(
+		dataset_name="Noncommercial synthetic source",
+		original_source="Synthetic fixture",
+		publisher="Test",
+		license_name="Synthetic noncommercial terms",
+		license_version="1",
+		commercial_ml_training_permission=False,
+		ai_training_permission=True,
+		acquisition_method="synthetic test fixture",
+		source_type="other_approved",
+		modification_restrictions="Test only",
+		redistribution_restrictions="Test only",
+		attribution_requirements="Test fixture",
+		date_acquired="2026-01-01",
+		category="general_language",
+	)
+	document_ids = []
+	for index, text in enumerate((
+		"Synthetic noncommercial passage one describes careful reading and clear communication.",
+		"Synthetic noncommercial passage two describes thoughtful questions and useful examples.",
+		"Synthetic noncommercial passage three describes precise language and respectful discussion.",
+	)):
+		document_path = tmp_path / f"noncommercial-training-{index}.txt"
+		document_path.write_text(text, encoding="utf-8")
+		document_ids.append(registry.register_document(source_id, document_path))
+	record_three_authority_approvals(
+		registry, source_id, document_ids, purpose="tokenizer_fitting",
+		decision="APPROVED_WITH_CONDITIONS",
+		conditions=["Non-commercial tokenizer experimentation only."],
+	)
+
+	training_status = registry.training_approval_status(
+		document_ids[0], purpose="tokenizer_fitting"
+	)
+	assert training_status["status"] == "APPROVED_WITH_CONDITIONS"
+	assert "commercial_ml_training_not_permitted" in training_status["restrictions"]
+	assert any("does not authorize commercial use" in item for item in training_status["conditions"])
+	assert registry.training_approval_status(
+		document_ids[0], purpose="commercial_deployment"
+	)["status"] == "RESTRICTED_BY_LAW_OR_LICENCE"
+	prepared = prepare_corpus(
+		registry.path, tmp_path / "prepared", tenant_id="local",
+		dataset_name="noncommercial-conditional-test", min_characters=40, vocab_size=64,
+	)
+	manifest = verify_prepared_dataset(prepared)
+	assert manifest["counts"]["accepted_text_documents"] == 3
+	assert all(
+		item["approval_status"] == "APPROVED_WITH_CONDITIONS"
+		for item in manifest["documents"]
+	)
+
+
+def test_three_authorities_can_record_conditional_tokenizer_approval(tmp_path, monkeypatch):
+	monkeypatch.setenv("PAMHA_TEST_SET_KEY", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
+	monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "three-authority-workflow-test")
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	texts = [
+		"Synthetic English passage one describes careful reading, clear communication, and everyday learning.",
+		"Synthetic English passage two describes thoughtful questions, useful examples, and patient practice.",
+		"Synthetic English passage three describes precise language, organized ideas, and respectful discussion.",
+	]
+	document_ids = []
+	for index, text in enumerate(texts):
+		path = tmp_path / f"source-{index}.txt"
+		path.write_text(text, encoding="utf-8")
+		document_ids.append(registry.register_document(source_id, path))
+	record_three_authority_approvals(
+		registry, source_id, document_ids, decision="APPROVED_WITH_CONDITIONS",
+		conditions=["Synthetic test condition: tokenizer experimentation only."],
+	)
+	prepared = prepare_corpus(
+		registry.path, tmp_path / "prepared", tenant_id="local",
+		dataset_name="three-authority-conditional-test", min_characters=40, vocab_size=64,
+	)
+	manifest = verify_prepared_dataset(prepared)
+	assert manifest["counts"]["accepted_text_documents"] == 3
+	assert all(item["approval_status"] == "APPROVED_WITH_CONDITIONS" for item in manifest["documents"])
+	assert all(
+		len(item["authority_approvals"]) == 3
+		for item in manifest["documents"]
+	)
+	assert all(
+		"Synthetic test condition: tokenizer experimentation only."
+		in item["approval_conditions"]
+		for item in manifest["documents"]
+	)
+
+
+def test_internal_research_approval_is_separate_from_commercial_training(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = registry.register_source(
+		dataset_name="Noncommercial synthetic source",
+		original_source="Synthetic fixture",
+		publisher="Test",
+		license_name="Synthetic noncommercial terms",
+		license_version="1",
+		commercial_ml_training_permission=False,
+		ai_training_permission=True,
+		acquisition_method="synthetic test fixture",
+		source_type="other_approved",
+		modification_restrictions="Test only",
+		redistribution_restrictions="Test only",
+		attribution_requirements="Test fixture",
+		date_acquired="2026-01-01",
+		category="general_language",
+	)
+	document_path = tmp_path / "noncommercial.txt"
+	document_path.write_text("Synthetic internal research fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	with pytest.raises(ValueError, match="human-only scope"):
+		registry.record_authority_decision(
+			source_id, [document_id], purpose="internal_research",
+			authority_role="Data Compliance Officer", decision="APPROVED_FOR_TRAINING",
+			identity="Synthetic compliance reviewer", decided_at="2026-01-03",
+			rationale="Synthetic test decision.",
+		)
+	record_three_authority_approvals(
+		registry, source_id, [document_id], purpose="internal_research",
+		decision="APPROVED_WITH_CONDITIONS",
+		conditions=["Internal analysis only; no model training or commercial use."],
+	)
+
+	assert registry.training_approval_status(
+		document_id, purpose="internal_research"
+	)["status"] == "APPROVED_WITH_CONDITIONS"
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "PENDING_COMPLIANCE_REVIEW"
+
+
+def test_dataset_decision_rejects_documents_from_another_source(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	first_source = register_source(registry)
+	second_source = register_source(registry)
+	document_path = tmp_path / "wrong-source.txt"
+	document_path.write_text("Synthetic source binding fixture.", encoding="utf-8")
+	document_id = registry.register_document(first_source, document_path)
+	evidence = tmp_path / "evidence.txt"
+	evidence.write_text("Synthetic evidence.", encoding="utf-8")
+	with pytest.raises(ValueError, match="must belong to this source"):
+		registry.review_dataset(
+			second_source, [document_id], status="rejected", decision_maker="Project Owner",
+			decided_at="2026-01-02", evidence_ref=str(evidence),
+			evidence_sha256=hashlib.sha256(evidence.read_bytes()).hexdigest(),
+			details={
+				"decision_rationale": "Rejected.",
+				"assessment_summary": "Rights evidence is not sufficient for the proposed use.",
+				"assessment_prepared_by": "Copilot",
+				"evidence_reviewed": ["Source identity record"],
+				"risk_assessment": {
+					"legal": "Rejected.",
+					"privacy": "Not reviewed.",
+					"clinical": "Not reviewed.",
+					"technical": "Not reviewed.",
+					"quality": "Not reviewed.",
+					"unresolved_issues": [],
+					"blocking_issues": [],
+				},
+			},
+		)
 
 
 def test_registry_migrates_existing_source_rows_without_granting_new_permission(tmp_path):
@@ -211,7 +614,7 @@ def test_pending_document_is_not_exported_to_training_corpus(tmp_path):
 	assert len(reports) == 1
 	report = json.loads(reports[0].read_text(encoding="utf-8"))
 	assert report["status"] == "failed"
-	assert report["documents"][0]["reason"] == "approval_status_pending"
+	assert report["documents"][0]["reason"] == "approval_status_PENDING_COMPLIANCE_REVIEW"
 
 
 def test_registry_isolates_tenants(tmp_path):

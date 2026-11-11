@@ -19,6 +19,15 @@ from pamha_core.tokenizer.term_benchmark import load_specialist_term_benchmark
 from pamha_core.tokenizer.tokenizer import make_tokenizer
 from pamha_core.tokenizer.training import _train_bytelevel_bpe, evaluate_tokenizer
 
+_AUTHORITY_APPROVALS = [
+	{"authority_role": role, "decision": "APPROVED_FOR_TRAINING"}
+	for role in (
+		"Data Compliance Officer",
+		"Approved Mental Health Professional",
+		"Chief Executive Officer",
+	)
+]
+
 
 def test_byte_tokenizer_round_trip_and_metadata(tmp_path):
 	tokenizer = ByteTokenizer()
@@ -153,7 +162,8 @@ def test_composition_sampler_hits_configured_reference_token_proportions():
 					"document_id": f"{category}-{source_index}-{document_index}",
 					"source_id": f"{category}-source-{source_index}",
 					"tokenizer_category": category,
-					"approval_status": "approved",
+					"approval_status": "APPROVED_FOR_TRAINING",
+					"authority_approvals": _AUTHORITY_APPROVALS,
 					"assigned_split": "train",
 					"text": " ".join(f"w{index}" for index in range(10)),
 				})
@@ -179,7 +189,8 @@ def test_composition_sampler_rejects_missing_bucket():
 				"document_id": "doc-1",
 				"source_id": "source-1",
 				"tokenizer_category": "general_english",
-				"approval_status": "approved",
+				"approval_status": "APPROVED_FOR_TRAINING",
+				"authority_approvals": _AUTHORITY_APPROVALS,
 				"assigned_split": "train",
 				"text": "one two three",
 			}],
@@ -188,9 +199,8 @@ def test_composition_sampler_rejects_missing_bucket():
 		)
 
 
-def test_specialist_benchmark_requires_rights_and_verified_term_hash(tmp_path):
+def test_specialist_benchmark_requires_three_authorities_and_verified_term_hash(tmp_path):
 	terms = [f"verified medical term {index}" for index in range(5000)]
-	evidence = b"reviewed source evidence"
 	benchmark = {
 		"schema_version": 1,
 		"term_count": len(terms),
@@ -202,10 +212,22 @@ def test_specialist_benchmark_requires_rights_and_verified_term_hash(tmp_path):
 			"url": "https://example.invalid/terms",
 			"version": "2026",
 			"license": "Test-only verified terms",
-			"review_status": "approved",
-			"reviewer": "test reviewer",
-			"evidence_ref": "test-evidence",
-			"evidence_sha256": hashlib.sha256(evidence).hexdigest(),
+			"purpose": "tokenizer_fitting",
+			"approval_status": "APPROVED_FOR_TRAINING",
+			"authority_approvals": [
+				{
+					"authority_role": role,
+					"decision": "APPROVED_FOR_TRAINING",
+					"identity": f"Synthetic {role}",
+					"decided_at": "2026-01-03",
+					"rationale": f"Synthetic test decision by {role}.",
+				}
+				for role in (
+					"Data Compliance Officer",
+					"Approved Mental Health Professional",
+					"Chief Executive Officer",
+				)
+			],
 			"source_file_sha256": hashlib.sha256(b"controlled vocabulary source").hexdigest(),
 		},
 		"terms": terms,
@@ -214,9 +236,9 @@ def test_specialist_benchmark_requires_rights_and_verified_term_hash(tmp_path):
 	path.write_text(json.dumps(benchmark), encoding="utf-8")
 	loaded = load_specialist_term_benchmark(path)
 	assert len(loaded["terms"]) == 5000
-	assert loaded["metadata"]["status"] == "approved"
+	assert loaded["metadata"]["status"] == "APPROVED_FOR_TRAINING"
 
-	benchmark["source"]["review_status"] = "pending"
+	benchmark["source"]["approval_status"] = "PENDING_COMPLIANCE_REVIEW"
 	path.write_text(json.dumps(benchmark), encoding="utf-8")
-	with pytest.raises(ValueError, match="has not been approved"):
+	with pytest.raises(ValueError, match="three-authority approval status"):
 		load_specialist_term_benchmark(path)

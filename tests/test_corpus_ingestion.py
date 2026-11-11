@@ -90,6 +90,17 @@ def _register_approved_documents(registry, source_id, tmp_path, documents, evide
 			details=_review_details(),
 		)
 		document_ids.append(document_id)
+	for purpose in ("tokenizer_fitting", "foundation_model_pretraining"):
+		for role in (
+			"Data Compliance Officer",
+			"Approved Mental Health Professional",
+			"Chief Executive Officer",
+		):
+			registry.record_authority_decision(
+				source_id, document_ids, purpose=purpose, authority_role=role,
+				decision="APPROVED_FOR_TRAINING", identity=f"Synthetic {role}",
+				decided_at="2026-01-03", rationale=f"Synthetic {purpose} decision by {role}.",
+			)
 	return document_ids
 
 
@@ -245,6 +256,23 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		evidence_sha256=evidence_hash,
 		details=_review_details(),
 	)
+	for document_id in [*document_ids, private_id, excluded_id]:
+		for purpose in ("tokenizer_fitting", "foundation_model_pretraining"):
+			for role in (
+				"Data Compliance Officer",
+				"Approved Mental Health Professional",
+				"Chief Executive Officer",
+			):
+				registry.record_authority_decision(
+					general_source if document_id != excluded_id else excluded_source,
+					[document_id],
+					purpose=purpose,
+					authority_role=role,
+					decision="APPROVED_FOR_TRAINING",
+					identity=f"Synthetic {role}",
+					decided_at="2026-01-03",
+					rationale=f"Synthetic {purpose} decision by {role}.",
+				)
 
 	output = prepare_corpus(
 		registry.path,
@@ -258,7 +286,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	)
 
 	manifest = verify_prepared_dataset(output)
-	assert manifest["schema_version"] == 5
+	assert manifest["schema_version"] == 6
 	prepared_schema = json.loads(
 		(Path(__file__).parents[1] / "configs" / "prepared-dataset.schema.json").read_text(encoding="utf-8")
 	)
@@ -275,7 +303,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert len(accepted) == 4
 	assert len(load_prepared_split(output, "train")) == manifest["counts"]["training_records"]
 	assert all(len(item["source_file_sha256"]) == 64 for item in accepted)
-	assert all(item["approval_status"] == "approved" for item in accepted)
+	assert all(item["approval_status"] == "APPROVED_FOR_TRAINING" for item in accepted)
 	assert all(item["tokenizer_category"] == "general_english" for item in accepted)
 	assert not (output / "test.jsonl").exists()
 	assert (output / "test.jsonl.enc").is_file()
@@ -370,14 +398,17 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	def expire_approval_before_checkpoint(*args, **kwargs):
 		with registry._connect() as connection:
 			connection.execute(
-				"UPDATE documents SET approval_expires_at = ? WHERE document_id = ?",
+				"""UPDATE authority_decisions SET expires_at = ?
+				WHERE decision_id IN (
+					SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+				)""",
 				("2000-01-01", document_ids[0]),
 			)
 		return original_evaluate_documents(*args, **kwargs)
 
 	with monkeypatch.context() as patch:
 		patch.setattr(trainer_module, "_evaluate_documents", expire_approval_before_checkpoint)
-		with pytest.raises(ValueError, match="approval has expired"):
+		with pytest.raises(ValueError, match="Document is not approved"):
 			train(
 				output,
 				tmp_path / "approval-expired-during-training",
@@ -387,16 +418,22 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 			)
 	with registry._connect() as connection:
 		connection.execute(
-			"UPDATE documents SET approval_expires_at = NULL WHERE document_id = ?",
+			"""UPDATE authority_decisions SET expires_at = NULL
+			WHERE decision_id IN (
+				SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+			)""",
 			(document_ids[0],),
 		)
 	with registry._connect() as connection:
 		connection.execute(
-			"UPDATE documents SET approval_expires_at = ? WHERE document_id = ?",
+			"""UPDATE authority_decisions SET expires_at = ?
+			WHERE decision_id IN (
+				SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+			)""",
 			("2000-01-01", document_ids[0]),
 		)
 	try:
-		with pytest.raises(ValueError, match="approval has expired"):
+		with pytest.raises(ValueError, match="Document is not approved"):
 			train(
 				output,
 				tmp_path / "expired-approval-training",
@@ -407,7 +444,10 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	finally:
 		with registry._connect() as connection:
 			connection.execute(
-				"UPDATE documents SET approval_expires_at = NULL WHERE document_id = ?",
+				"""UPDATE authority_decisions SET expires_at = NULL
+				WHERE decision_id IN (
+					SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+				)""",
 				(document_ids[0],),
 			)
 	training_output = tmp_path / "trained-with-wordpiece"

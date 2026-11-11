@@ -1,16 +1,17 @@
 # PAMHA corpus source approval worklist
 
-**Status:** Source decision and candidate-acquisition record; no source in this
-worklist is yet a PAMHA training-eligible corpus release.
+**Status:** Historical source decision and candidate-acquisition record. It is
+not itself an approval or a rejection; current decisions must be recorded
+under the [three-authority workflow](data-governance/three-authority-dataset-approval.md).
 **Scope:** English-only, from-scratch general-language foundation pretraining.
 **Decision date:** 2026-11-10.
 
 Use this worklist with the [corpus acquisition governance policy](corpus-acquisition-governance.md).
-Keep raw material and approval evidence in restricted storage. Do not commit
-signed contracts, participant records, private correspondence, or sensitive
-corpus content to this repository. Store only an evidence reference and
-checksum in PAMHA's registry after the organization's authorized evidence
-repository and reference convention are established.
+Keep sensitive raw material and decision records in access-controlled
+storage. Do not commit signed contracts, participant records, private
+correspondence, or sensitive corpus content to this repository. Evidence
+references are useful when available but are not a prerequisite for recording
+an officer's decision.
 
 ## Gate status
 
@@ -19,25 +20,22 @@ repository and reference convention are established.
 | Objective | From-scratch general-language foundation pretraining | Recorded scope decision; not a training authorization |
 | Language | English only | Recorded scope decision; tokenize/measure only from a future approved corpus |
 | Target age range | 14–68 inclusive | Project scope stated; includes minors aged 14–17, requiring explicit legal/privacy/ethical review and source suitability decisions |
-| Jurisdictions | UK, US, EU, plus unspecified “major English-speaking countries” | Legal reviewer to enumerate covered countries/territories and governing requirements |
+| Jurisdictions | UK, US, EU, plus unspecified “major English-speaking countries” | Data Compliance Officer to identify relevant jurisdictions; seek specialist advice when a specific issue warrants it |
 | Deployment scope | Social, therapist, employee wellbeing, healthcare/wellbeing, research/institution, and API platform types | Must not be treated as approved for each deployment; downstream use-specific risk and validation remain required |
-| Legal reviewer | Anebo Amutuhaire nominated | Verify qualification, role, and delegated authority; no decision recorded |
-| Privacy reviewer | Not assigned | Assign accountable reviewer |
-| Clinical/data steward | Not assigned | Assign qualified reviewer for health-related material and any claims of clinical suitability |
-| Evidence repository | Not established | Establish access-controlled storage, retention, versioning, and reference convention |
-| Current source approvals | None | All current specialized sources remain pending; see component worklist |
-| Eligible-token inventory | None | No source may be counted until documented approvals, bounded acquisition, and reproducible filtering are complete |
+| Data Compliance Officer | Internal authority | Assess provenance, ownership, licence/permission scope, privacy, and restrictions by activity |
+| Approved Mental Health Professional | Internal authority | Assess clinical suitability, safety, accuracy, and filtering needs |
+| CEO | Internal authority | Make the final executive decision within legal and contractual limits |
+| External legal advice | Not a standing prerequisite | Obtain advice when the responsible officers identify a material question requiring specialist interpretation |
+| Evidence storage | Existing records retained; no common repository established | Use controlled storage where needed; absence of an attachment is not a rejection reason |
+| Current source approvals | No three-authority approvals recorded by this historical worklist | Check the registry for current purpose- and document-specific decisions |
+| Eligible-token inventory | None recorded here | Count only after the relevant use-specific workflow and reproducible processing checks are complete |
 
-**Owner-selected eligibility rule (2026-11-10):** For general-language sources,
-do not require case-by-case organizational sign-off when the exact, pinned
-source release has an explicit licence that permits AI training and commercial
-use, and the licence scope, attribution obligations, provenance, and safety
-conditions are evidenced. Public availability by itself is not a licence.
-This rule does not waive privacy/content screening, exclusion of sensitive or
-unauthorized records, duplicate/group-split checks, or release verification.
-The current registry and preparation implementation still require a human
-`approved` review record; this policy change has not yet been implemented in
-the runtime gate.
+The earlier owner-selected eligibility rule in this worklist is superseded.
+An upstream licence declaration is evidence for the Data Compliance Officer,
+not an automatic company approval. Likewise, missing licence paperwork is an
+unresolved question, not proof that the dataset is prohibited. Do not
+represent internal approval as creating third-party permission or overriding
+actual restrictions.
 
 **No-go:** Do not fit a tokenizer or train on candidate files. Raw downloads
 may be bounded and pinned under Git-ignored `data/raw/candidates/`; normalized
@@ -63,9 +61,9 @@ subset, licence, or intended task does not transfer to another.
 | KAG-SENTIMENT | `sentiment_analysis.csv` | Not selected for foundation pretraining; pending for any later task | Verify upstream rights/provenance, label meanings, privacy, and a distinct task rationale |
 | MC-SYNTH | MentalChat16K `Synthetic_Data_10K.csv` | Separate pending subset; not selected for foundation pretraining | Verify dataset rights beyond the card label, generation provenance, privacy, intended use, quality, and clinical/safety suitability before any separate SFT decision |
 | MC-INTERVIEW | MentalChat16K `Interview_Data_6K.csv` | Separate pending subset; not selected for foundation pretraining | Require trial/data-controller authority; consent scope; participant privacy and re-identification review; commercial AI-training and derivative/model permissions; retention, withdrawal, and transcript-level grouping |
-| PG-EN | Project Gutenberg English titles/editions | Candidate discovery only; not approved or acquired for this review | Review item/edition status in each target jurisdiction; public-domain basis; source terms and trademark separation; exclude unclear or non-public-domain items |
+| PG-EN | Project Gutenberg English titles/editions | Candidate discovery only; not approved or acquired for this review | Review item/edition status and public-domain basis for relevant jurisdictions; present gaps to the Data Compliance Officer, without treating missing jurisdiction evidence alone as prohibition; separate source trademark/branding from content rights |
 | WIKI-EN | English Wikipedia text | Hold; not approved or acquired | Qualified counsel to decide CC BY-SA/GFDL share-alike, attribution, distribution, and commercial model implications |
-| PMC-OA | Individually licensed PMC articles | Candidate for a bounded scientific-text subset, not sufficient as the general corpus | Per-article licence and third-party rights; privacy; permitted commercial text/data mining; authorized PMC retrieval; exclude unclear items |
+| PMC-OA | Individually licensed PMC articles | Candidate for a bounded scientific-text subset, not sufficient as the general corpus | Per-article licence and third-party rights; privacy; permitted commercial text/data mining; authorized PMC retrieval; route unclear items to the Data Compliance Officer for a scoped decision |
 | CV-EN | Exact English Mozilla Common Voice release, text only | Hold; not approved or acquired | Obtain release-specific terms, sentence provenance, contributor consent and use scope; exclude audio and speaker metadata unless separately approved |
 | HF-FLEURS | Google FLEURS, pinned revision `70bb2e84b976b7e960aa89f1c648e09c59f894dd`; English `train.tsv` only | A bounded text-only candidate was downloaded to Git-ignored `data/raw/candidates/google-fleurs/70bb2e84b976b7e960aa89f1c648e09c59f894dd/`. The official card declares CC BY 4.0. The supplied `fleurs.py` is absent from the current revision. PAMHA's text screens retained 1,293 unique English records (~28,884 whitespace-delimited words) from 2,518 rows; 916 exact duplicate rows, 293 short records, 14 telephone-pattern hits, and 4 non-English records were excluded. The candidate is in `data/quarantine/candidates/google-fleurs/<revision>/`, with hashes and reason-coded exclusions, and is explicitly not training-eligible. BPE, Unigram, and WordPiece exploratory experiments were subsequently trained at requested vocabulary sizes 512, 1,024, and 2,048; results are in `tokenizer_experiments_exploratory/experiment_report.json`. All use the same candidate texts for training and evaluation, have no approved PAMHA split, and are not production handoff artifacts. This ASR transcript subset is far too small and narrow for general-language foundation pretraining. | Do not promote to a training release or select a production tokenizer from these measurements. If retained as a future auxiliary source, verify the dataset-card licence scope and attribution, review screening false positives, retain the text-only field selection, and include it only in a substantially larger corpus after cross-source duplicate/group-split checks. Never acquire its audio for this objective. |
 | HF-ARXIV-NLP | `lysandre/arxiv-nlp` at Hugging Face revision `c7a2e68263d13db10671379c23cf2a8ea0e12789` | Excluded from from-scratch pretraining: this is a fine-tuned GPT-2 checkpoint, not a corpus. Its README says it was fine-tuned on approximately 80 MB of parsed arXiv computational-linguistics papers. The repository metadata and README do not declare a licence for the checkpoint or underlying paper text. `config.json` alone is not training data; do not download or use its pretrained weights. | No use for this objective. Any future consideration of the underlying papers requires a separately identified, lawfully acquired text corpus and article-level rights review; the model repository does not establish those rights. |
@@ -77,9 +75,11 @@ unless an authorized, documented decision changes the disposition.
 
 ## Required checks for each source/subset
 
-Complete and retain evidence for all applicable checks. Mark `unknown` as
-pending; do not convert unknown to `true` based on a general licence label,
-public availability, dataset-card statement, or parser acceptance.
+Record findings for applicable checks and make uncertainty visible. Mark
+`unknown` as unresolved for the Data Compliance Officer; do not convert it to
+`true` based on a general licence label, public availability, dataset-card
+statement, or parser acceptance. Unknown is not itself a finding of
+prohibition.
 
 ### A. Identity, provenance, and scope
 
@@ -96,22 +96,23 @@ public availability, dataset-card statement, or parser acceptance.
 - [ ] Group identifiers allow split-by-work/document/conversation/participant
   as appropriate; missing grouping is recorded as a limitation.
 
-### B. Legal and contractual review
+### B. Compliance and contractual assessment
 
-- [ ] Applicable licence/terms and version preserved in the protected evidence
-  repository.
-- [ ] Copyright/ownership, database, text/data-mining, privacy/publicity,
-  contractual/platform, and third-party rights assessed for each component.
-- [ ] Explicit commercial machine-learning permission documented.
-- [ ] Explicit AI-training permission documented, including training a model
-  intended for commercial products/services.
+- [ ] Known applicable licence/terms and version recorded; note missing
+  documents without treating their absence as proof of prohibition.
+- [ ] The Data Compliance Officer assesses ownership, database,
+  text/data-mining, privacy/publicity, contractual/platform, and third-party
+  rights for the relevant components.
+- [ ] Commercial machine-learning and AI-training permission scopes assessed;
+  unresolved scope is presented for a decision, not converted to `false`.
 - [ ] Adaptation, derived data, model weights, outputs, redistribution,
   attribution, and share-alike obligations assessed.
 - [ ] Source-specific restrictions, prohibited uses, territory, term, and
   termination/withdrawal conditions documented.
 - [ ] Public-domain status, if claimed, verified by jurisdiction and item.
-- [ ] Every exclusion and unresolved rights question recorded; ambiguous items
-  remain excluded or pending.
+- [ ] Actual restrictions and unresolved rights questions recorded, with
+  available options presented to the Data Compliance Officer; exclusion is
+  use-specific and based on an actual restriction or recorded decision.
 
 ### C. Privacy, security, and data-subject rights
 
@@ -123,14 +124,15 @@ public availability, dataset-card statement, or parser acceptance.
   other legal basis, guardian/ethics requirements where applicable, and whether
   their records are excluded.
 - [ ] Re-identification risk, minimization, access controls, retention,
-  deletion, withdrawal, and incident-response requirements approved.
+  deletion, withdrawal, and incident-response considerations assessed by the
+  Data Compliance Officer.
 - [ ] Privacy review covers original data and generated/derived candidate
   records; parser screening is not treated as privacy approval.
 
 ### D. Clinical, safety, and data stewardship
 
-- [ ] Qualified reviewer assesses relevance and appropriateness for the
-  approved objective and target age/geography.
+- [ ] The Approved Mental Health Professional assesses relevance and
+  appropriateness for the proposed objective and target age/geography.
 - [ ] Diagnostic, treatment, medication, crisis, self-harm, or other high-risk
   content is identified and dispositioned.
 - [ ] Unsafe, inaccurate, stigmatizing, biased, or fabricated content risks
@@ -156,72 +158,32 @@ public availability, dataset-card statement, or parser acceptance.
 
 ## Decision record template
 
-Copy one record per source/subset and intended use. Do not use this blank
-template as approval evidence.
+The SQLite registry is the append-only record for each officer decision. Use
+one exact document set and one purpose per decision; optional evidence
+references may support the rationale but are not mandatory attachments.
 
 ```yaml
-decision_record_version: 1
-decision_id: ""
 source_id: ""
-subset_id: ""
-source_name: ""
-release_or_revision: ""
-file_or_item_scope: []
-intended_use: "" # foundation_pretraining | domain_adaptation | sft | safety | evaluation
-objective_and_model: "PAMHA from-scratch English foundation model"
-target_age_range: "14-68 inclusive; minors 14-17 require explicit review"
-target_jurisdictions: [] # exact countries/territories; do not use "major countries"
-language_scope: ["English"]
-source_sha256_or_manifest_ref: ""
-source_terms_evidence_ref: ""
-privacy_evidence_ref: ""
-clinical_steward_evidence_ref: ""
-legal_decision:
-  reviewer_name: ""
-  role_and_qualification: ""
-  decision: "pending" # approved | approved_with_exclusions | rejected | pending
-  reviewed_at: ""
-  evidence_ref: ""
-  evidence_sha256: ""
-  commercial_ml_training_permission: null
-  ai_training_permission: null
-  attribution_and_model_terms: ""
-  restrictions_and_expiry: ""
-privacy_decision:
-  reviewer_name: ""
-  role_and_qualification: ""
-  decision: "pending"
-  reviewed_at: ""
-  evidence_ref: ""
-  evidence_sha256: ""
-  minors_data_disposition: ""
-  retention_withdrawal_controls: ""
-clinical_data_steward_decision:
-  reviewer_name: ""
-  role_and_qualification: ""
-  decision: "pending"
-  reviewed_at: ""
-  evidence_ref: ""
-  evidence_sha256: ""
-  content_risk_and_quality_disposition: ""
-  population_and_cultural_limits: ""
-approved_fields: []
-excluded_items_or_reasons: []
-permitted_processing_and_retrieval: ""
-required_attribution: ""
-approval_expiry_or_recheck_date: ""
-final_disposition: "pending" # approved | approved_with_exclusions | rejected | pending
-registry_source_id: ""
-registry_document_ids: []
-decision_notes: ""
+document_ids: []
+purpose: "" # internal_research | tokenizer_fitting | foundation_model_pretraining | supervised_finetuning
+authority_role: "" # Data Compliance Officer | Approved Mental Health Professional | Chief Executive Officer
+identity: ""
+decision: "" # APPROVED_FOR_TRAINING | APPROVED_WITH_CONDITIONS | DEFERRED | REJECTED | RESTRICTED_BY_LAW_OR_LICENCE
+decided_at: ""
+rationale: ""
+conditions: []
+evidence_references: []
+expires_at: null
 ```
 
-Final disposition must not be `approved` unless every required reviewer has
-issued an affirmative, source- and use-specific decision, evidence is retained
-and checksum-verified, and the registry can represent the exact approved
-subset. If the existing registry cannot represent separate subsets without
-over-broad permission, keep them pending and extend it through a reviewed
-backward-compatible change before recording approval.
+Each of the three authorities records a separate decision for the same
+document set and purpose. A conditional approval must name its permitted
+scope; approval for one purpose does not transfer to another. The derived
+status remains pending until all three current decisions are present. Actual
+third-party or legal restrictions must be recorded and respected; missing
+paperwork alone is not proof of prohibition. The registry does not
+authenticate the supplied identity, so access must be limited to authorized
+operators.
 
 ## Reviewer decision form
 
@@ -265,15 +227,14 @@ diversity, legality, or safety decision by itself.
 - [ ] Exact population and deployment scope approved, including 14–17 minor
   considerations.
 - [ ] Exact target countries/territories enumerated and legal obligations
-  reviewed.
-- [ ] Legal, privacy, and qualified clinical/data-steward reviewers assigned,
-  qualified, and authorized.
-- [ ] Protected evidence repository and auditable reference convention
-  established.
-- [ ] Every proposed source, release, and subset has a separate completed
-  decision record for its intended role.
+  assessed by the Data Compliance Officer, with specialist advice sought
+  only if a material question requires it.
+- [ ] Data Compliance Officer, Approved Mental Health Professional, and CEO
+  identities are authorized to record decisions.
+- [ ] Every proposed source, release, and subset has three separate current
+  decisions for its exact intended use and document set.
 - [ ] At least one sufficiently broad English general-language corpus is
-  approved for commercial AI foundation training.
+  approved for the exact planned foundation-training use.
 - [ ] Approved corpus is acquired and processed under its permitted
   conditions; all source files are hash-bound and access-controlled.
 - [ ] Measured eligible-token inventory and language/source/category
@@ -281,8 +242,6 @@ diversity, legality, or safety decision by itself.
 - [ ] Current raw/quarantine candidates remain excluded unless they separately
   pass their own approval gates.
 
-**Current outcome: BLOCKED.** The legal reviewer is nominated but qualification
-and authority are unverified; privacy and clinical/data-steward reviewers are
-unassigned; the exact jurisdiction list and evidence repository are
-unresolved; and no source/subset has approval. No eligible-token inventory
-exists.
+**Historical outcome (2026-11-10):** This worklist did not record any
+three-authority source approvals or eligible-token inventory. It is not a
+current decision record; check the registry for later decisions before use.

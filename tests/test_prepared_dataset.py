@@ -9,7 +9,11 @@ from jsonschema import validate
 
 from pamha_core.data import DatasetRegistry, load_prepared_split
 from pamha_core.data.cleaning import document_digest
-from pamha_core.data.preparation import _load_test_split_records, verify_prepared_dataset
+from pamha_core.data.preparation import (
+	_load_test_split_records,
+	verify_prepared_approvals,
+	verify_prepared_dataset,
+)
 
 LEGAL_CHECKS = {
 	"copyright_and_ownership": True,
@@ -45,7 +49,7 @@ def _sha256(data: bytes) -> str:
 	return hashlib.sha256(data).hexdigest()
 
 
-def create_fixture_dataset(root, approval_status="approved"):
+def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	root.mkdir()
 	registry_path = root.parent / "registry.sqlite"
 	registry = DatasetRegistry(registry_path, tenant_id="synthetic-prepared-test")
@@ -75,9 +79,22 @@ def create_fixture_dataset(root, approval_status="approved"):
 			evidence_sha256=evidence_hash,
 			details=LEGAL_CHECKS | {"review_notes": "Synthetic test only."},
 		)
+		for role in (
+			"Data Compliance Officer",
+			"Approved Mental Health Professional",
+			"Chief Executive Officer",
+		):
+			registry.record_authority_decision(
+				source_id, [source_document_id], purpose="tokenizer_fitting",
+				authority_role=role, decision="APPROVED_FOR_TRAINING",
+				identity=f"Synthetic {role}", decided_at="2026-01-03",
+				rationale=f"Synthetic test decision by {role}.",
+			)
 		source_document_ids.append(source_document_id)
 		split_group_assignments[source_document_id] = split
 		registered = registry.get_document(source_document_id)
+		approval = registry.training_approval_status(
+			source_document_id, purpose="tokenizer_fitting")
 		documents.append({
 			"document_id": source_document_id,
 			"source_document_id": source_document_id,
@@ -88,10 +105,9 @@ def create_fixture_dataset(root, approval_status="approved"):
 			"reason": "synthetic fixture",
 			"assigned_split": split,
 			"approval_status": approval_status,
-			"approval_evidence_ref": registered["evidence_ref"],
-			"approval_evidence_sha256": registered["evidence_sha256"],
-			"approval_review_details": json.loads(registered["review_details"]),
-			"approval_expires_at": registered["approval_expires_at"],
+			"authority_approvals": approval["authority_decisions"],
+			"approval_conditions": approval["conditions"],
+			"approval_restrictions": approval["restrictions"],
 		})
 		record = {
 			"document_id": f"{source_document_id}:1",
@@ -101,6 +117,7 @@ def create_fixture_dataset(root, approval_status="approved"):
 			"source_id": source_id,
 			"text": text, "processed_sha256": document_digest(text),
 			"approval_status": approval_status,
+			"authority_approvals": approval["authority_decisions"],
 			"source_file_sha256": registered["document_sha256"],
 		}
 		content = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
@@ -139,12 +156,13 @@ def create_fixture_dataset(root, approval_status="approved"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 5, "tenant_scope": "c" * 32,
+		"schema_version": 6, "tenant_scope": "c" * 32,
 		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
 		"source_inventory": [source_record],
 		"documents": documents,
-		"approval_snapshot": registry.approval_snapshot(source_document_ids),
+		"approval_snapshot": registry.authority_approval_snapshot(
+			source_document_ids, purpose="tokenizer_fitting"),
 		"split_group_assignments": split_group_assignments,
 		"test_set_encryption": test_set_encryption,
 		"counts": {"test_records": 1}, "processing_configuration": {}, "versions": {},
@@ -174,6 +192,12 @@ def test_prepared_dataset_verifies_checksums_and_splits(tmp_path):
 	(root / "test.jsonl.enc").write_bytes(b"tampered encrypted test")
 	with pytest.raises(ValueError, match="Dataset checksum mismatch: test.jsonl.enc"):
 		verify_prepared_dataset(root)
+
+
+def test_tokenizer_approval_does_not_authorize_foundation_pretraining(tmp_path):
+	manifest = create_fixture_dataset(tmp_path / "dataset")
+	with pytest.raises(ValueError, match="Document is not approved for foundation_model_pretraining"):
+		verify_prepared_approvals(manifest, purpose="foundation_model_pretraining")
 
 
 def test_locked_test_split_requires_external_key_and_decrypts(tmp_path, monkeypatch):
@@ -208,8 +232,8 @@ def test_locked_test_split_rejects_missing_or_wrong_key(tmp_path, monkeypatch):
 
 def test_prepared_dataset_rejects_nonapproved_documents(tmp_path):
 	root = tmp_path / "dataset"
-	create_fixture_dataset(root, approval_status="pending")
-	with pytest.raises(ValueError, match="without recorded approval evidence"):
+	create_fixture_dataset(root, approval_status="PENDING_COMPLIANCE_REVIEW")
+	with pytest.raises(ValueError, match="without three-authority approval"):
 		verify_prepared_dataset(root)
 
 
@@ -221,10 +245,13 @@ def test_prepared_dataset_rejects_approval_expired_after_preparation(tmp_path):
 	document_id = next(iter(snapshot["documents"]))
 	with registry._connect() as connection:
 		connection.execute(
-			"UPDATE documents SET approval_expires_at = ? WHERE document_id = ?",
+			"""UPDATE authority_decisions SET expires_at = ?
+			WHERE decision_id IN (
+				SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+			)""",
 			("2000-01-01", document_id),
 		)
-	with pytest.raises(ValueError, match="approval has expired"):
+	with pytest.raises(ValueError, match="Document is not approved"):
 		verify_prepared_dataset(root)
 
 
@@ -234,17 +261,17 @@ def test_prepared_dataset_rejects_registry_revocation_after_preparation(tmp_path
 	snapshot = manifest["approval_snapshot"]
 	registry = DatasetRegistry(Path(snapshot["registry_path"]), tenant_id=snapshot["tenant_id"])
 	document_id = next(iter(snapshot["documents"]))
-	evidence = tmp_path / "review-evidence.txt"
-	registry.review_document(
-		document_id,
-		status="restricted",
-		reviewer="synthetic-test-reviewer",
-		reviewed_at="2026-01-03",
-		evidence_ref=str(evidence),
-		evidence_sha256=_sha256(evidence.read_bytes()),
-		details={"review_notes": "Synthetic revocation test."},
+	registry.record_authority_decision(
+		snapshot["documents"][document_id]["document"]["source_id"],
+		[document_id],
+		purpose="tokenizer_fitting",
+		authority_role="Data Compliance Officer",
+		decision="REJECTED",
+		identity="Synthetic compliance reviewer",
+		decided_at="2026-01-04",
+		rationale="Synthetic test revocation.",
 	)
-	with pytest.raises(ValueError, match="not currently approved"):
+	with pytest.raises(ValueError, match="Document is not approved"):
 		verify_prepared_dataset(root)
 
 
@@ -259,25 +286,23 @@ def test_prepared_dataset_rejects_source_permission_revocation(tmp_path):
 			"UPDATE sources SET ai_training_permission = 0 WHERE source_id = ?",
 			(source_id,),
 		)
-	with pytest.raises(ValueError, match="training permission is no longer explicit"):
+	with pytest.raises(ValueError, match="Document is not approved"):
 		verify_prepared_dataset(root)
 
 
-def test_prepared_dataset_rejects_changed_approval_evidence(tmp_path):
+def test_prepared_dataset_preserves_approval_when_legacy_evidence_changes(tmp_path):
 	root = tmp_path / "dataset"
-	manifest = create_fixture_dataset(root)
+	create_fixture_dataset(root)
 	evidence_path = tmp_path / "review-evidence.txt"
 	evidence_path.write_text("Changed evidence.", encoding="utf-8")
-	with pytest.raises(ValueError, match="evidence checksum changed"):
-		verify_prepared_dataset(root)
+	verify_prepared_dataset(root)
 
 
-def test_prepared_dataset_rejects_missing_local_approval_evidence(tmp_path):
+def test_prepared_dataset_does_not_require_legacy_evidence_files(tmp_path):
 	root = tmp_path / "dataset"
 	create_fixture_dataset(root)
 	(tmp_path / "review-evidence.txt").unlink()
-	with pytest.raises(ValueError, match="evidence file is missing"):
-		verify_prepared_dataset(root)
+	verify_prepared_dataset(root)
 
 
 def test_prepared_dataset_requires_every_split_record_in_registry(tmp_path):

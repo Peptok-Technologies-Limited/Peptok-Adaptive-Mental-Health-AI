@@ -40,7 +40,6 @@ DOWNLOAD_RETRIES = 3
 MAX_MEDLINEPLUS_XML_BYTES = 100 * 1024 * 1024
 MAX_PMC_PACKAGE_BYTES = 250 * 1024 * 1024
 MAX_PUBMED_RECORDS = 1000
-ALLOWED_PMC_LICENSES = {"CC0", "CC BY"}
 PMC_MAX_DISCOVERY_CANDIDATES = 2000
 PMC_MIN_REQUEST_INTERVAL_SECONDS = 0.34
 _last_pmc_request_at = 0.0
@@ -49,7 +48,7 @@ SOURCE_POLICIES: dict[str, dict[str, str]] = {
 	"pmc": {
 		"source_id": "PMC-OA-ARTICLES",
 		"status": "pending_article_and_third_party_rights_checks",
-		"license": "Article-specific; only CC0 and CC BY packages are considered; pending review",
+		"license": "Article-specific; preserve licence metadata for authority review",
 	},
 	"pubmed": {
 		"source_id": "PUBMED-RECORDS",
@@ -68,7 +67,7 @@ SOURCE_POLICIES: dict[str, dict[str, str]] = {
 	},
 	"openstax": {
 		"source_id": "OPENSTAX-PSYCHOLOGY-2E",
-		"status": "rejected_for_commercial_core",
+		"status": "commercial_use_restricted_by_published_noncommercial_terms",
 		"license": "CC BY-NC-SA 4.0",
 	},
 }
@@ -560,7 +559,7 @@ def _license_classes(article: ET.Element) -> tuple[list[str], list[str]]:
 		elif re.fullmatch(r"https?://creativecommons\.org/licenses/by/\d+(?:\.\d+)?", reference):
 			licenses.add("CC BY")
 		elif "creativecommons.org/" in reference:
-			licenses.add("INCOMPATIBLE_OR_UNSUPPORTED_CC")
+			licenses.add("OTHER_CC_LICENSE_REQUIRES_REVIEW")
 	if not licenses:
 		return ["UNKNOWN"], sorted(license_refs)
 	return sorted(licenses), sorted(license_refs)
@@ -696,10 +695,7 @@ def _extract_pmc_package(
 		raise AcquisitionError(f"PMC full-text XML exceeds the size limit: {pmcid}")
 	data = archive_path.read_bytes()
 	article, metadata = _pmc_article_from_oai(data, pmcid)
-	if license_name not in metadata["license_classes"]:
-		raise AcquisitionError(f"PMC license changed between metadata and full-text retrieval: {pmcid}")
-	if len(metadata["license_classes"]) != 1 or metadata["license_classes"][0] not in ALLOWED_PMC_LICENSES:
-		raise AcquisitionError(f"PMC full-text response has mixed or incompatible licenses: {pmcid}")
+	license_metadata_matches = license_name in metadata["license_classes"]
 	text = _pmc_training_text(article)
 	if not text:
 		raise AcquisitionError(f"PMC article XML contains no text: {pmcid}")
@@ -715,7 +711,13 @@ def _extract_pmc_package(
 		"source_url": f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/",
 		"license": license_name,
 		"license_references": metadata["license_references"],
-		"license_status": "article CC0/CC BY license verified; third-party content review pending",
+		"license_status": (
+			"license declarations match; authority review pending"
+			if license_metadata_matches else
+			"license declarations differ between metadata and full text; authority review required"
+		),
+		"license_metadata_matches": license_metadata_matches,
+		"license_classes": metadata["license_classes"],
 		"attribution": _pmc_attribution(metadata, pmcid),
 		"third_party_content_review": "pending",
 		"approval_status": "pending",
@@ -782,10 +784,7 @@ def acquire_pmc(
 	pmcid = pmcid.upper()
 	metadata = verified_metadata or _pmc_package_metadata(pmcid)
 	licenses = metadata["license_classes"]
-	if len(licenses) != 1 or licenses[0] not in ALLOWED_PMC_LICENSES:
-		raise AcquisitionError(
-			f"PMC package {pmcid} has non-eligible, mixed, or unknown license metadata: {licenses}")
-	license_name = licenses[0]
+	license_name = ", ".join(licenses) if licenses else "UNKNOWN"
 	_wait_for_pmc_request_slot()
 	record = manager.download(
 		source="pmc",
@@ -1041,7 +1040,7 @@ def acquire_pmc_search(
 			),
 			"limitations": [
 				"Topic search results are discovery candidates, not a relevance or clinical-quality judgment.",
-				"Only front-matter metadata with an unambiguous CC0 or CC BY license is allowed to proceed to full-text retrieval.",
+				"License metadata is captured for authority review; missing, mixed, or unsupported declarations are not automatic training approvals or dataset rejections.",
 				"Article license does not necessarily cover third-party figures, tables, quotations, or embedded content; those remain pending review.",
 				"Downloaded articles are not approved or training-eligible.",
 				"An in_progress report after process termination is an incomplete run, not a successful acquisition.",
@@ -1103,15 +1102,12 @@ def acquire_pmc_search(
 	}
 	for uid in candidate_ids:
 		pmcid = f"PMC{uid}"
-		if outcomes.get(pmcid, {}).get("disposition") in {
-			"downloaded_and_extracted_candidate",
-			"rejected_before_full_text_download",
-		}:
+		if outcomes.get(pmcid, {}).get("disposition") == "downloaded_and_extracted_candidate":
 			continue
 		inspected_this_run += 1
 		outcomes[pmcid] = {
-			"disposition": "metadata_license_verification_in_progress",
-			"reason": "metadata and individual article license are being checked",
+			"disposition": "metadata_review_in_progress",
+			"reason": "metadata and individual article terms are being recorded for authority review",
 			"topic_matches": sorted(matches.get(uid, set())),
 		}
 		write_progress("in_progress")
@@ -1141,74 +1137,56 @@ def acquire_pmc_search(
 			}
 			write_progress("in_progress")
 			continue
-		licenses = metadata["license_classes"]
-		if len(licenses) != 1 or licenses[0] not in ALLOWED_PMC_LICENSES:
-			record = {
-				"pmcid": pmcid,
-				"title": metadata["title"],
-				"license_classes": licenses,
-				"license_references": metadata["license_references"],
+		try:
+			outcomes[pmcid] = {
+				"disposition": "full_text_acquisition_in_progress",
+				"reason": "license declarations are being preserved for authority review",
 				"topic_matches": sorted(matches.get(uid, set())),
-				"disposition": "rejected_before_full_text_download",
-				"reason": (
-					"license_not_exclusively_cc0_or_cc_by: "
-					f"license_classes={licenses!r}; references={metadata['license_references']!r}"
-				),
 			}
-			rejected.append(record)
-			rejected_this_run += 1
-			outcomes[pmcid] = record
-		else:
-			try:
-				outcomes[pmcid] = {
-					"disposition": "full_text_acquisition_in_progress",
-					"reason": "license verified; package download and extraction are in progress",
-					"topic_matches": sorted(matches.get(uid, set())),
-				}
-				write_progress("in_progress")
-				record = acquire_pmc(
-					manager,
-					pmcid,
-					reprocess=reprocess,
-					verified_metadata=metadata,
-				)
-				record["topic_matches"] = sorted(matches.get(uid, set()))
-				accepted.append(record)
-				verified_extractions_this_run += 1
-				outcomes[pmcid] = {
-					"disposition": "downloaded_and_extracted_candidate",
-					"reason": "unambiguous_cc0_or_cc_by_metadata; package and extraction succeeded",
-					"raw_sha256": record.get("sha256"),
-					"topic_matches": record["topic_matches"],
-				}
-			except (
-				AcquisitionError,
-				OSError,
-				ValueError,
-				urllib.error.URLError,
-				ET.ParseError,
-				json.JSONDecodeError,
-			) as exc:
-				raw_path = manager.raw_dir / "pmc" / f"{pmcid}.xml"
-				phase = "full_text_validation_or_extraction" if raw_path.is_file() else "full_text_download"
-				error = {
-					"pmcid": pmcid,
-					"phase": phase,
-					"error": f"{type(exc).__name__}: {exc}",
-					"topic_matches": sorted(matches.get(uid, set())),
-				}
-				metadata_errors.append(error)
-				errors_this_run += 1
-				if phase == "full_text_download":
-					download_failures_this_run += 1
-				else:
-					extraction_failures_this_run += 1
-				outcomes[pmcid] = {
-					"disposition": "processing_error",
-					"reason": error["error"],
-					"failure_phase": phase,
-					"topic_matches": error["topic_matches"],
-				}
+			write_progress("in_progress")
+			record = acquire_pmc(
+				manager,
+				pmcid,
+				reprocess=reprocess,
+				verified_metadata=metadata,
+			)
+			record["topic_matches"] = sorted(matches.get(uid, set()))
+			accepted.append(record)
+			verified_extractions_this_run += 1
+			outcomes[pmcid] = {
+				"disposition": "downloaded_and_extracted_candidate",
+				"reason": "article metadata and terms recorded; training remains pending authority decisions",
+				"raw_sha256": record.get("sha256"),
+				"topic_matches": record["topic_matches"],
+			}
+		except (
+			AcquisitionError,
+			OSError,
+			ValueError,
+			urllib.error.URLError,
+			ET.ParseError,
+			json.JSONDecodeError,
+		) as exc:
+			raw_path = manager.raw_dir / "pmc" / f"{pmcid}.xml"
+			phase = "full_text_validation_or_extraction" if raw_path.is_file() else "full_text_download"
+			error = {
+				"pmcid": pmcid,
+				"phase": phase,
+				"error": f"{type(exc).__name__}: {exc}",
+				"topic_matches": sorted(matches.get(uid, set())),
+			}
+			metadata_errors.append(error)
+			errors_this_run += 1
+			if phase == "full_text_download":
+				download_failures_this_run += 1
+			else:
+				extraction_failures_this_run += 1
+			outcomes[pmcid] = {
+				"disposition": "processing_error",
+				"reason": error["error"],
+				"failure_phase": phase,
+				"topic_matches": error["topic_matches"],
+			}
 		write_progress("in_progress")
 		if len(accepted) >= max_articles:
 			break
@@ -1568,8 +1546,10 @@ def main(argv: list[str] | None = None) -> int:
 			return 0
 		if args.source == "openstax":
 			raise AcquisitionError(
-				"OpenStax Psychology 2e is CC BY-NC-SA 4.0 and is blocked for commercial-core acquisition "
-				f"unless separately licensed in writing: {OPENSTAX_URL}")
+				"OpenStax Psychology 2e's CC BY-NC-SA 4.0 terms restrict commercial-core acquisition. "
+				"This is not a rejection for every activity: the authorities may assess a noncommercial "
+				"scope or separate commercial permission, but their decision cannot override the licence. "
+				f"Source terms: {OPENSTAX_URL}")
 		if args.source == "mesh":
 			record = manager.download(
 				source="mesh",

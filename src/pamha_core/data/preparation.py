@@ -28,11 +28,10 @@ from .cleaning import (
 	sensitive_data_findings,
 )
 from .extractors import extract_documents
-from .registry import CATEGORIES, DatasetRegistry
+from .registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
 from .splitting import split_document_groups
 
-HEALTH_CATEGORIES = set(CATEGORIES) - {"general_language"}
-PREPARED_SCHEMA_VERSION = 5
+PREPARED_SCHEMA_VERSION = 6
 
 
 def _sha256_file(path: Path) -> str:
@@ -182,56 +181,42 @@ def _write_report(path: Path, report: dict[str, Any]) -> None:
 	(path / "quality_report.md").write_text(_markdown_report(report), encoding="utf-8")
 
 
-def _check_approval(document: dict[str, Any]) -> str | None:
-	if document["approval_status"] != "approved":
-		return f"approval_status_{document['approval_status']}"
-	if document["commercial_ml_training_permission"] != 1:
-		return "commercial_training_permission_not_explicit"
-	if document["ai_training_permission"] != 1:
-		return "ai_training_permission_not_explicit"
-	if not document["evidence_ref"] or not document["evidence_sha256"]:
-		return "approval_evidence_missing"
-	try:
-		details = json.loads(document["review_details"])
-	except json.JSONDecodeError:
-		return "approval_review_record_invalid"
-	if not isinstance(details, dict):
-		return "approval_review_record_invalid"
-	required_checks = ("copyright_and_ownership", "license_compatibility",
-					   "commercial_training_permission", "ai_training_permission",
-					   "attribution_requirements",
-					   "modification_and_redistribution", "privacy_and_data_protection",
-					   "private_user_content_excluded", "minors_personal_information_excluded")
-	if any(details.get(check) is not True for check in required_checks):
-		return "approval_review_checks_incomplete"
-	if (details.get("public_domain_verified") is not True
-		and details.get("public_domain_verified") is not False):
-		return "public_domain_status_review_missing"
-	public_domain_notes = details.get("public_domain_verification_notes", "")
-	if details.get("public_domain_verified") and (
-		not isinstance(public_domain_notes, str) or not public_domain_notes.strip()
-	):
-		return "public_domain_review_notes_missing"
-	if document["source_type"] == "public_domain" and (
-		details.get("public_domain_verified") is not True
-		or not document["public_domain_jurisdiction"]
-		or not document["public_domain_verification"]
-	):
-		return "jurisdiction_specific_public_domain_review_incomplete"
-	if not document["reviewer"] or not document["reviewed_at"]:
-		return "approval_reviewer_or_date_missing"
+def _check_approval(document: dict[str, Any], *, purpose: str = "tokenizer_fitting") -> str | None:
+	status = document.get("governance_status")
+	if status not in ("APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"):
+		return f"approval_status_{status or 'PENDING_COMPLIANCE_REVIEW'}"
+	if document.get("ai_training_permission") == 0:
+		return "ai_training_not_permitted"
+	decisions = document.get("authority_decisions")
+	if not isinstance(decisions, list) or len(decisions) != 3:
+		return "three_authority_decisions_missing"
+	by_role = {item.get("authority_role"): item for item in decisions if isinstance(item, dict)}
+	expected_roles = {
+		"Data Compliance Officer",
+		"Approved Mental Health Professional",
+		"Chief Executive Officer",
+	}
+	if set(by_role) != expected_roles:
+		return "three_authority_decisions_missing"
+	for role, item in by_role.items():
+		if (
+			item.get("decision") not in ("APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS")
+			or not isinstance(item.get("identity"), str) or not item["identity"].strip()
+			or not isinstance(item.get("rationale"), str) or not item["rationale"].strip()
+			or not isinstance(item.get("decided_at"), str) or not item["decided_at"].strip()
+		):
+			return f"invalid_authority_decision_{role}"
+		if item["decision"] == "APPROVED_WITH_CONDITIONS" and not item.get("conditions"):
+			return f"conditions_missing_{role}"
 	return None
 
 
-def _approval_fields(document: dict[str, Any]) -> dict[str, Any]:
+def _approval_fields(approval: dict[str, Any]) -> dict[str, Any]:
 	return {
-		"approval_status": document["approval_status"],
-		"approval_reviewer": document["reviewer"],
-		"approval_reviewed_at": document["reviewed_at"],
-		"approval_expires_at": document["approval_expires_at"],
-		"approval_evidence_ref": document["evidence_ref"],
-		"approval_evidence_sha256": document["evidence_sha256"],
-		"approval_review_details": json.loads(document["review_details"] or "{}"),
+		"approval_status": approval["status"],
+		"authority_approvals": approval["authority_decisions"],
+		"approval_conditions": approval["conditions"],
+		"approval_restrictions": approval["restrictions"],
 	}
 
 
@@ -338,9 +323,14 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 	run_id = str(uuid.uuid4())
 	run_dir = tenant_output / ".preparation-runs"
 	run_dir.mkdir(exist_ok=True)
-	approved = {item["document_id"] for item in registry.approved_documents()}
 	documents = registry.all_documents()
 	registered_by_id = {item["document_id"]: item for item in documents}
+	authority_approvals = {
+		item["document_id"]: registry.training_approval_status(
+			item["document_id"], purpose="tokenizer_fitting"
+		)
+		for item in documents
+	}
 	category_documents: dict[str, list[str]] = {}
 	for item in documents:
 		category_documents.setdefault(item["category"], []).append(item["document_id"])
@@ -381,19 +371,17 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			outcomes[document_id] = {"document_id": document_id, "document_name": registered["document_name"],
 				"source_id": registered["source_id"], "status": "rejected", "reason": reason}
 			continue
-		approval_issue = _check_approval(registered) if document_id in approved else f"approval_status_{registered['approval_status']}"
+		approval = authority_approvals[document_id]
+		approval_issue = _check_approval({
+			**registered,
+			"governance_status": approval["status"],
+			"authority_decisions": approval["authority_decisions"],
+		}, purpose="tokenizer_fitting")
 		if approval_issue:
 			registry.record_processing(document_id, run_id, "rejected", approval_issue)
 			rejected_count += 1
 			outcomes[document_id] = {"document_id": document_id, "document_name": registered["document_name"],
 				"source_id": registered["source_id"], "status": "rejected", "reason": approval_issue}
-			continue
-		if registered["category"] in HEALTH_CATEGORIES and registered["health_content_review_status"] != "approved":
-			reason = "health_content_requires_subject_matter_review"
-			registry.record_processing(document_id, run_id, "quarantined", reason)
-			quarantined_count += 1
-			outcomes[document_id] = {"document_id": document_id, "document_name": registered["document_name"],
-				"source_id": registered["source_id"], "status": "quarantined", "reason": reason}
 			continue
 		path = Path(registered["raw_path"])
 		try:
@@ -512,7 +500,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"language": language, "text": text,
 					"processed_sha256": processed_hash, "pii_redacted_types": redacted_types,
 				})
-				row_records[-1].update(_approval_fields(registered))
+				row_records[-1].update(_approval_fields(authority_approvals[document_id]))
 				outcomes[f"{document_id}:{record_index}"] = {
 					"document_id": f"{document_id}:{record_index}", "source_document_id": document_id,
 					"split_group_id": split_group_id,
@@ -596,7 +584,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 	)
 	accepted = [record for index, record in enumerate(row_records) if index not in near_duplicate_indices]
 	for item in row_records:
-		item.update(_approval_fields(registered_by_id[item["source_document_id"]]))
+		item.update(_approval_fields(authority_approvals[item["source_document_id"]]))
 	assignments: dict[str, str] = {}
 	try:
 		assignments = split_document_groups(
@@ -655,10 +643,10 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 				"attribution_requirements": registered["attribution_requirements"],
 				"category": registered["category"],
 			})
-			outcome.update(_approval_fields(registered))
+			outcome.update(_approval_fields(authority_approvals[registered["document_id"]]))
 
-	approval_snapshot = registry.approval_snapshot(
-		{item["source_document_id"] for item in accepted}
+	approval_snapshot = registry.authority_approval_snapshot(
+		{item["source_document_id"] for item in accepted}, purpose="tokenizer_fitting"
 	)
 	version_payload = {
 		"tenant_scope": tenant_scope, "dataset_name": dataset_name, "seed": seed,
@@ -678,9 +666,12 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 				"commercial_ml_training_permission", "ai_training_permission", "acquisition_method",
 				"source_type", "public_domain_jurisdiction", "public_domain_verification",
 				"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
-				"date_acquired", "category", "approval_status", "reviewed_at", "reviewer",
-				"evidence_ref", "evidence_sha256", "review_details", "approval_expires_at",
+				"date_acquired", "category",
 			)
+		}) for item in documents),
+		"authority_approvals": sorted(_canonical_digest({
+			"document_id": item["document_id"],
+			"approval": authority_approvals[item["document_id"]],
 		}) for item in documents),
 		"accepted": sorted((item["document_id"], item["processed_sha256"], item["assigned_split"])
 						   for item in accepted),
@@ -688,7 +679,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					 "datasets": _package_version("datasets"), "sentencepiece": _package_version("sentencepiece")},
 	}
 	version_digest = _canonical_digest(version_payload)
-	resolved_version = dataset_version or f"v5-{version_digest[:16]}"
+	resolved_version = dataset_version or f"v6-{version_digest[:16]}"
 	if not re.fullmatch(r"[A-Za-z0-9._-]+", resolved_version):
 		raise ValueError("dataset_version may only contain letters, numbers, dot, underscore, and hyphen")
 	final_dir = tenant_output / resolved_version
@@ -797,10 +788,15 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		raise
 
 
-def verify_prepared_approvals(manifest: dict[str, Any]) -> None:
+def verify_prepared_approvals(
+	manifest: dict[str, Any],
+	*,
+	purpose: str | None = None,
+	purpose_snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
 	approval_snapshot = manifest.get("approval_snapshot")
 	if not isinstance(approval_snapshot, dict):
-		raise ValueError("Prepared dataset is missing its approval snapshot")
+		raise TypeError("Prepared dataset approval snapshot must be a JSON object")
 	registry_path = Path(str(approval_snapshot.get("registry_path", "")))
 	if not registry_path.is_absolute() or not registry_path.is_file():
 		raise ValueError("Prepared dataset approval registry is missing or invalid")
@@ -810,6 +806,34 @@ def verify_prepared_approvals(manifest: dict[str, Any]) -> None:
 		initialize=False,
 	)
 	registry.verify_approval_snapshot(approval_snapshot)
+	if purpose is None:
+		if purpose_snapshot is not None:
+			raise ValueError("A purpose snapshot requires an explicit approval purpose")
+		return None
+	if purpose not in TRAINING_PURPOSES:
+		raise ValueError(f"purpose must be one of: {', '.join(TRAINING_PURPOSES)}")
+	accepted_documents = [
+		item for item in manifest.get("documents", [])
+		if isinstance(item, dict) and item.get("status") == "accepted"
+	]
+	document_ids = {
+		item.get("source_document_id", item.get("document_id"))
+		for item in accepted_documents
+	}
+	if not document_ids or not all(isinstance(item, str) and item for item in document_ids):
+		raise ValueError("Prepared dataset has no valid accepted source documents")
+	if purpose_snapshot is None:
+		return registry.authority_approval_snapshot(document_ids, purpose=purpose)
+	if not isinstance(purpose_snapshot, dict):
+		raise TypeError("purpose_snapshot must be an approval snapshot object")
+	if (
+		purpose_snapshot.get("purpose") != purpose
+		or not isinstance(purpose_snapshot.get("documents"), dict)
+		or set(purpose_snapshot["documents"]) != document_ids
+	):
+		raise ValueError("Training approval snapshot does not match the requested purpose and documents")
+	registry.verify_approval_snapshot(purpose_snapshot)
+	return purpose_snapshot
 
 
 def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
@@ -868,7 +892,7 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 		raise ValueError("Prepared dataset split-group assignments do not match accepted record provenance")
 	approval_snapshot = manifest.get("approval_snapshot")
 	if not isinstance(approval_snapshot, dict):
-		raise ValueError("Prepared dataset is missing its approval snapshot")
+		raise TypeError("Prepared dataset approval snapshot must be a JSON object")
 	registry_path = Path(str(approval_snapshot.get("registry_path", "")))
 	if not registry_path.is_absolute() or not registry_path.is_file():
 		raise ValueError("Prepared dataset approval registry is missing or invalid")
@@ -876,22 +900,41 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 	if not approved_docs:
 		raise ValueError("Prepared dataset has no accepted documents")
 	approved_source_ids = set()
-	checks = ("copyright_and_ownership", "license_compatibility", "commercial_training_permission",
-			  "ai_training_permission",
-			  "attribution_requirements", "modification_and_redistribution", "privacy_and_data_protection",
-			  "private_user_content_excluded", "minors_personal_information_excluded")
 	for item in approved_docs:
-		if item.get("approval_status") != "approved" or not item.get("approval_evidence_ref") or not item.get("approval_evidence_sha256"):
-			raise ValueError("Prepared dataset contains a document without recorded approval evidence")
-		if any(item.get("approval_review_details", {}).get(check) is not True for check in checks):
-			raise ValueError("Prepared dataset contains incomplete legal/privacy review")
+		if item.get("approval_status") not in (
+			"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+		):
+			raise ValueError("Prepared dataset contains a document without three-authority approval")
+		decisions = item.get("authority_approvals")
+		if not isinstance(decisions, list) or len(decisions) != 3:
+			raise ValueError("Prepared dataset must preserve all three authority decisions")
+		by_role = {
+			decision.get("authority_role"): decision
+			for decision in decisions if isinstance(decision, dict)
+		}
+		expected_roles = {
+			"Data Compliance Officer",
+			"Approved Mental Health Professional",
+			"Chief Executive Officer",
+		}
+		if set(by_role) != expected_roles:
+			raise ValueError("Prepared dataset contains missing or duplicate authority decisions")
+		for decision in by_role.values():
+			if (
+				decision.get("decision") not in (
+					"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+				)
+				or not isinstance(decision.get("identity"), str) or not decision["identity"].strip()
+				or not isinstance(decision.get("decided_at"), str) or not decision["decided_at"].strip()
+				or not isinstance(decision.get("rationale"), str) or not decision["rationale"].strip()
+			):
+				raise ValueError("Prepared dataset contains an incomplete authority decision")
+			if decision["decision"] == "APPROVED_WITH_CONDITIONS" and not decision.get("conditions"):
+				raise ValueError("Conditional authority approval has no recorded conditions")
 		if not isinstance(item.get("source_file_sha256"), str) or not re.fullmatch(
 			r"[0-9a-f]{64}", item["source_file_sha256"]
 		):
 			raise ValueError("Prepared document is missing its source-file checksum")
-		public_domain_verified = item.get("approval_review_details", {}).get("public_domain_verified")
-		if public_domain_verified is not True and public_domain_verified is not False:
-			raise ValueError("Prepared document is missing its public-domain status review")
 		approved_source_ids.add(item.get("source_id"))
 	sources = {source.get("source_id"): source for source in manifest.get("source_inventory", [])}
 	snapshot_documents = approval_snapshot.get("documents")
@@ -910,8 +953,9 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 		)
 		if (
 			source.get("commercial_ml_training_permission")
-			!= bool(live_source["commercial_ml_training_permission"])
-			or source.get("ai_training_permission") != bool(live_source["ai_training_permission"])
+			!= _permission_value(live_source["commercial_ml_training_permission"])
+			or source.get("ai_training_permission")
+			!= _permission_value(live_source["ai_training_permission"])
 			or source.get("license_name") != live_source["license_name"]
 			or source.get("license_version") != live_source["license_version"]
 			or source.get("source_type") != live_source["source_type"]
@@ -924,32 +968,19 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 		raise ValueError("Prepared accepted documents are missing from the approval snapshot")
 	for item in approved_docs:
 		source_document_id = item.get("source_document_id", item["document_id"])
-		current = snapshot_documents[source_document_id]["document"]
+		current_entry = snapshot_documents[source_document_id]
+		current = current_entry["document"]
 		if (
 			item.get("source_id") != current["source_id"]
 			or item.get("source_file_sha256") != current["document_sha256"]
-			or item.get("approval_evidence_ref") != current["evidence_ref"]
-			or item.get("approval_evidence_sha256") != current["evidence_sha256"]
+			or item.get("approval_status") != current_entry["approval"]["status"]
+			or item.get("authority_approvals") != current_entry["approval"]["authority_decisions"]
 		):
 			raise ValueError("Prepared document provenance differs from its approval snapshot")
 	for source_id in approved_source_ids:
 		source = sources.get(source_id, {})
-		if source.get("commercial_ml_training_permission") is not True:
-			raise ValueError("Prepared dataset contains a source without explicit commercial training permission")
-		if source.get("ai_training_permission") is not True:
-			raise ValueError("Prepared dataset contains a source without explicit AI-training permission")
-		if source.get("source_type") == "public_domain" and (
-			not source.get("public_domain_jurisdiction")
-			or not source.get("public_domain_verification")
-		):
-			raise ValueError("Prepared dataset contains an unverified public-domain source")
-		if source.get("source_type") == "public_domain":
-			for item in approved_docs:
-				if item.get("source_id") == source_id and (
-					item.get("approval_review_details", {}).get("public_domain_verified") is not True
-					or not item.get("approval_review_details", {}).get("public_domain_verification_notes")
-				):
-					raise ValueError("Prepared public-domain document lacks jurisdiction-specific review")
+		if source.get("ai_training_permission") is False:
+			raise ValueError("Prepared dataset includes an explicit AI-training restriction")
 	tokenizer_metadata = manifest.get("tokenizer", {})
 	if tokenizer_metadata.get("type") != "sentencepiece" or tokenizer_metadata.get("dataset_version") != manifest["dataset_version"]:
 		raise ValueError("Dataset has no matching SentencePiece tokenizer")
@@ -963,7 +994,7 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 			for line_number, line in enumerate(stream, start=1):
 				record = json.loads(line)
 				if not isinstance(record, dict) or not isinstance(record.get("text"), str):
-					raise ValueError(f"Invalid {split_name} record at line {line_number}")
+					raise TypeError(f"Invalid {split_name} record at line {line_number}")
 				document_id = record.get("source_document_id")
 				group_id = record.get("split_group_id")
 				if not isinstance(document_id, str) or document_id not in snapshot_documents:
@@ -988,8 +1019,16 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 				if record["processed_sha256"] in seen_text_hashes:
 					raise ValueError(f"Exact duplicate appears in prepared splits at line {line_number}")
 				seen_text_hashes.add(record["processed_sha256"])
-				if record.get("approval_status") != "approved":
-					raise ValueError(f"Non-approved record found in {split_name} at line {line_number}")
+				record_status = record.get("approval_status")
+				snapshot_approval = approval_snapshot["documents"][document_id]["approval"]
+				if (
+					record_status != snapshot_approval["status"]
+					or record_status not in (
+						"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+					)
+					or record.get("authority_approvals") != snapshot_approval["authority_decisions"]
+				):
+					raise ValueError(f"Record approval does not permit tokenizer fitting in {split_name} at line {line_number}")
 				group_ids.add(group_id)
 	if splits["train"] & splits["validation"]:
 		raise ValueError("Source documents leak across train/validation splits")

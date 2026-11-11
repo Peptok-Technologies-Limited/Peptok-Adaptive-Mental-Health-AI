@@ -18,7 +18,7 @@
       "publisher": "U.S. National Library of Medicine",
       "official_url": "https://pmc.ncbi.nlm.nih.gov/tools/openftlist/",
       "release": "Unpinned; per-article selection required",
-      "license": "Article-specific; consider only individually verified CC0 or CC BY terms",
+      "license": "Article-specific; preserve each declaration and assess its scope for the exact proposed use",
       "commercial_ml_status": "pending_article_and_third_party_rights_checks",
       "acquisition_status": "not_acquired",
       "retrieval_constraint": "Use only PMC-authorized OAI-PMH, FTP, or Cloud services for automated retrieval",
@@ -27,12 +27,12 @@
         "biomedical_neuroscience"
       ],
       "download_date": null,
-      "attribution_and_restrictions": "Record each article licence and attribution; exclude third-party content without rights evidence.",
+      "attribution_and_restrictions": "Record each article licence and attribution; route third-party content and unresolved rights questions to the Data Compliance Officer. Missing evidence alone is not proof of prohibition.",
       "blockers": [
         "Pin exact article IDs and versions",
-        "Verify each article licence and commercial AI-training rights",
+        "Assess each article licence and use-specific rights",
         "Screen third-party figures, tables, privacy, and quality",
-        "Record an authorized review decision before corpus registration"
+        "Record all three authority decisions for the exact training purpose before training use"
       ]
     },
     {
@@ -97,11 +97,11 @@
         "mental_health_psychology"
       ],
       "download_date": null,
-      "attribution_and_restrictions": "Use official NCBI E-utilities with rate limits; verify rights at the record/article level and exclude records without commercial AI-training permission.",
+      "attribution_and_restrictions": "Use official NCBI E-utilities with rate limits; assess rights at the record/article level and present missing or unclear terms to the Data Compliance Officer.",
       "blockers": [
         "Use an explicit, bounded query and pin all returned PMID values",
-        "Verify commercial text reuse and AI-training rights for every abstract",
-        "Record attribution, source revision, and authorized approval before corpus registration"
+        "Assess text reuse and AI-training rights for every abstract",
+        "Record attribution and source revision; obtain all three purpose-specific decisions before training use"
       ]
     },
     {
@@ -135,7 +135,7 @@
       "official_url": "https://openstax.org/books/psychology-2e/pages/preface",
       "release": "Current web edition; exact downloadable release unpinned",
       "license": "CC BY-NC-SA 4.0",
-      "commercial_ml_status": "rejected_for_commercial_core",
+      "commercial_ml_status": "restricted_by_published_noncommercial_terms_for_commercial_core",
       "acquisition_status": "not_acquired",
       "target_categories": [
         "mental_health_psychology"
@@ -143,7 +143,7 @@
       "download_date": null,
       "attribution_and_restrictions": "The official preface states non-commercial use; commercial users should seek permission.",
       "blockers": [
-        "Do not use for the commercial tokenizer corpus unless a separate written commercial permission is obtained"
+        "The published CC BY-NC-SA 4.0 terms restrict commercial use. Do not use for the commercial tokenizer corpus absent separate commercial permission; assess any distinct noncommercial purpose separately through the three-authority workflow."
       ]
     },
     {
@@ -159,9 +159,9 @@
         "general_english"
       ],
       "download_date": null,
-      "attribution_and_restrictions": "Use only Peptok-owned or individually cleared/licensed sources.",
+      "attribution_and_restrictions": "Record provenance and available terms; missing records are assessed by the Data Compliance Officer and are not automatically prohibited.",
       "blockers": [
-        "Identify a sufficiently broad source and record exact commercial AI-training rights"
+        "Identify a sufficiently broad source, assess exact commercial AI-training rights, and obtain three-authority approval for the intended use"
       ]
     },
     {
