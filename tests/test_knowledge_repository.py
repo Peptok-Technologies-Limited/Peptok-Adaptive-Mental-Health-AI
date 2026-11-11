@@ -278,6 +278,30 @@ def test_duplicate_document_and_failed_extraction_are_audited(tmp_path):
 	assert any(event["action"] == "document_failed" for event in repo.audit_events(TENANT))
 
 
+def test_failed_later_record_does_not_persist_partial_document_items(tmp_path, monkeypatch):
+	repo = repository(tmp_path)
+	approve_source(repo)
+	monkeypatch.setattr(
+		"pamha_core.data.extractors.extract_documents",
+		lambda *_args: [
+			("first.txt", "Approved synthetic educational reference about sleep."),
+			("second.txt", "Contact the participant at patient@example.com."),
+		],
+	)
+
+	result = repo.ingest_bytes(
+		TENANT, "source-test", "records.txt", DOCUMENT, item_metadata(), ACTOR,
+	)
+
+	assert result.status == "failed"
+	assert result.item_ids == ()
+	with repo._connect() as connection:
+		assert connection.execute(
+			"SELECT COUNT(*) FROM items WHERE tenant_id = ? AND document_id = ?",
+			(TENANT, result.document_id),
+		).fetchone()[0] == 0
+
+
 def test_semantic_and_hybrid_retrieval_use_configured_local_embedding_provider(tmp_path):
 	repo = repository(tmp_path, KeywordVector())
 	ingest_and_approve_item(repo)

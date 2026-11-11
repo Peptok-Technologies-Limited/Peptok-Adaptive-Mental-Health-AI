@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Thread
@@ -95,12 +96,35 @@ class Verification:
 			"status": "verified", "verification_source": "pamha_verify",
 			"checked_at": now.isoformat(),
 			"expires_at": (now + timedelta(days=30)).isoformat(),
+			"verified_qualifications": ["Verified synthetic qualification"],
+			"verified_specialisations": ["stress"],
+			"registration_required": True,
+			"registration_status": "verified",
+			"registration_authority": "Synthetic Authority",
+			"registration_ref": "registration:verified",
 		}
 
 
+class BookingAvailability:
+	def availability(self, tenant_id, professional_ref):
+		now = datetime.now(timezone.utc)
+		return ({"slot_ref": "slot:future", "starts_at": (now + timedelta(days=2)).isoformat()},)
+
+
 class Facilitator:
-	def is_eligible(self, tenant_id, facilitator_ref):
+	def is_eligible(self, tenant_id, facilitator_ref, *, leadership_type):
 		return True
+
+
+class CommunitySafety:
+	def status_for(self, tenant_id, group_ref, *, leadership_type):
+		now = datetime.now(timezone.utc)
+		return {
+			"status": "approved", "decision_ref": "community-review:verified",
+			"moderation_policy_ref": "moderation-policy:verified",
+			"checked_at": now.isoformat(),
+			"expires_at": (now + timedelta(days=30)).isoformat(),
+		}
 
 
 def build_system(tmp_path, safety=None):
@@ -111,8 +135,9 @@ def build_system(tmp_path, safety=None):
 	coping = CopingToolsService(repository, consent)
 	professionals = ProfessionalHelpService(
 		repository, consent, verification_lookup=Verification(),
+		booking_provider=BookingAvailability(),
 	)
-	groups = SupportGroupsService(repository, consent, Facilitator())
+	groups = SupportGroupsService(repository, consent, Facilitator(), CommunitySafety())
 	feedback = RecommendationFeedbackService(repository, consent)
 	policy = RecommendationPolicy(
 		tenant_id=TENANT,
@@ -142,31 +167,36 @@ def build_system(tmp_path, safety=None):
 	return service, repository, principal, content, professionals, groups
 
 
-def add_content(service, principal):
+def add_content(
+	service, principal, *, content_id="content:stress", content_format="article",
+	category="anxiety_stress", geographic_relevance=(),
+):
+	suffix = content_id.split(":", 1)[-1]
 	record = service.create(principal, TENANT, {
-		"content_id": "content:stress",
-		"title": "Stress education",
+		"content_id": content_id,
+		"title": f"Synthetic {suffix} resource",
 		"description": "A synthetic educational resource about stress.",
-		"category": "anxiety_stress", "format": "article",
+		"category": category, "format": content_format,
 		"author_or_organisation": "Synthetic test catalogue",
-		"source_ref": "source:stress", "source_verification_status": "pending",
-		"resource_ref": "resource:stress", "language": "en",
-		"age_suitability": ["adults"], "tags": ["stress"],
+		"source_ref": f"source:{suffix}", "source_verification_status": "pending",
+		"resource_ref": f"resource:{suffix}", "language": "en",
+		"age_suitability": ["adults"], "geographic_relevance": list(geographic_relevance),
+		"tags": ["stress"],
 		"licence": {"name": "synthetic test permission"},
 		"permissions": {"commercial_use": True, "platform_delivery": True},
 		"editorial_review_status": "approved", "accessibility": {},
 	})
 	record = service.set_rights(
-		principal, TENANT, "content:stress",
+		principal, TENANT, content_id,
 		{"commercial_use": True, "redistribution": False, "platform_delivery": True, "training": False},
-		"rights:stress", datetime.now(timezone.utc).isoformat(), record["record_version"],
+		f"rights:{suffix}", datetime.now(timezone.utc).isoformat(), record["record_version"],
 	)
 	record = service.set_source_verification(
-		principal, TENANT, "content:stress", "verified", "source-check:stress",
+		principal, TENANT, content_id, "verified", f"source-check:{suffix}",
 		datetime.now(timezone.utc).isoformat(), record["record_version"],
 	)
-	record = service.set_status(principal, TENANT, "content:stress", "approved", record["record_version"])
-	service.set_status(principal, TENANT, "content:stress", "active", record["record_version"])
+	record = service.set_status(principal, TENANT, content_id, "approved", record["record_version"])
+	service.set_status(principal, TENANT, content_id, "active", record["record_version"])
 
 
 def add_professional(service, principal):
@@ -192,6 +222,7 @@ def add_group(service, principal):
 		"minimum_age": 18, "maximum_age": 65,
 		"membership_requirements": ["Accept community rules."],
 		"facilitator_ref": "facilitator:checked", "moderation_status": "moderated",
+		"leadership_type": "professionally_supervised",
 		"availability_status": "available", "accessibility": {"captions": True},
 		"safeguarding": {"rules_ref": "rules:group"},
 	})
@@ -273,6 +304,13 @@ def test_orchestrator_generates_four_pillar_candidates_and_explanations(tmp_path
 	assert {item["recommendation"]["pillar_id"] for item in result["recommendations"]} == {
 		"REC-001", "REC-002", "REC-003", "REC-004",
 	}
+	group_candidate = next(
+		item for item in result["recommendations"]
+		if item["recommendation"]["pillar_id"] == "REC-004"
+	)
+	assert group_candidate["recommendation"]["recommendation_type"] == "facilitated_support_group"
+	assert group_candidate["recommendation"]["metadata"]["provenance"]["leadership_type"] == "professionally_supervised"
+	assert group_candidate["recommendation"]["metadata"]["provenance"]["community_safety_assessment"]["status"] == "approved"
 	for item in result["recommendations"]:
 		assert item["eligibility"]["eligible"] is True
 		assert item["explanation"]["why"]
@@ -280,6 +318,94 @@ def test_orchestrator_generates_four_pillar_candidates_and_explanations(tmp_path
 		assert "stress" not in str(item["explanation"]["context_basis"])
 		assert item["recommendation"]["relevance_score"] is not None
 	assert result["safety_directive"]["action"] == SafetyAction.ALLOW
+
+
+def test_peer_led_and_professionally_supervised_groups_have_distinct_taxonomy():
+	assert CandidateGenerator._group_taxonomy({"leadership_type": "peer_led"}) == (
+		"groups_peer_community", "peer_community", "subcat_peer_community",
+	)
+	assert CandidateGenerator._group_taxonomy({"leadership_type": "professionally_supervised"}) == (
+		"groups_facilitated", "facilitated_support_group", "subcat_facilitated_support_group",
+	)
+
+
+def test_wellness_activity_types_each_map_to_eligible_candidates(tmp_path):
+	service, _repository, principal, _content, _professionals, _groups = build_system(tmp_path)
+	tools = (
+		"journaling", "gratitude", "breathing", "habit_tracking", "mindfulness",
+		"meditation", "guided_relaxation", "sleep_hygiene", "stress_management",
+		"self_reflection", "physical_wellness",
+	)
+	available = set(service.candidate_generator.coping.available_tools(principal, TENANT))
+	for tool in set(tools).difference(available):
+		service.candidate_generator.coping.register_tool(principal, TENANT, tool)
+	policy = replace(
+		service._policy(TENANT),
+		coping_tool_populations=tuple((tool, ("adults",)) for tool in tools),
+	)
+	preferences = service._preferences_data(TENANT, SUBJECT)
+	context = service.context_aggregator.aggregate(principal, request(), preferences, policy)
+	candidates, skip_reason = service.candidate_generator._coping_candidates(
+		principal, context, policy,
+	)
+
+	assert skip_reason is None
+	assert {item.provenance["tool_type"] for item in candidates} == set(tools)
+	assert all(item.recommendation.category_id in policy.enabled_categories for item in candidates)
+
+
+def test_content_formats_keep_expert_lived_experience_and_coping_types_distinct(tmp_path):
+	service, _repository, principal, content, _professionals, _groups = build_system(tmp_path)
+	fixtures = {
+		"expert_discussion": ("mental_health_education", "expert_resource"),
+		"lived_experience_story": ("psychology_emotional_wellbeing", "motivational_resource"),
+		"coping_strategy": ("coping_strategies", "psychoeducation_resource"),
+		"emotional_wellbeing_resource": ("psychology_emotional_wellbeing", "psychoeducation_resource"),
+	}
+	for index, (content_format, (category, _expected_type)) in enumerate(fixtures.items()):
+		add_content(
+			content, principal, content_id=f"content:format-{index}",
+			content_format=content_format, category=category,
+		)
+	policy = service._policy(TENANT)
+	preferences = service._preferences_data(TENANT, SUBJECT)
+	context = service.context_aggregator.aggregate(
+		principal, request(focus=("REC-001",)), preferences, policy,
+	)
+	candidates = service.candidate_generator._content_candidates(principal, context)
+	by_format = {
+		item.provenance["catalog_item_ref"].split("format-", 1)[1]: item.recommendation.recommendation_type
+		for item in candidates
+	}
+	assert [by_format[str(index)] for index in range(len(fixtures))] == [
+		expected_type for _, expected_type in fixtures.values()
+	]
+
+
+def test_user_can_disable_a_specific_recommendation_category(tmp_path):
+	service, _repository, principal, content, _professionals, _groups = build_system(tmp_path)
+	add_content(content, principal)
+	service.save_preferences(
+		principal, SUBJECT, CONSENT,
+		{"disabled_categories": ["content_education"]},
+	)
+	result = service.generate(principal, request(focus=("REC-001",)))
+	assert result["recommendations"] == []
+
+
+def test_jurisdiction_scoped_candidates_are_withheld_when_location_is_unknown(tmp_path):
+	service, _repository, principal, content, professionals, groups = build_system(tmp_path)
+	add_content(content, principal, geographic_relevance=("XX",))
+	add_professional(professionals, principal)
+	add_group(groups, principal)
+	base = request()
+	request_without_geography = RecommendationRequest(
+		subject_ref=base.subject_ref, consent_ref=base.consent_ref,
+		focus_pillars=base.focus_pillars,
+		facts=tuple(fact for fact in base.facts if fact.key != "geography"),
+	)
+	result = service.generate(principal, request_without_geography)
+	assert {item["recommendation"]["pillar_id"] for item in result["recommendations"]} <= {"REC-002"}
 
 
 def test_safety_withhold_and_missing_safety_fail_closed(tmp_path):

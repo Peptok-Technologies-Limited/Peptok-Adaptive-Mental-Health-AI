@@ -17,6 +17,7 @@
     {"id": "subcat_relaxation_routine", "category_id": "coping_relaxation", "name": "Relaxation routines", "recommendation_type_ids": ["relaxation_routine"]},
     {"id": "subcat_habit_tracking", "category_id": "coping_habits", "name": "Habit tracking", "recommendation_type_ids": ["habit_tracking"]},
     {"id": "subcat_sleep_routine", "category_id": "coping_habits", "name": "Sleep routines", "recommendation_type_ids": ["sleep_routine"]},
+    {"id": "subcat_physical_wellness_activity", "category_id": "coping_habits", "name": "Physical wellness activities", "recommendation_type_ids": ["physical_wellness_activity"]},
     {"id": "subcat_emotional_regulation", "category_id": "coping_emotional_skills", "name": "Emotional regulation exercises", "recommendation_type_ids": ["emotional_regulation"]},
     {"id": "subcat_stress_management", "category_id": "coping_emotional_skills", "name": "Stress management", "recommendation_type_ids": ["stress_management"]},
     {"id": "subcat_goal_setting", "category_id": "coping_goals", "name": "Goal setting", "recommendation_type_ids": ["goal_setting"]},

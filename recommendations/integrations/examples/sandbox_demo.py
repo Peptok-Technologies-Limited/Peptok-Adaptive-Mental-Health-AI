@@ -97,12 +97,39 @@ class _DemoVerification:
 			"verification_source": "authorized_external_verifier",
 			"checked_at": datetime.now(timezone.utc).isoformat(),
 			"expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+			"verified_qualifications": ["Synthetic verifier fixture"],
+			"verified_specialisations": ["stress"],
+			"registration_required": False,
 		}
 
 
+class _DemoBookingAvailability:
+	def availability(self, tenant_id: str, professional_ref: str) -> tuple[dict[str, str], ...]:
+		return ({
+			"slot_ref": "sandbox:slot:fixture",
+			"starts_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+		},)
+
+
 class _DemoFacilitator:
-	def is_eligible(self, tenant_id: str, facilitator_ref: str) -> bool:
+	def is_eligible(
+		self, tenant_id: str, facilitator_ref: str, *, leadership_type: str,
+	) -> bool:
 		return True
+
+
+class _DemoCommunitySafety:
+	def status_for(
+		self, tenant_id: str, group_ref: str, *, leadership_type: str,
+	) -> dict[str, str]:
+		now = datetime.now(timezone.utc)
+		return {
+			"status": "approved",
+			"decision_ref": "sandbox:community-review:fixture",
+			"moderation_policy_ref": "sandbox:moderation-policy:fixture",
+			"checked_at": now.isoformat(),
+			"expires_at": (now + timedelta(days=1)).isoformat(),
+		}
 
 
 class _DemoPolicies:
@@ -206,6 +233,7 @@ def _seed_demo_data(
 		"maximum_age": 65,
 		"membership_requirements": ["Synthetic fixture rules"],
 		"facilitator_ref": "sandbox:facilitator:fixture",
+		"leadership_type": "peer_led",
 		"moderation_status": "moderated",
 		"availability_status": "available",
 		"accessibility": {"captions": True},
@@ -227,8 +255,11 @@ def run_demo() -> dict[str, Any]:
 		coping = CopingToolsService(repository, consent)
 		professionals = ProfessionalHelpService(
 			repository, consent, verification_lookup=_DemoVerification(),
+			booking_provider=_DemoBookingAvailability(),
 		)
-		groups = SupportGroupsService(repository, consent, _DemoFacilitator())
+		groups = SupportGroupsService(
+			repository, consent, _DemoFacilitator(), _DemoCommunitySafety(),
+		)
 		feedback = RecommendationFeedbackService(repository, consent)
 		safety = _DemoSafety()
 		principal = TenantPrincipal(

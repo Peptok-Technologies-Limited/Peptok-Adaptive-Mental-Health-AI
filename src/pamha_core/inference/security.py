@@ -4,7 +4,8 @@ import hashlib
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from types import MappingProxyType
+from typing import Any, Iterable, Mapping
 
 
 def _utc_now() -> datetime:
@@ -20,6 +21,7 @@ class Tenant:
     permissions: frozenset[str] = field(default_factory=frozenset)
     model_access: frozenset[str] = field(default_factory=frozenset)
     quotas: dict[str, int | float] = field(default_factory=dict)
+    role_permissions: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     def has_permission(self, permission: str) -> bool:
         return permission in self.permissions or "*" in self.permissions
@@ -34,9 +36,21 @@ class AccessPolicy:
     allow_internal: bool = False
     allow_all: bool = False
 
-    def authorizes(self, tenant_id: str, principal_permissions: Iterable[str]) -> bool:
+    def __post_init__(self) -> None:
+        if not isinstance(self.model_id, str) or not self.model_id.strip():
+            raise ValueError("model_id is required")
         if self.allow_all:
-            return True
+            raise ValueError("Unrestricted model policies are not permitted")
+        if self.allowed_tenants is None and not self.required_permissions:
+            raise ValueError("Model policies must constrain tenants or required permissions")
+        if self.allowed_tenants is not None and any(
+            not isinstance(item, str) or not item.strip() for item in self.allowed_tenants
+        ):
+            raise ValueError("allowed_tenants must contain non-empty tenant IDs")
+        if any(not isinstance(item, str) or not item.strip() for item in self.required_permissions):
+            raise ValueError("required_permissions must contain non-empty permissions")
+
+    def authorizes(self, tenant_id: str, principal_permissions: Iterable[str]) -> bool:
         if self.allowed_tenants is not None and tenant_id not in self.allowed_tenants:
             return False
         if self.required_permissions and not set(principal_permissions).issuperset(self.required_permissions):
@@ -52,6 +66,21 @@ class Principal:
     permissions: tuple[str, ...] = ()
     credentials_id: str | None = None
     scopes: tuple[str, ...] = ()
+    mfa_verified: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tenant_id, str) or not self.tenant_id.strip():
+            raise ValueError("principal tenant_id is required")
+        if not isinstance(self.subject, str) or not self.subject.strip():
+            raise ValueError("principal subject is required")
+        for field_name in ("roles", "permissions", "scopes"):
+            values = getattr(self, field_name)
+            if not isinstance(values, tuple) or any(
+                not isinstance(value, str) or not value.strip() for value in values
+            ):
+                raise ValueError(f"principal {field_name} must be a tuple of non-empty strings")
+        if not isinstance(self.mfa_verified, bool):
+            raise ValueError("mfa_verified must be a boolean")
 
     def has_permission(self, permission: str) -> bool:
         return permission in self.permissions or "*" in self.permissions
@@ -63,8 +92,8 @@ class TenantCredential:
     tenant_id: str
     name: str
     hashed_secret: str
-    roles: set[str] = field(default_factory=set)
-    permissions: set[str] = field(default_factory=set)
+    roles: frozenset[str] = field(default_factory=frozenset)
+    permissions: frozenset[str] = field(default_factory=frozenset)
     expires_at: datetime | None = None
     revoked: bool = False
     created_at: datetime = field(default_factory=_utc_now)
@@ -74,7 +103,7 @@ class TenantCredential:
         now = now or _utc_now()
         if self.revoked:
             return False
-        if self.expires_at is not None and now > self.expires_at:
+        if self.expires_at is not None and now >= self.expires_at:
             return False
         return True
 
@@ -148,17 +177,42 @@ class TenantManager:
         model_access: Iterable[str] | None = None,
         quotas: dict[str, int | float] | None = None,
         metadata: dict[str, Any] | None = None,
+        role_permissions: Mapping[str, Iterable[str]] | None = None,
     ) -> Tenant:
         if not tenant_id or not name:
             raise ValueError("tenant_id and name are required")
+        if tenant_id in self.tenants:
+            raise ValueError(f"tenant is already registered: {tenant_id}")
+        if isinstance(permissions, (str, bytes)) or isinstance(model_access, (str, bytes)):
+            raise ValueError("permissions and model_access must be collections, not strings")
+        tenant_permissions = frozenset(permissions or ())
+        if any(not isinstance(value, str) or not value.strip() for value in tenant_permissions):
+            raise ValueError("tenant permissions must be non-empty strings")
+        if role_permissions is not None and not isinstance(role_permissions, Mapping):
+            raise ValueError("role_permissions must be a mapping")
+        normalized_roles: dict[str, frozenset[str]] = {}
+        for role, grants in (role_permissions or {}).items():
+            if isinstance(grants, (str, bytes)):
+                raise ValueError("role permission grants must be collections, not strings")
+            role_grants = frozenset(grants)
+            if not isinstance(role, str) or not role.strip() or any(
+                not isinstance(value, str) or not value.strip() for value in role_grants
+            ):
+                raise ValueError("roles and role permissions must be non-empty strings")
+            if "*" in role_grants:
+                raise ValueError("Wildcard role grants are not permitted")
+            if "*" not in tenant_permissions and not role_grants.issubset(tenant_permissions):
+                raise ValueError("Role permissions must not exceed the tenant permission ceiling")
+            normalized_roles[role] = role_grants
         tenant = Tenant(
             tenant_id=tenant_id,
             name=name,
             status=status,
             metadata=dict(metadata or {}),
-            permissions=frozenset(permissions or ()),
+            permissions=tenant_permissions,
             model_access=frozenset(model_access or ()),
             quotas=dict(quotas or {}),
+            role_permissions=MappingProxyType(normalized_roles),
         )
         self.tenants[tenant_id] = tenant
         return tenant
@@ -173,6 +227,7 @@ class TenantManager:
             permissions=tenant.permissions,
             model_access=tenant.model_access,
             quotas=dict(tenant.quotas),
+            role_permissions=tenant.role_permissions,
         )
         return self.tenants[tenant_id]
 
@@ -183,43 +238,87 @@ class TenantManager:
         self,
         tenant_id: str,
         *,
+        actor: Principal,
         name: str,
         permissions: Iterable[str] | None = None,
         roles: Iterable[str] | None = None,
-        expires_in: timedelta | None = None,
+        expires_in: timedelta,
     ) -> tuple[str, TenantCredential]:
         tenant = self.tenants.get(tenant_id)
         if tenant is None:
             raise KeyError(f"tenant not found: {tenant_id}")
         if tenant.status != "active":
             raise PermissionError(f"tenant {tenant_id} is not active")
+        if not isinstance(actor, Principal) or actor.tenant_id != tenant_id:
+            raise PermissionError("Credential issuer must belong to the target tenant")
+        issuer_role_grants = set().union(*(
+            tenant.role_permissions.get(role, frozenset()) for role in actor.roles
+        ))
+        if "credentials:issue" not in issuer_role_grants or not actor.has_permission("credentials:issue"):
+            raise PermissionError("Credential issuance role and permission are required")
+        if actor.mfa_verified is not True:
+            raise PermissionError("MFA is required for credential issuance")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Credential name is required")
+        if not isinstance(expires_in, timedelta) or not timedelta(0) < expires_in <= timedelta(days=90):
+            raise ValueError("Credential expiry must be within 90 days")
+        if roles is None or isinstance(roles, (str, bytes)):
+            raise ValueError("At least one valid role is required for an API key")
+        role_values = tuple(roles)
+        if not role_values or any(not isinstance(role, str) or not role.strip() for role in role_values):
+            raise ValueError("At least one valid role is required for an API key")
+        role_set = set(role_values)
+        if not role_set.issubset(tenant.role_permissions):
+            raise PermissionError("Credential roles are not assigned to this tenant")
+        role_grants = set().union(*(tenant.role_permissions[role] for role in role_set))
+        if isinstance(permissions, (str, bytes)):
+            raise ValueError("Credential permissions must be a collection, not a string")
+        requested_permissions = role_grants if permissions is None else set(permissions)
+        if any(not isinstance(item, str) or not item.strip() for item in requested_permissions):
+            raise ValueError("Credential permissions must be non-empty strings")
+        if "*" in requested_permissions or not requested_permissions.issubset(role_grants):
+            raise PermissionError("Credential permissions exceed the selected roles")
+        if "*" not in tenant.permissions and not requested_permissions.issubset(tenant.permissions):
+            raise PermissionError("Credential permissions exceed the tenant permission ceiling")
         raw = secrets.token_urlsafe(32)
         credential_id = hashlib.sha256((tenant_id + ":" + raw).encode("utf-8")).hexdigest()[:16]
-        expires_at = None if expires_in is None else _utc_now() + expires_in
+        expires_at = _utc_now() + expires_in
         credential = TenantCredential(
             credential_id=credential_id,
             tenant_id=tenant_id,
             name=name,
             hashed_secret=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-            roles=set(roles or ()),
-            permissions=set(permissions or ()),
+            roles=frozenset(role_set),
+            permissions=frozenset(requested_permissions),
             expires_at=expires_at,
         )
         self.credentials[credential_id] = credential
         return raw, credential
 
     def verify_api_key(self, raw_key: str) -> Principal:
-        if not raw_key:
+        if not isinstance(raw_key, str) or not raw_key:
             raise PermissionError("API key is required")
         expected_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        matched: TenantCredential | None = None
         for credential in self.credentials.values():
-            if credential.hashed_secret == expected_hash:
-                if not credential.is_valid():
-                    raise PermissionError(f"credential {credential.credential_id} is expired or revoked")
-                credential.last_used_at = _utc_now()
-                principal = credential.to_principal()
-                return principal
-        raise PermissionError("invalid API key")
+            if secrets.compare_digest(credential.hashed_secret, expected_hash):
+                matched = credential
+        if matched is None:
+            raise PermissionError("invalid API key")
+        tenant = self.tenants.get(matched.tenant_id)
+        if tenant is None or tenant.status != "active" or not matched.is_valid():
+            raise PermissionError("credential is expired, revoked, or tenant is inactive")
+        if not matched.roles.issubset(tenant.role_permissions):
+            raise PermissionError("credential roles have been revoked")
+        current_role_grants = set().union(*(
+            tenant.role_permissions[role] for role in matched.roles
+        ))
+        if not matched.permissions.issubset(current_role_grants):
+            raise PermissionError("credential permissions have been revoked")
+        if "*" not in tenant.permissions and not matched.permissions.issubset(tenant.permissions):
+            raise PermissionError("credential exceeds the current tenant permission ceiling")
+        matched.last_used_at = _utc_now()
+        return matched.to_principal()
 
     def revoke_api_key(self, credential_id: str) -> None:
         credential = self.credentials.get(credential_id)
@@ -264,13 +363,9 @@ class AuthorizationService:
         if model_id is not None and not self.tenant_manager.tenant_model_allowed(target_tenant, model_id, model_version):
             return AuthorizationDecision(False, f"tenant {target_tenant} is not allowed to use model {model_id}")
         required = f"{action}:allow"
-        granted = (
-            action in tenant.permissions
-            or action in principal.permissions
-            or required in tenant.permissions
-            or required in principal.permissions
-            or "*" in principal.permissions
-        )
+        tenant_grants = tenant.has_permission(action) or tenant.has_permission(required)
+        principal_grants = principal.has_permission(action) or principal.has_permission(required)
+        granted = tenant_grants and principal_grants
         if not granted:
             return AuthorizationDecision(False, f"permission required: {action}")
         return AuthorizationDecision(True, "ok", principal=principal)

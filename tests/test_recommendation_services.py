@@ -13,14 +13,13 @@ from pamha_core.recommendations import (
 from pamha_core.recommendations.services import (
 	DATA_PURPOSE_COPING,
 	DATA_PURPOSE_FEEDBACK,
-	DATA_PURPOSE_GROUP_MEMBERSHIP,
 	DATA_PURPOSE_GRATITUDE,
+	DATA_PURPOSE_GROUP_MEMBERSHIP,
 	DATA_PURPOSE_JOURNAL,
 	DATA_PURPOSE_PROFESSIONAL_PREPARATION,
 	DATA_PURPOSE_PROFESSIONAL_SHARE,
 	DATA_PURPOSE_REFERRAL,
 )
-
 
 TENANT = "tenant-test"
 SUBJECT = "subject:opaque"
@@ -66,12 +65,56 @@ class VerificationLookup:
 			"verification_source": "pamha_verify",
 			"checked_at": NOW.isoformat(),
 			"expires_at": self.expiry.isoformat(),
+			"verified_qualifications": ["Verified synthetic qualification"],
+			"verified_specialisations": ["anxiety"],
+			"registration_required": True,
+			"registration_status": "verified",
+			"registration_authority": "Synthetic Authority",
+			"registration_ref": "registration:verified",
 		}
 
 
+class BookingAvailability:
+	def availability(self, tenant_id, professional_ref):
+		return ({
+			"slot_ref": "slot:future",
+			"starts_at": (NOW + timedelta(days=2)).isoformat(),
+		},)
+
+
+class StaleBookingAvailability:
+	def availability(self, tenant_id, professional_ref):
+		return ({
+			"slot_ref": "slot:stale",
+			"starts_at": (NOW - timedelta(days=1)).isoformat(),
+		},)
+
+
+class UnregisteredVerification(VerificationLookup):
+	def status_for(self, tenant_id, professional_ref, jurisdiction):
+		result = super().status_for(tenant_id, professional_ref, jurisdiction)
+		result["registration_status"] = "pending"
+		return result
+
+
 class FacilitatorCheck:
-	def is_eligible(self, tenant_id, facilitator_ref):
+	def is_eligible(self, tenant_id, facilitator_ref, *, leadership_type):
 		return facilitator_ref == "facilitator:verified"
+
+
+class CommunitySafetyReview:
+	def status_for(self, tenant_id, group_ref, *, leadership_type):
+		return {
+			"status": "approved", "decision_ref": "community-review:verified",
+			"moderation_policy_ref": "moderation-policy:verified",
+			"checked_at": NOW.isoformat(),
+			"expires_at": (NOW + timedelta(days=30)).isoformat(),
+		}
+
+
+class PendingCommunitySafetyReview:
+	def status_for(self, tenant_id, group_ref, *, leadership_type):
+		return {"status": "pending"}
 
 
 @pytest.fixture
@@ -258,14 +301,19 @@ def test_professional_discovery_requires_current_verifier_and_prep_sharing_conse
 	repository, principal, consent,
 ):
 	lookup = VerificationLookup()
-	service = ProfessionalHelpService(repository, consent, verification_lookup=lookup)
+	service = ProfessionalHelpService(
+		repository, consent, verification_lookup=lookup,
+		booking_provider=BookingAvailability(),
+	)
 	service.add_professional(principal, TENANT, professional_record())
 	assert service.search_professionals(principal, TENANT)  # only because trusted lookup says verified
 	match = service.match(
 		principal, TENANT, needs=("anxiety",), consent_ref=CONSENT,
 		subject_ref=SUBJECT, language="en",
 	)[0]
-	assert match["matching_factors"] == ["user_stated_specialisation", "language_preference"]
+	assert match["matching_factors"] == [
+		"user_stated_specialisation", "language_preference", "current_availability",
+	]
 	assert "clinical-fit" in match["choice_note"]
 
 	prep = service.create_preparation(
@@ -288,6 +336,25 @@ def test_professional_discovery_requires_current_verifier_and_prep_sharing_conse
 		verification_lookup=VerificationLookup(expiry=NOW - timedelta(days=1)),
 	)
 	assert stale.search_professionals(principal, TENANT) == ()
+
+
+def test_professional_matching_requires_verified_registration_and_future_availability(
+	repository, principal, consent,
+):
+	unregistered = ProfessionalHelpService(
+		repository, consent, verification_lookup=UnregisteredVerification(),
+		booking_provider=BookingAvailability(),
+	)
+	unregistered.add_professional(principal, TENANT, professional_record())
+	assert unregistered.search_professionals(principal, TENANT) == ()
+	stale_slots = ProfessionalHelpService(
+		repository, consent, verification_lookup=VerificationLookup(),
+		booking_provider=StaleBookingAvailability(),
+	)
+	assert stale_slots.match(
+		principal, TENANT, needs=("anxiety",), consent_ref=CONSENT,
+		subject_ref=SUBJECT, language="en",
+	) == ()
 
 
 def test_referral_stays_requested_until_trusted_status_transition(repository, principal, consent):
@@ -315,6 +382,7 @@ def group_record(group_id="group-1", capacity=1):
 		"minimum_age": 18, "maximum_age": 120,
 		"membership_requirements": ["Accept community rules."],
 		"facilitator_ref": "facilitator:verified",
+		"leadership_type": "peer_led",
 		"moderation_status": "moderated", "availability_status": "available",
 		"accessibility": {"captions": True},
 		"safeguarding": {"rules_ref": "rules:opaque"},
@@ -323,10 +391,14 @@ def group_record(group_id="group-1", capacity=1):
 
 
 def test_support_group_discovery_age_safeguarding_and_capacity(repository, principal, consent):
-	service = SupportGroupsService(repository, consent, FacilitatorCheck())
+	service = SupportGroupsService(
+		repository, consent, FacilitatorCheck(), CommunitySafetyReview(),
+	)
 	group = service.create_group(principal, TENANT, group_record())
 	group = service.set_group_status(principal, TENANT, "group-1", "active", group["record_version"])
 	assert service.search(principal, TENANT, age=25)[0]["group_id"] == "group-1"
+	assert service.get_group(principal, TENANT, "group-1", age=25)["leadership_type"] == "peer_led"
+	assert service.search(principal, TENANT, age=25, geography="XX") == ()
 	with pytest.raises(ValueError, match="age is required"):
 		service.get_group(principal, TENANT, "group-1")
 	with pytest.raises(PermissionError, match="age eligibility"):
@@ -357,3 +429,14 @@ def test_support_group_discovery_age_safeguarding_and_capacity(repository, princ
 		principal, TENANT, SUBJECT, CONSENT, "group-1", "harassment", "event:opaque",
 	)
 	assert "private text" not in str(report)
+
+
+def test_group_activation_fails_without_current_approved_community_review(repository, principal, consent):
+	service = SupportGroupsService(
+		repository, consent, FacilitatorCheck(), PendingCommunitySafetyReview(),
+	)
+	group = service.create_group(principal, TENANT, group_record())
+	with pytest.raises(PermissionError, match="safety assessment"):
+		service.set_group_status(
+			principal, TENANT, "group-1", "active", group["record_version"],
+		)

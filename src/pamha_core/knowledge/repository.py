@@ -511,6 +511,7 @@ class KnowledgeRepository:
 			records = extract_documents(Path(document["raw_path"]), item_metadata.get("extraction", {}))
 			if not records:
 				raise ValueError("Document contains no extractable records")
+			prepared_items: list[tuple[str, dict[str, Any], str]] = []
 			for index, (display_name, raw_text) in enumerate(records):
 				display_name = display_name.replace(
 					Path(document["raw_path"]).name, document["file_name"],
@@ -535,13 +536,6 @@ class KnowledgeRepository:
 				item_id = hashlib.sha256(
 					f"{tenant_id}:{document_id}:{index}:{text_sha256}".encode()
 				).hexdigest()[:32]
-				with self._connect() as connection:
-					if connection.execute(
-						"SELECT 1 FROM items WHERE tenant_id = ? AND item_id = ?",
-						(tenant_id, item_id),
-					).fetchone():
-						created_items.append(item_id)
-						continue
 				item = {
 					**record_metadata,
 					"item_id": item_id,
@@ -559,7 +553,16 @@ class KnowledgeRepository:
 				}
 				taxonomy_with_source = self._taxonomy_for_source(source)
 				taxonomy_with_source.validate_item(item)
-				with self._connect() as connection:
+				prepared_items.append((item_id, item, text))
+			processed_item_ids: list[str] = []
+			with self._connect() as connection:
+				for item_id, item, text in prepared_items:
+					if connection.execute(
+						"SELECT 1 FROM items WHERE tenant_id = ? AND item_id = ?",
+						(tenant_id, item_id),
+					).fetchone():
+						processed_item_ids.append(item_id)
+						continue
 					connection.execute(
 						"INSERT INTO items VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
 						(tenant_id, item_id, "1", source["source_id"], document_id, _json(item), _utcnow()),
@@ -572,7 +575,8 @@ class KnowledgeRepository:
 						"source_id": source["source_id"], "document_id": document_id,
 						"record_version": "1", "review_status": "pending",
 					})
-				created_items.append(item_id)
+					processed_item_ids.append(item_id)
+			created_items = processed_item_ids
 			self._set_document_status(
 				tenant_id, document_id, "processed_pending_review", None, actor,
 				detail={"item_ids": created_items},
