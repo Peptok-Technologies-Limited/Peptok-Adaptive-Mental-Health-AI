@@ -8,8 +8,10 @@ import os
 import platform
 import random
 import shutil
+import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ import torch
 
 from .. import __version__
 from ..configs import TrainingConfig
-from ..data.preparation import verify_prepared_dataset
+from ..data.preparation import verify_prepared_approvals, verify_prepared_dataset
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
 from .checkpoint import CheckpointManager, load_checkpoint, save_checkpoint
@@ -79,6 +81,7 @@ def _evaluate_documents(
 			_, loss = model(inputs, targets)
 			if loss is None:
 				raise RuntimeError("Model did not return loss for validation targets")
+			_require_finite_loss(loss, phase="validation", step=0)
 			losses.append(loss.item())
 		mean_loss = sum(losses) / len(losses)
 		return {
@@ -95,6 +98,46 @@ def _device_memory_bytes(device: torch.device) -> int | None:
 	if device.type != "cuda":
 		return None
 	return torch.cuda.max_memory_allocated(device)
+
+
+def _device_reserved_memory_bytes(device: torch.device) -> int | None:
+	if device.type != "cuda":
+		return None
+	return torch.cuda.max_memory_reserved(device)
+
+
+def _process_peak_rss_bytes() -> int | None:
+	if platform.system() == "Windows":
+		import ctypes
+		from ctypes import wintypes
+
+		class ProcessMemoryCounters(ctypes.Structure):
+			_fields_ = [
+				("cb", wintypes.DWORD),
+				("PageFaultCount", wintypes.DWORD),
+				("PeakWorkingSetSize", ctypes.c_size_t),
+				("WorkingSetSize", ctypes.c_size_t),
+				("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+				("QuotaPagedPoolUsage", ctypes.c_size_t),
+				("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+				("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+				("PagefileUsage", ctypes.c_size_t),
+				("PeakPagefileUsage", ctypes.c_size_t),
+				("PrivateUsage", ctypes.c_size_t),
+			]
+
+		counters = ProcessMemoryCounters()
+		counters.cb = ctypes.sizeof(counters)
+		process = ctypes.windll.kernel32.GetCurrentProcess()
+		if not ctypes.windll.psapi.GetProcessMemoryInfo(
+			process, ctypes.byref(counters), counters.cb
+		):
+			return None
+		return int(counters.PeakWorkingSetSize)
+	import resource
+
+	peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+	return int(peak if platform.system() == "Darwin" else peak * 1024)
 
 
 class TrainingScheduler:
@@ -195,6 +238,70 @@ def _software_versions() -> dict[str, str]:
 	return versions
 
 
+def _source_provenance() -> dict[str, Any]:
+	repository_root = Path(__file__).resolve().parents[3]
+	try:
+		revision = subprocess.run(
+			["git", "rev-parse", "HEAD"],
+			cwd=repository_root,
+			check=True,
+			capture_output=True,
+			text=True,
+		).stdout.strip()
+		status = subprocess.run(
+			["git", "status", "--porcelain"],
+			cwd=repository_root,
+			check=True,
+			capture_output=True,
+			text=True,
+		).stdout
+	except (OSError, subprocess.CalledProcessError) as exc:
+		return {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"}
+	return {
+		"status": "available",
+		"revision": revision,
+		"dirty": bool(status),
+		"worktree_change_count": len(status.splitlines()),
+	}
+
+
+def _hardware_profile(device: torch.device) -> dict[str, Any]:
+	profile: dict[str, Any] = {
+		"platform": platform.platform(),
+		"system": platform.system(),
+		"release": platform.release(),
+		"kernel_version": platform.version(),
+		"machine": platform.machine(),
+		"processor": platform.processor(),
+		"cpu_count": os.cpu_count(),
+		"device": str(device),
+		"cuda_available": torch.cuda.is_available(),
+		"pytorch_cuda_version": torch.version.cuda,
+		"cudnn_version": torch.backends.cudnn.version(),
+	}
+	if device.type == "cuda":
+		properties = torch.cuda.get_device_properties(device)
+		profile["gpu"] = {
+			"name": properties.name,
+			"total_memory_bytes": properties.total_memory,
+			"compute_capability": [properties.major, properties.minor],
+		}
+	return profile
+
+
+def _require_finite_loss(loss: torch.Tensor, *, phase: str, step: int) -> None:
+	if not torch.isfinite(loss).all().item():
+		raise FloatingPointError(f"Non-finite {phase} loss at step {step}")
+
+
+def _require_finite_gradients(model: torch.nn.Module, *, step: int) -> None:
+	if any(
+		parameter.grad is not None and not torch.isfinite(parameter.grad).all().item()
+		for parameter in model.parameters()
+	):
+		raise FloatingPointError(f"Non-finite gradient at step {step}")
+
+
 def train(
 	dataset_dir: Path,
 	output: Path,
@@ -205,6 +312,10 @@ def train(
 ) -> None:
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
+	training_approval_snapshot = verify_prepared_approvals(
+		dataset_manifest, purpose="foundation_model_pretraining")
+	if training_approval_snapshot is None:
+		raise RuntimeError("Foundation pretraining approval snapshot was not created")
 	prepared_validation_fraction = dataset_manifest["processing_configuration"]["validation_fraction"]
 	if not math.isclose(
 		config.validation_fraction,
@@ -214,6 +325,7 @@ def train(
 	):
 		raise ValueError("Training config validation_fraction must match the prepared dataset split")
 
+	input_pipeline_started = time.perf_counter()
 	train_documents = read_split_documents(dataset_dir / "train.jsonl")
 	validation_documents = read_split_documents(dataset_dir / "validation.jsonl")
 	selected_tokenizer_dir = (tokenizer_dir or dataset_dir / "tokenizer").resolve(strict=True)
@@ -224,13 +336,14 @@ def train(
 		tokenizer_metadata = validate_tokenizer_for_dataset(selected_tokenizer_dir, dataset_dir)
 	tokenizer = load_tokenizer(selected_tokenizer_dir)
 	config.model.vocab_size = tokenizer.vocab_size
-	config.validate_model_parameter_count()
+	expected_parameter_count = config.validate_model_parameter_count()
 	train_data = CausalLanguageDataset(train_documents, tokenizer, config.model.context_length)
 	validation_data = CausalLanguageDataset(validation_documents, tokenizer, config.model.context_length)
 	if len(train_data) == 0:
 		raise ValueError("Training split has no documents longer than the configured context length")
 	if len(validation_data) == 0:
 		raise ValueError("Validation split has no documents longer than the configured context length")
+	input_pipeline_seconds = time.perf_counter() - input_pipeline_started
 	steps_per_epoch = math.ceil(len(train_data) / (config.batch_size * config.accumulation))
 	total_steps = config.steps if config.steps is not None else config.epochs * steps_per_epoch
 	validation_every = config.validation_every or config.log_every
@@ -243,6 +356,14 @@ def train(
 	device = torch.device("cuda" if torch.cuda.is_available() and not force_cpu else "cpu")
 	autocast_dtype, autocast_enabled, scaler_enabled = precision_settings(config.precision, device)
 	model = PAMHACore(config.model).to(device)
+	actual_parameter_count = sum(
+		parameter.numel() for parameter in model.parameters() if parameter.requires_grad
+	)
+	if actual_parameter_count != expected_parameter_count:
+		raise ValueError(
+			"Constructed model parameter count does not match the validated configuration: "
+			f"expected {expected_parameter_count:,}, found {actual_parameter_count:,}"
+		)
 	optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
 	scaler = create_grad_scaler(enabled=scaler_enabled)
 	scheduler = TrainingScheduler(optimizer, config, total_steps)
@@ -251,17 +372,35 @@ def train(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
+		"training_approval_snapshot": training_approval_snapshot,
 		"config": config.to_dict(),
 		"trainable_parameter_count": config.model.trainable_parameter_count,
+		"actual_parameter_count": actual_parameter_count,
 		"tokenizer": tokenizer_metadata,
 		"pamha_core_version": __version__,
 		"total_steps": total_steps,
 		"steps_per_epoch": steps_per_epoch,
 		"training_window_count": len(train_data),
 		"validation_window_count": len(validation_data),
+		"input_pipeline_seconds": input_pipeline_seconds,
+		"input_documents_per_second": (
+			(len(train_documents) + len(validation_documents)) / input_pipeline_seconds
+			if input_pipeline_seconds > 0 else None
+		),
+		"input_windows_per_second": (
+			(len(train_data) + len(validation_data)) / input_pipeline_seconds
+			if input_pipeline_seconds > 0 else None
+		),
 		"discarded_short_train_documents": train_data.discarded_short_documents,
 		"discarded_short_validation_documents": validation_data.discarded_short_documents,
 		"test_split_used": False,
+		"planned_token_budget": total_steps * config.batch_size * config.accumulation
+		* config.model.context_length,
+		"tokens_processed": 0,
+		"source_provenance": _source_provenance(),
+		"hardware": _hardware_profile(device),
+		"software_versions": software_versions,
+		"recovery_history": [],
 		"initialization": {
 			"pretrained_weights_used": False,
 			"strategy": "random model constructor initialization",
@@ -276,15 +415,23 @@ def train(
 	if resume:
 		if not checkpoint_path.is_file():
 			raise FileNotFoundError(f"Cannot resume; checkpoint not found: {checkpoint_path}")
-		if checkpoint_manager.index.get("latest") is not None:
-			if checkpoint_manager.resolve("latest") != checkpoint_path:
-				raise ValueError("Checkpoint manager latest role does not point to checkpoint.pt")
+		if (
+			checkpoint_manager.index.get("latest") is not None
+			and checkpoint_manager.resolve("latest") != checkpoint_path
+		):
+			raise ValueError("Checkpoint manager latest role does not point to checkpoint.pt")
 		manifest_path = output / "run_manifest.json"
 		if not manifest_path.is_file():
 			raise FileNotFoundError(f"Cannot resume; run manifest not found: {manifest_path}")
 		previous_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 		if previous_manifest.get("identity") != identity:
 			raise ValueError("Training run configuration or dataset identity changed since checkpoint")
+		if previous_manifest.get("training_approval_snapshot") != training_approval_snapshot:
+			raise ValueError("Foundation pretraining approval changed since the checkpoint")
+		recovery_history = previous_manifest.get("recovery_history", [])
+		if not isinstance(recovery_history, list):
+			raise ValueError("Training run manifest recovery history is invalid")
+		run_manifest["recovery_history"] = recovery_history
 	elif output.exists() and any(output.iterdir()):
 		raise FileExistsError(f"Refusing to overwrite non-empty training output: {output}")
 	output.mkdir(parents=True, exist_ok=True)
@@ -306,6 +453,8 @@ def train(
 		)
 		start_step, training_state = restored
 		tokens_processed = int(training_state.get("tokens_processed", 0))
+		if tokens_processed < 0:
+			raise ValueError("Checkpoint consumed-token count is invalid")
 		elapsed_before_resume = float(training_state.get("elapsed_seconds", 0.0))
 		best_validation_loss = float(training_state.get("best_validation_loss", math.inf))
 		if start_step >= total_steps:
@@ -315,6 +464,18 @@ def train(
 			torch.cuda.reset_peak_memory_stats(device)
 	elif device.type == "cuda":
 		torch.cuda.reset_peak_memory_stats(device)
+
+	attempt = {
+		"event": "resumed" if resume else "started",
+		"attempt_id": str(uuid.uuid4()),
+		"timestamp": time.time(),
+		"resume_from_step": start_step if resume else None,
+		"tokens_processed_before_attempt": tokens_processed,
+		"hardware": _hardware_profile(device),
+	}
+	run_manifest["recovery_history"].append(attempt)
+	run_manifest["tokens_processed"] = tokens_processed
+	_append_jsonl(output / "recovery_history.jsonl", attempt)
 
 	shutil.copy2(selected_tokenizer_dir / "tokenizer.json", output / "tokenizer.json")
 	for name in ("tokenizer.model", "tokenizer.model.json"):
@@ -370,6 +531,11 @@ def train(
 		)
 		if device.type == "cuda":
 			torch.cuda.reset_peak_memory_stats(device)
+		verify_prepared_approvals(
+			dataset_manifest,
+			purpose="foundation_model_pretraining",
+			purpose_snapshot=training_approval_snapshot,
+		)
 		_save_training_checkpoint(
 			checkpoint_path,
 			model,
@@ -398,7 +564,7 @@ def train(
 		f"precision={config.precision} train_windows={len(train_data):,} "
 		f"validation_windows={len(validation_data):,} steps={total_steps:,}"
 	)
-	start_time = time.monotonic()
+	start_time = time.perf_counter()
 	model.train()
 	for step in range(start_step + 1, total_steps + 1):
 		learning_rate = scheduler.step(step)
@@ -410,15 +576,20 @@ def train(
 				_, loss = model(inputs, targets)
 				if loss is None:
 					raise RuntimeError("Model did not return loss for training targets")
+				_require_finite_loss(loss, phase="training", step=step)
 				microbatch_losses.append(loss.detach().item())
 				scaler.scale(loss / config.accumulation).backward()
 		scaler.unscale_(optimizer)
+		_require_finite_gradients(model, step=step)
 		gradient_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config.gradient_clip_norm).item()
+		if not math.isfinite(gradient_norm):
+			raise FloatingPointError(f"Non-finite gradient norm at step {step}")
 		scaler.step(optimizer)
 		scaler.update()
 		step_tokens = config.batch_size * config.accumulation * config.model.context_length
 		tokens_processed += step_tokens
-		elapsed = elapsed_before_resume + time.monotonic() - start_time
+		run_manifest["tokens_processed"] = tokens_processed
+		elapsed = elapsed_before_resume + time.perf_counter() - start_time
 		epoch = step / steps_per_epoch
 
 		should_validate = step % validation_every == 0 or step == total_steps
@@ -440,7 +611,10 @@ def train(
 				"timestamp": time.time(),
 				"tokens_processed": tokens_processed,
 				"duration_seconds": elapsed,
+				"tokens_per_second": tokens_processed / elapsed if elapsed > 0 else None,
 				"gpu_memory_bytes": _device_memory_bytes(device),
+				"gpu_reserved_memory_bytes": _device_reserved_memory_bytes(device),
+				"process_peak_rss_bytes": _process_peak_rss_bytes(),
 			}
 			_append_jsonl(history_path, validation_record)
 			if validation_record["loss"] < best_validation_loss:
@@ -467,11 +641,19 @@ def train(
 					"gradient_norm": gradient_norm,
 					"tokens_processed": tokens_processed,
 					"duration_seconds": elapsed,
+					"tokens_per_second": tokens_processed / elapsed if elapsed > 0 else None,
 					"gpu_memory_bytes": _device_memory_bytes(device),
+					"gpu_reserved_memory_bytes": _device_reserved_memory_bytes(device),
+					"process_peak_rss_bytes": _process_peak_rss_bytes(),
 					"timestamp": time.time(),
 				},
 			)
 		if should_validate or step % config.save_every == 0 or step == total_steps:
+			verify_prepared_approvals(
+				dataset_manifest,
+				purpose="foundation_model_pretraining",
+				purpose_snapshot=training_approval_snapshot,
+			)
 			_save_training_checkpoint(
 				checkpoint_path,
 				model,
@@ -498,7 +680,7 @@ def train(
 			)
 	print(
 		f"Finished through step {total_steps} in "
-		f"{elapsed_before_resume + time.monotonic() - start_time:.1f}s; checkpoint: {checkpoint_path}"
+		f"{elapsed_before_resume + time.perf_counter() - start_time:.1f}s; checkpoint: {checkpoint_path}"
 	)
 
 
@@ -527,6 +709,7 @@ def _save_training_checkpoint(
 	periodic: bool = False,
 	final: bool = False,
 ) -> None:
+	checkpoint_started = time.perf_counter()
 	training_state = {
 		"tokens_processed": tokens_processed,
 		"elapsed_seconds": elapsed_seconds,
@@ -557,14 +740,28 @@ def _save_training_checkpoint(
 		periodic=periodic,
 		final=final,
 	)
-	_append_jsonl(
-		history_path,
-		{
-			"event": "checkpoint",
-			"step": step,
-			"path": str(path),
-			"timestamp": time.time(),
-			"tokens_processed": tokens_processed,
-			"duration_seconds": elapsed_seconds,
-		},
-	)
+	checkpoint_duration = time.perf_counter() - checkpoint_started
+	checkpoint_record = {
+		"event": "checkpoint",
+		"step": step,
+		"path": str(path),
+		"timestamp": time.time(),
+		"tokens_processed": tokens_processed,
+		"duration_seconds": elapsed_seconds,
+		"checkpoint_duration_seconds": checkpoint_duration,
+		"checkpoint_size_bytes": path.stat().st_size,
+		"gpu_memory_bytes": _device_memory_bytes(next(model.parameters()).device),
+		"gpu_reserved_memory_bytes": _device_reserved_memory_bytes(next(model.parameters()).device),
+		"process_peak_rss_bytes": _process_peak_rss_bytes(),
+	}
+	run_manifest["tokens_processed"] = tokens_processed
+	run_manifest["last_checkpoint"] = checkpoint_record
+	run_manifest["recovery_history"].append({
+		"event": "checkpoint_saved",
+		"step": step,
+		"timestamp": checkpoint_record["timestamp"],
+		"tokens_processed": tokens_processed,
+		"checkpoint_size_bytes": checkpoint_record["checkpoint_size_bytes"],
+	})
+	_write_json(path.parent / "run_manifest.json", run_manifest)
+	_append_jsonl(history_path, checkpoint_record)

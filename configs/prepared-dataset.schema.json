@@ -1,29 +1,350 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:pamha:schemas:prepared-dataset:v3",
+  "$id": "urn:pamha:schemas:prepared-dataset:v6",
   "title": "PAMHA-Core Prepared Dataset Manifest",
   "type": "object",
-  "required": ["schema_version", "tenant_scope", "dataset_name", "dataset_version", "dataset_identity", "status", "training_eligible", "source_inventory", "documents", "counts", "processing_configuration", "versions", "tokenizer", "file_sha256", "manifest_sha256"],
+  "required": [
+    "schema_version",
+    "tenant_scope",
+    "dataset_name",
+    "dataset_version",
+    "dataset_identity",
+    "status",
+    "training_eligible",
+    "source_inventory",
+    "documents",
+    "approval_snapshot",
+    "split_group_assignments",
+    "test_set_encryption",
+    "counts",
+    "processing_configuration",
+    "versions",
+    "tokenizer",
+    "file_sha256",
+    "manifest_sha256"
+  ],
   "properties": {
-    "schema_version": {"const": 3},
-    "tenant_scope": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
-    "dataset_name": {"type": "string", "minLength": 1},
-    "dataset_version": {"type": "string", "minLength": 1},
-    "dataset_identity": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "status": {"enum": ["complete", "failed"]},
-    "training_eligible": {"type": "boolean"},
-    "created_at": {"type": "string", "format": "date-time"},
-    "seed": {"type": "integer"},
-    "source_inventory": {"type": "array", "items": {"type": "object", "required": ["source_id", "dataset_name", "original_source", "publisher", "license_name", "license_version", "commercial_ml_training_permission", "ai_training_permission", "acquisition_method", "source_type", "modification_restrictions", "redistribution_restrictions", "attribution_requirements", "date_acquired", "category"], "properties": {"source_id": {"type": "string"}, "license_name": {"type": "string"}, "license_version": {"type": "string"}, "commercial_ml_training_permission": {"type": ["boolean", "null"]}, "ai_training_permission": {"type": ["boolean", "null"]}, "acquisition_method": {"type": "string", "minLength": 1}, "source_type": {"enum": ["peptok_owned", "licensed_educational", "public_domain", "open_access_research", "other_approved"]}, "public_domain_jurisdiction": {"type": "string"}, "public_domain_verification": {"type": "string"}, "category": {"type": "string"}}}},
-    "documents": {"type": "array", "items": {"type": "object", "required": ["document_id", "status"], "properties": {"document_id": {"type": "string"}, "source_file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "status": {"enum": ["accepted", "rejected", "quarantined", "duplicate", "failed"]}, "approval_status": {"enum": ["pending", "approved", "rejected", "restricted", "expired", "reassessment_required"]}, "approval_evidence_ref": {"type": ["string", "null"]}, "approval_evidence_sha256": {"type": ["string", "null"]}}}},
-    "counts": {"type": "object"},
-    "language_distribution": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
-    "category_distribution": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
-    "split_source_document_counts": {"type": "object"},
-    "processing_configuration": {"type": "object"},
-    "versions": {"type": "object"},
-    "tokenizer": {"type": "object", "required": ["type", "vocabulary_size", "dataset_version", "training_corpus_sha256"]},
-    "file_sha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
-    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    "schema_version": {
+      "const": 6
+    },
+    "tenant_scope": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "dataset_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dataset_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dataset_identity": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "failed"
+      ]
+    },
+    "training_eligible": {
+      "type": "boolean"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "source_inventory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "dataset_name",
+          "original_source",
+          "publisher",
+          "license_name",
+          "license_version",
+          "commercial_ml_training_permission",
+          "ai_training_permission",
+          "acquisition_method",
+          "source_type",
+          "modification_restrictions",
+          "redistribution_restrictions",
+          "attribution_requirements",
+          "date_acquired",
+          "category"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commercial_ml_training_permission": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ai_training_permission": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "source_type": {
+            "enum": [
+              "peptok_owned",
+              "licensed_educational",
+              "public_domain",
+              "open_access_research",
+              "other_approved"
+            ]
+          },
+          "license_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acquisition_method": {
+            "type": "string",
+            "minLength": 1
+          },
+          "public_domain_jurisdiction": {
+            "type": "string"
+          },
+          "public_domain_verification": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "document_id",
+          "status"
+        ],
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_document_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "split_group_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_file_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "rejected",
+              "quarantined",
+              "duplicate",
+              "failed"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "approval_status": {
+            "enum": [
+              "PENDING_COMPLIANCE_REVIEW",
+              "PENDING_CLINICAL_REVIEW",
+              "PENDING_CEO_APPROVAL",
+              "APPROVED_FOR_TRAINING",
+              "APPROVED_WITH_CONDITIONS",
+              "DEFERRED",
+              "REJECTED",
+              "RESTRICTED_BY_LAW_OR_LICENCE"
+            ]
+          },
+          "authority_approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "authority_role",
+                "decision",
+                "identity",
+                "decided_at",
+                "rationale",
+                "conditions"
+              ],
+              "properties": {
+                "authority_role": {
+                  "enum": [
+                    "Data Compliance Officer",
+                    "Approved Mental Health Professional",
+                    "Chief Executive Officer"
+                  ]
+                },
+                "decision": {
+                  "enum": [
+                    "APPROVED_FOR_TRAINING",
+                    "APPROVED_WITH_CONDITIONS",
+                    "DEFERRED",
+                    "REJECTED",
+                    "RESTRICTED_BY_LAW_OR_LICENCE"
+                  ]
+                },
+                "identity": {"type": "string", "minLength": 1},
+                "decided_at": {"type": "string", "format": "date"},
+                "rationale": {"type": "string", "minLength": 1},
+                "conditions": {"type": "array", "items": {"type": "string"}}
+              }
+            }
+          },
+          "approval_conditions": {"type": "array", "items": {"type": "string"}},
+          "approval_restrictions": {"type": "array", "items": {"type": "string"}},
+          "assigned_split": {
+            "enum": [
+              "train",
+              "validation",
+              "test"
+            ]
+          }
+        }
+      }
+    },
+    "approval_snapshot": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "registry_path",
+        "tenant_id",
+        "purpose",
+        "documents",
+        "snapshot_sha256"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 2
+        },
+        "registry_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "purpose": {
+          "enum": ["internal_research", "tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning"]
+        },
+        "documents": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "split_group_assignments": {
+      "type": "object",
+      "minProperties": 3,
+      "additionalProperties": {
+        "enum": ["train", "validation", "test"]
+      }
+    },
+    "test_set_encryption": {
+      "type": "object",
+      "required": [
+        "algorithm",
+        "key_id",
+        "nonce",
+        "plaintext_sha256",
+        "aad"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "AES-256-GCM"
+        },
+        "key_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 16
+        },
+        "plaintext_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "aad": {
+          "const": "pamha-prepared-test:v1"
+        }
+      }
+    },
+    "counts": {
+      "type": "object"
+    },
+    "language_distribution": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "category_distribution": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "split_source_document_counts": {
+      "type": "object"
+    },
+    "processing_configuration": {
+      "type": "object"
+    },
+    "versions": {
+      "type": "object"
+    },
+    "tokenizer": {
+      "type": "object",
+      "required": [
+        "type",
+        "vocabulary_size",
+        "dataset_version",
+        "training_corpus_sha256"
+      ]
+    },
+    "file_sha256": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
   }
 }

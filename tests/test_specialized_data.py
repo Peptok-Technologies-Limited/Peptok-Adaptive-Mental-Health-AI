@@ -106,7 +106,7 @@ def test_specialized_intake_screens_deduplicates_and_stays_blocked(tmp_path: Pat
 	discovered = discover_specialized_datasets(catalog_path, workspace)
 	assert discovered[0]["raw_files_present"] is True
 	assert discovered[0]["training_eligible"] is False
-	with pytest.raises(PermissionError, match="pending legal, privacy, and clinical review"):
+	with pytest.raises(PermissionError, match="three-authority approval"):
 		load_approved_specialized_records(
 			catalog_path,
 			workspace,

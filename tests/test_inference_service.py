@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,7 @@ def _register_active_model(root: Path) -> None:
 
 def test_service_authenticator_hashes_configured_keys_and_derives_tenant(tmp_path):
     key = "a-locally-generated-key-with-at-least-32-characters"
+    expires_at = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
     config = tmp_path / "tenants.json"
     config.write_text(json.dumps([{
         "tenant_id": "tenant-a",
@@ -81,9 +83,12 @@ def test_service_authenticator_hashes_configured_keys_and_derives_tenant(tmp_pat
         "api_key": key,
         "permissions": ["inference:generate"],
         "model_access": ["pamha-core"],
+        "roles": ["inference_service"],
+        "environment": "testing",
+        "expires_at": expires_at,
     }]), encoding="utf-8")
 
-    manager, authenticate = _load_tenants(config)
+    manager, authenticate = _load_tenants(config, environment="testing")
 
     principal = authenticate(key)
     assert principal.tenant_id == "tenant-a"
@@ -102,21 +107,47 @@ def test_service_authenticator_rejects_empty_or_reused_secrets(tmp_path):
         "api_key": "",
         "permissions": ["inference:generate"],
         "model_access": ["pamha-core"],
+        "roles": ["inference_service"],
+        "environment": "testing",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
     }
     config.write_text(json.dumps([tenant]), encoding="utf-8")
     with pytest.raises(ValueError, match="invalid values"):
-        _load_tenants(config)
+        _load_tenants(config, environment="testing")
 
     tenant["api_key"] = "a-locally-generated-key-with-at-least-32-characters"
     duplicate = {**tenant, "tenant_id": "tenant-b"}
     config.write_text(json.dumps([tenant, duplicate]), encoding="utf-8")
     with pytest.raises(ValueError, match="unique"):
-        _load_tenants(config)
+        _load_tenants(config, environment="testing")
 
     second = {**tenant, "api_key": "another-local-integration-key-with-32-characters"}
     config.write_text(json.dumps([tenant, second]), encoding="utf-8")
     with pytest.raises(ValueError, match="Tenant IDs"):
-        _load_tenants(config)
+        _load_tenants(config, environment="testing")
+
+
+def test_service_authenticator_binds_credentials_to_environment_and_expiry(tmp_path):
+    key = "environment-bound-service-key-with-32-characters"
+    config = tmp_path / "tenants.json"
+    entry = {
+        "tenant_id": "tenant-a",
+        "name": "Tenant A",
+        "api_key": key,
+        "permissions": ["inference:generate"],
+        "model_access": ["pamha-core"],
+        "roles": ["inference_service"],
+        "environment": "testing",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+    }
+    config.write_text(json.dumps([entry]), encoding="utf-8")
+    with pytest.raises(ValueError, match="environment mismatch"):
+        _load_tenants(config, environment="production")
+
+    entry["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    config.write_text(json.dumps([entry]), encoding="utf-8")
+    with pytest.raises(ValueError, match="future"):
+        _load_tenants(config, environment="testing")
 
 
 def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path, monkeypatch):
@@ -131,9 +162,13 @@ def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path
         "api_key": "a-local-integration-key-with-at-least-32-characters",
         "permissions": ["inference:generate"],
         "model_access": ["pamha-core"],
+        "roles": ["inference_service"],
+        "environment": "testing",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
     }]), encoding="utf-8")
     monkeypatch.setenv("PAMHA_REGISTRY_ROOT", str(registry_root))
     monkeypatch.setenv("PAMHA_TENANT_CREDENTIALS_FILE", str(credentials_file))
+    monkeypatch.setenv("PAMHA_ENVIRONMENT", "testing")
     monkeypatch.setenv("PAMHA_DEVICE", "cpu")
     monkeypatch.setenv("PAMHA_PRECISION", "fp32")
     monkeypatch.setenv("PAMHA_REQUIRED_MODELS", "pamha-core")

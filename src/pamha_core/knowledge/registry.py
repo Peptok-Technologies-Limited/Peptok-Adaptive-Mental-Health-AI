@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator, FormatChecker
 
 _SHA256 = re.compile(r"^[a-fA-F0-9]{64}$")
 _EVIDENCE_CLASSES = {
@@ -25,7 +26,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 	except (OSError, json.JSONDecodeError) as error:
 		raise ValueError(f"Unable to read knowledge registry file: {path}") from error
 	if not isinstance(value, dict):
-		raise ValueError(f"Knowledge registry file must contain a JSON object: {path}")
+		raise TypeError(f"Knowledge registry file must contain a JSON object: {path}")
 	return value
 
 
@@ -33,11 +34,11 @@ def _require_unique_ids(
 	records: list[dict[str, Any]], label: str, *, id_field: str = "id",
 ) -> dict[str, dict[str, Any]]:
 	if not isinstance(records, list):
-		raise ValueError(f"{label} registry must be a list")
+		raise TypeError(f"{label} registry must be a list")
 	result: dict[str, dict[str, Any]] = {}
 	for record in records:
 		if not isinstance(record, dict):
-			raise ValueError(f"{label} entries must be objects")
+			raise TypeError(f"{label} entries must be objects")
 		record_id = record.get(id_field)
 		if not isinstance(record_id, str) or not record_id.strip():
 			raise ValueError(f"{label} entries require a non-empty {id_field}")
@@ -61,7 +62,7 @@ def _require_date(value: Any, field: str, *, nullable: bool = False) -> None:
 	if value is None and nullable:
 		return
 	if not isinstance(value, str):
-		raise ValueError(f"{field} must be an ISO date")
+		raise TypeError(f"{field} must be an ISO date")
 	try:
 		parsed = date.fromisoformat(value)
 	except ValueError as error:
@@ -81,6 +82,8 @@ class TaxonomyRegistry:
 	relationships: tuple[dict[str, Any], ...]
 	sources: dict[str, dict[str, Any]]
 	modules: dict[str, dict[str, Any]]
+	item_validator: Draft202012Validator
+	source_validator: Draft202012Validator
 
 	@classmethod
 	def load(cls, knowledge_dir: str | Path) -> TaxonomyRegistry:
@@ -92,6 +95,10 @@ class TaxonomyRegistry:
 		relationship_file = _read_json(root / "taxonomy" / "domain_relationships.json")
 		module_file = _read_json(root / "taxonomy" / "module_mappings.json")
 		source_file = _read_json(root / "sources" / "source_registry.json")
+		item_schema = _read_json(root / "schemas" / "knowledge-item.schema.json")
+		source_schema = _read_json(root / "schemas" / "source.schema.json")
+		item_validator = Draft202012Validator(item_schema, format_checker=FormatChecker())
+		source_validator = Draft202012Validator(source_schema, format_checker=FormatChecker())
 
 		domains = _require_unique_ids(domain_file.get("domains", []), "domain")
 		subdomains = _require_unique_ids(subdomain_file.get("subdomains", []), "subdomain")
@@ -99,6 +106,8 @@ class TaxonomyRegistry:
 		capabilities = _require_unique_ids(capability_file.get("capabilities", []), "capability")
 		modules = _require_unique_ids(module_file.get("modules", []), "module")
 		sources = _require_unique_ids(source_file.get("sources", []), "source", id_field="source_id")
+		for source in sources.values():
+			_validate_schema(source_validator, source, "Knowledge source")
 		relationships = relationship_file.get("relationships", [])
 		if not isinstance(relationships, list) or any(not isinstance(item, dict) for item in relationships):
 			raise ValueError("Domain relationships must be a list of objects")
@@ -129,15 +138,22 @@ class TaxonomyRegistry:
 				if capability_id not in capabilities:
 					raise ValueError(f"Unknown capability in module {module['id']}: {capability_id}")
 
-		return cls(domains, subdomains, collections, capabilities, tuple(relationships), sources, modules)
+		return cls(
+			domains, subdomains, collections, capabilities, tuple(relationships), sources, modules,
+			item_validator, source_validator,
+		)
+
+	def validate_source(self, source: dict[str, Any]) -> None:
+		"""Validate source metadata against the versioned schema."""
+		_validate_schema(self.source_validator, source, "Knowledge source")
 
 	def validate_item(self, item: dict[str, Any]) -> None:
 		"""Validate required item metadata and preserve source/taxonomy provenance."""
 		if not isinstance(item, dict):
-			raise ValueError("Knowledge item must be an object")
+			raise TypeError("Knowledge item must be an object")
 		required = {
 			"item_id", "title", "content_ref", "content_sha256", "domain_id", "subdomain_ids",
-			"source_id", "evidence_classification", "confidence", "applicable_populations",
+			"source_id", "source_version", "evidence_classification", "confidence", "applicable_populations",
 			"geographic_relevance", "languages", "clinical_review_status", "review_status",
 			"record_version", "updated_on",
 		}
@@ -180,6 +196,10 @@ class TaxonomyRegistry:
 		for field in ("published_on", "last_reviewed_on"):
 			if field in item:
 				_require_date(item[field], field, nullable=True)
+		for field in ("review_due_on",):
+			if field in item:
+				_require_date(item[field], field, nullable=True)
+		_validate_schema(self.item_validator, item, "Knowledge item")
 
 	def source_for_item(self, item: dict[str, Any]) -> dict[str, Any]:
 		"""Return the registered provenance record after validating its item reference."""
@@ -191,3 +211,13 @@ class TaxonomyRegistry:
 			return tuple(self.modules[module_id]["domain_ids"])
 		except KeyError as error:
 			raise ValueError(f"Unknown module_id: {module_id}") from error
+
+
+def _validate_schema(
+	validator: Draft202012Validator, value: dict[str, Any], label: str,
+) -> None:
+	errors = sorted(validator.iter_errors(value), key=lambda error: tuple(str(part) for part in error.absolute_path))
+	if errors:
+		error = errors[0]
+		location = ".".join(str(part) for part in error.absolute_path) or "<root>"
+		raise ValueError(f"{label} schema validation failed at {location}: {error.message}")

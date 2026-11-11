@@ -2,15 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Support Group Recommendation Details",
   "type": "object",
-  "required": ["recommendation", "group_reference", "group_category", "group_format", "topic_or_focus", "moderation_status", "age_eligibility", "language", "membership_requirements", "accessibility_information", "safety_safeguarding_requirements"],
+  "required": ["recommendation", "group_reference", "group_category", "group_format", "topic_or_focus", "leadership_type", "moderation_status", "community_safety_assessment", "age_eligibility", "language", "membership_requirements", "accessibility_information", "safety_safeguarding_requirements"],
   "properties": {
     "recommendation": {"$ref": "recommendation.schema.json"},
     "group_reference": {"type": "string", "minLength": 1},
     "group_category": {"type": "string", "minLength": 1},
     "group_format": {"enum": ["online", "in_person", "hybrid"]},
     "topic_or_focus": {"type": "string", "minLength": 1},
+    "leadership_type": {"enum": ["peer_led", "professionally_supervised"]},
     "facilitator_reference": {"type": ["string", "null"]},
     "moderation_status": {"enum": ["unmoderated", "moderated", "unknown"]},
+    "community_safety_assessment": {
+      "type": "object",
+      "required": ["status", "decision_ref", "moderation_policy_ref", "checked_at", "expires_at"],
+      "properties": {
+        "status": {"const": "approved"},
+        "decision_ref": {"type": "string", "minLength": 1},
+        "moderation_policy_ref": {"type": "string", "minLength": 1},
+        "checked_at": {"type": "string", "format": "date-time"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "leadership_type": {"enum": ["peer_led", "professionally_supervised"]}
+      },
+      "additionalProperties": false
+    },
     "age_eligibility": {"$ref": "eligibility.schema.json"},
     "geographic_coverage": {"type": "array", "items": {"type": "string"}},
     "language": {"type": "string", "minLength": 1},

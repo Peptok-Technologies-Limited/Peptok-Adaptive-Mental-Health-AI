@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "retrieved_at_utc": "2026-11-10T16:32:37.934078+00:00",
+  "purpose": "Evidence inventory only. Preserved texts are unmodified source bytes; records do not constitute legal advice, rights clearance, or training approval. The paths, URLs, source revisions, retrieval times, HTTP status, and checksums for retrieved documents are recorded below.",
+  "repository_revisions": {
+    "openassistant_oasst1": "fdf72ae0827c1cda404aff25b6603abec9e3399b",
+    "medical_psychology_169pi": "23b2b004ac7f5a4dd15d342a5f428f490eb96e62",
+    "synthetic_mental_health_convos": "eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f",
+    "pleias_common_corpus": "307910e4c5d040d6f318e6edf2a2b97849155771",
+    "mentalchat16k": "main (GitHub branch; SHA in repository-metadata.json)"
+  },
+  "mentalchat16k_github_commit_sha": "5823a172905cee4c583acaf1662286e92c680ffb",
+  "synthetic_mental_health_separate_license_file_present_in_pinned_repository": false,
+  "synthetic_mental_health_license_request_http_status": 404,
+  "technical_report_status": "unavailable_at_pinned_release: Common Corpus card displays a literal [link] placeholder; repository file listing has no report file.",
+  "evidence_files": [
+    {
+      "path": "apache/LICENSE-2.0.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "preserved_at_utc": "2026-11-10T16:31:49.349521+00:00",
+      "original_url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "http_status": 200,
+      "source_revision": null
+    },
+    {
+      "path": "common-corpus/README.md",
+      "bytes": 11176,
+      "sha256": "4ed3a9d4b42d05bcaf8430ddd09a6dbfc0d31f0937fbb6c67e2ee492373d820c",
+      "preserved_at_utc": "2026-11-10T16:31:52.134916+00:00",
+      "original_url": "https://huggingface.co/datasets/PleIAs/common_corpus/resolve/307910e4c5d040d6f318e6edf2a2b97849155771/README.md",
+      "http_status": 200,
+      "source_revision": "307910e4c5d040d6f318e6edf2a2b97849155771"
+    },
+    {
+      "path": "common-corpus/repo-metadata.json",
+      "bytes": 523539,
+      "sha256": "907d602b32eddffab35876a6f7cde98d6b2e05a3f17f7d997fcd0d29c32378fc",
+      "preserved_at_utc": "2026-11-10T16:31:53.227430+00:00",
+      "original_url": "https://huggingface.co/api/datasets/PleIAs/common_corpus/revision/307910e4c5d040d6f318e6edf2a2b97849155771",
+      "http_status": 200,
+      "source_revision": "307910e4c5d040d6f318e6edf2a2b97849155771"
+    },
+    {
+      "path": "common-corpus/technical-report-reference.txt",
+      "bytes": 765,
+      "sha256": "2cfdacfc77f069e204319e160366e38a4e6ff63eb81085730d1278546884e7e6",
+      "preserved_at_utc": "2026-11-10T16:32:37.939203+00:00",
+      "source_revision": "307910e4c5d040d6f318e6edf2a2b97849155771"
+    },
+    {
+      "path": "medical-psychology-169pi/LICENSE",
+      "bytes": 11357,
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "preserved_at_utc": "2026-11-10T16:31:44.117031+00:00",
+      "original_url": "https://huggingface.co/datasets/169Pi/medical_psychology/resolve/23b2b004ac7f5a4dd15d342a5f428f490eb96e62/LICENSE",
+      "http_status": 200,
+      "source_revision": "23b2b004ac7f5a4dd15d342a5f428f490eb96e62"
+    },
+    {
+      "path": "medical-psychology-169pi/README.md",
+      "bytes": 13447,
+      "sha256": "3b87e8f3716a5c2dae0e2b71d10dd1d80719e1f8cea348ebca6d208e7935f993",
+      "preserved_at_utc": "2026-11-10T16:31:44.989369+00:00",
+      "original_url": "https://huggingface.co/datasets/169Pi/medical_psychology/resolve/23b2b004ac7f5a4dd15d342a5f428f490eb96e62/README.md",
+      "http_status": 200,
+      "source_revision": "23b2b004ac7f5a4dd15d342a5f428f490eb96e62"
+    },
+    {
+      "path": "medical-psychology-169pi/repo-metadata.json",
+      "bytes": 2088,
+      "sha256": "e607ece40d7ddb363b5f7a79ecf2344f08be49460dc22f509f11416e95bf9afa",
+      "preserved_at_utc": "2026-11-10T16:31:45.599675+00:00",
+      "original_url": "https://huggingface.co/api/datasets/169Pi/medical_psychology/revision/23b2b004ac7f5a4dd15d342a5f428f490eb96e62",
+      "http_status": 200,
+      "source_revision": "23b2b004ac7f5a4dd15d342a5f428f490eb96e62"
+    },
+    {
+      "path": "medlineplus/using-content.html",
+      "bytes": 25583,
+      "sha256": "d5bdab8977cc62ef7929ae2d930bc6b7944e79cbc9d10fe1793fe61c77a5c9b1",
+      "preserved_at_utc": "2026-11-10T16:31:55.379727+00:00",
+      "original_url": "https://medlineplus.gov/about/using/usingcontent/",
+      "http_status": 200,
+      "source_revision": null
+    },
+    {
+      "path": "mentalchat16k/LICENSE",
+      "bytes": 1068,
+      "sha256": "eb3e9d9cd84ddb15d20f600bf12e341f320d2909a98cc73b0e2fedf67a26c7c8",
+      "preserved_at_utc": "2026-11-10T16:31:50.222791+00:00",
+      "original_url": "https://raw.githubusercontent.com/PennShenLab/MentalChat16K/main/LICENSE",
+      "http_status": 200,
+      "source_revision": "main (GitHub branch; SHA in repository-metadata.json)"
+    },
+    {
+      "path": "mentalchat16k/README.md",
+      "bytes": 3947,
+      "sha256": "77eb3bfe7ada441e8020eef8544084faf9acf4f36dbcec9d867336b73372507d",
+      "preserved_at_utc": "2026-11-10T16:31:57.544822+00:00",
+      "source_revision": "5f60cd380cfc58f0f12d44892bed41ee3670a70a",
+      "original_url": "https://huggingface.co/datasets/ShenLab/MentalChat16K"
+    },
+    {
+      "path": "mentalchat16k/repo-metadata.json",
+      "bytes": 1546,
+      "sha256": "bab6bd4089bf8afde5a18c179e196d6f0a4360454e5e5157df37dabbd516b8ab",
+      "preserved_at_utc": "2026-11-10T16:31:57.547612+00:00",
+      "source_revision": "5f60cd380cfc58f0f12d44892bed41ee3670a70a",
+      "original_url": "https://huggingface.co/datasets/ShenLab/MentalChat16K"
+    },
+    {
+      "path": "mentalchat16k/repository-metadata.json",
+      "bytes": 5525,
+      "sha256": "de24a26ba8e27cd8f8a3c24733704031429b39f46d0f3c92344cf38eba3aa5f1",
+      "preserved_at_utc": "2026-11-10T16:31:51.399703+00:00",
+      "original_url": "https://api.github.com/repos/PennShenLab/MentalChat16K/commits/main",
+      "http_status": 200,
+      "source_revision": "main (GitHub branch; SHA in repository-metadata.json)"
+    },
+    {
+      "path": "mesh/nlm-terms-and-conditions.html",
+      "bytes": 18244,
+      "sha256": "f33b14141a5b6c8a2b1464c751dbdbb0a0d476c913851bf2a8c3d5c14b1afce7",
+      "preserved_at_utc": "2026-11-10T16:31:54.050872+00:00",
+      "original_url": "https://www.nlm.nih.gov/databases/download/terms_and_conditions_mesh.html",
+      "http_status": 200,
+      "source_revision": null
+    },
+    {
+      "path": "openassistant-oasst1/LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "preserved_at_utc": "2026-11-10T16:30:09.465150+00:00",
+      "original_url": "https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/fdf72ae0827c1cda404aff25b6603abec9e3399b/LICENSE",
+      "http_status": 200,
+      "source_revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b"
+    },
+    {
+      "path": "openassistant-oasst1/README.md",
+      "bytes": 10168,
+      "sha256": "68483ac2fcc2f3f7779f453352363827678070ef35b6d746ccb2ca6958540fff",
+      "preserved_at_utc": "2026-11-10T16:31:42.755831+00:00",
+      "original_url": "https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/fdf72ae0827c1cda404aff25b6603abec9e3399b/README.md",
+      "http_status": 200,
+      "source_revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b"
+    },
+    {
+      "path": "openassistant-oasst1/repo-metadata.json",
+      "bytes": 3900,
+      "sha256": "ab1e220dcb8772c813074b78d1bb7aa4147c65c3bfdb069c117bfbd457445939",
+      "preserved_at_utc": "2026-11-10T16:31:43.267365+00:00",
+      "original_url": "https://huggingface.co/api/datasets/OpenAssistant/oasst1/revision/fdf72ae0827c1cda404aff25b6603abec9e3399b",
+      "http_status": 200,
+      "source_revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b"
+    },
+    {
+      "path": "pmc/article-license-register.json",
+      "bytes": 25262,
+      "sha256": "c88d377bf3c1f7f14bff1a7bc525fbede413e6c8482613145df3b07cd4e21518",
+      "preserved_at_utc": "2026-11-10T16:33:07.699406+00:00",
+      "source_file": "data/tokenizer/reports/pmc-article-review.json",
+      "source_report_generated_at": "2026-11-10T13:48:35.089545+00:00",
+      "note": "Byte-for-byte copy; contains five article-level reviews and eligibility decisions."
+    },
+    {
+      "path": "pmc/copyright.html",
+      "bytes": 85464,
+      "sha256": "d2ad90de56054d75fe426a20acbebd572833f49983e35d75eb9ef1c1d244c0d0",
+      "preserved_at_utc": "2026-11-10T16:31:56.367128+00:00",
+      "original_url": "https://pmc.ncbi.nlm.nih.gov/about/copyright/",
+      "http_status": 200,
+      "source_revision": null
+    },
+    {
+      "path": "pmc/open-access-subset.html",
+      "bytes": 82989,
+      "sha256": "f1c536e0b3f43c312b70071ffaf1c81a6dc9bba634a360c79009f07a03294bb3",
+      "preserved_at_utc": "2026-11-10T16:31:57.340098+00:00",
+      "original_url": "https://pmc.ncbi.nlm.nih.gov/tools/openftlist/",
+      "http_status": 200,
+      "source_revision": null
+    },
+    {
+      "path": "synthetic-mental-health-convos/README.md",
+      "bytes": 3668,
+      "sha256": "7ce20de7bfe4820d4ac71322161735688a161f95690ec35a8bbd7f1d4a0e5b17",
+      "preserved_at_utc": "2026-11-10T16:31:46.431640+00:00",
+      "original_url": "https://huggingface.co/datasets/hllzmz/synthetic-mental-health-convos/resolve/eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f/README.md",
+      "http_status": 200,
+      "source_revision": "eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f"
+    },
+    {
+      "path": "synthetic-mental-health-convos/repo-metadata.json",
+      "bytes": 1806,
+      "sha256": "3943d4719d5e5ebd00d0cb7d08f2c12d89efc89287175c5e0a2109a37759a710",
+      "preserved_at_utc": "2026-11-10T16:31:47.983913+00:00",
+      "original_url": "https://huggingface.co/api/datasets/hllzmz/synthetic-mental-health-convos/revision/eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f",
+      "http_status": 200,
+      "source_revision": "eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f"
+    }
+  ],
+  "source_dispositions": {
+    "OpenAssistant OASST1": {
+      "license": "Apache License 2.0; actual publisher LICENSE preserved",
+      "legal_review": "Pending contributor authority, scope over all message content, and third-party material",
+      "privacy_review": "Pending sensitive disclosure and identifier screening",
+      "clinical_review": "Pending health-content and safety review",
+      "training_eligible": false
+    },
+    "Medical Psychology ? 169Pi": {
+      "license": "Apache License 2.0; actual publisher LICENSE preserved",
+      "publisher_description": "Examples described as synthetic in the pinned dataset card",
+      "legal_review": "Pending confirmation of license coverage and source/model lineage",
+      "privacy_review": "Pending leakage and sensitive-content screening",
+      "clinical_review": "Pending independent clinical and quality review",
+      "training_eligible": false
+    },
+    "Synthetic Mental Health SFT": {
+      "dataset_card_declaration": "Apache-2.0 in pinned metadata/card",
+      "separate_LICENSE_file_present": false,
+      "license_lookup_http_status": 404,
+      "legal_review": "Pending publisher confirmation, seed/source rights, and generated-output rights",
+      "privacy_review": "Pending leakage and sensitive-content screening",
+      "clinical_review": "Pending clinical and quality review",
+      "training_eligible": false
+    },
+    "MentalChat16K": {
+      "repository_license": "MIT project LICENSE preserved; covers software/documentation as stated, not proven to cover interview content",
+      "interview_component": "Pending trial/institution authorization and consent explicitly covering commercial AI training",
+      "privacy_review": "Pending interview privacy and re-identification review",
+      "training_eligible": false
+    },
+    "PleIAs Common Corpus": {
+      "dataset_card": "Preserved at pinned revision",
+      "technical_report": "Unavailable at pinned release; see technical-report-reference.txt",
+      "document_level_fields": "Card documents identifier/source URL (often), license, creator, language and text fields. Actual row values are in Parquet shards, not acquired here.",
+      "legal_review": "Pending selected-document-level source/license verification",
+      "training_eligible": false
+    },
+    "MeSH": {
+      "official_terms": "Preserved",
+      "legal_review": "Pending determination for commercial tokenizer fitting and derived-vocabulary rights",
+      "training_eligible": false
+    },
+    "MedlinePlus": {
+      "official_content_use_policy": "Preserved",
+      "legal_review": "Pending eligible-summary field, third-party exclusions, jurisdiction, and flagged-record review",
+      "training_eligible": false
+    },
+    "PMC Open Access": {
+      "official_pages": [
+        "PMC copyright notice",
+        "PMC Open Access Subset"
+      ],
+      "article_licensing": "The general terms do not clear articles; each article license must be assessed individually. Existing register: data/tokenizer/reports/pmc-article-review.json.",
+      "legal_review": "Pending per-article rights and exclusions review",
+      "training_eligible": false
+    }
+  },
+  "retrieval_evidence": [
+    {
+      "source": "Synthetic Mental Health SFT",
+      "requested_url": "https://huggingface.co/datasets/hllzmz/synthetic-mental-health-convos/resolve/eaddfb3f46ba46f81cc0ea8dfc2785b2e36b985f/LICENSE",
+      "retrieved_at_utc": "2026-11-10T16:32:37.934078+00:00",
+      "http_status": 404,
+      "result": "No publisher LICENSE file at the pinned revision; no generic Apache text was substituted as a dataset-specific license."
+    }
+  ],
+  "pmc_article_register": {
+    "path": "pmc/article-license-register.json",
+    "source_file": "data/tokenizer/reports/pmc-article-review.json",
+    "source_report_generated_at": "2026-11-10T13:48:35.089545+00:00",
+    "documents": 5,
+    "note": "Byte-for-byte copy of the existing five-article review; article-specific license references and eligibility are not replaced by PMC-wide terms."
+  }
+}

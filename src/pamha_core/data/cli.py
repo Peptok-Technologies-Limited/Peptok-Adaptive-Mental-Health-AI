@@ -5,7 +5,13 @@ import json
 from pathlib import Path
 
 from .preparation import prepare_corpus, verify_prepared_dataset
-from .registry import APPROVAL_STATUSES, DatasetRegistry
+from .registry import (
+	APPROVAL_STATUSES,
+	AUTHORITY_DECISIONS,
+	AUTHORITY_ROLES,
+	DATASET_APPROVAL_PURPOSES,
+	DatasetRegistry,
+)
 from .specialized import discover_specialized_datasets, prepare_specialized_datasets
 
 
@@ -38,8 +44,13 @@ def main() -> None:
 	command.add_argument("--name")
 	command.add_argument("--text-field", help="Required for JSON/JSONL/CSV structured inputs")
 	command.add_argument("--name-field", help="Optional display-name field for structured inputs")
+	command.add_argument(
+		"--split-group-id",
+		help="Optional opaque document/conversation/person group ID; do not use identifying personal data",
+	)
 
-	command = commands.add_parser("review-document", help="Record a human legal/privacy review decision")
+	command = commands.add_parser(
+		"review-document", help="Record a legacy document-level review; this is not dataset authorization")
 	command.add_argument("--registry", type=Path, required=True)
 	command.add_argument("--tenant-id", required=True)
 	command.add_argument("--document-id", required=True)
@@ -50,6 +61,62 @@ def main() -> None:
 	command.add_argument("--evidence-sha256", required=True)
 	command.add_argument("--details-json", type=Path, required=True)
 	command.add_argument("--approval-expires-at", help="Optional ISO reassessment date")
+
+	command = commands.add_parser(
+		"review-dataset",
+		help="Record a legacy management decision; it does not satisfy the three-authority workflow",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--document-ids-json", type=Path, required=True,
+					 help="JSON array of exact document IDs covered by this decision")
+	command.add_argument("--status", choices=APPROVAL_STATUSES, required=True)
+	command.add_argument("--decision-maker", required=True, help="Name/identity to preserve in the audit record")
+	command.add_argument("--decision-role", default="Founder and Project Owner")
+	command.add_argument("--decided-at", required=True, help="ISO date")
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or source URL")
+	command.add_argument("--evidence-sha256", required=True)
+	command.add_argument("--details-json", type=Path, required=True,
+					 help="Rationale, allowed_uses, evidence_reviewed, and risk_assessment")
+	command.add_argument("--approval-expires-at", help="Optional ISO reassessment date")
+
+	command = commands.add_parser("show-dataset-decisions", help="Show append-only dataset decision history")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+
+	command = commands.add_parser(
+		"record-authority-decision",
+		help="Record one authority's use-specific dataset decision",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--document-ids-json", type=Path, required=True)
+	command.add_argument("--purpose", choices=DATASET_APPROVAL_PURPOSES, required=True)
+	command.add_argument("--authority-role", choices=AUTHORITY_ROLES, required=True)
+	command.add_argument("--decision", choices=AUTHORITY_DECISIONS, required=True)
+	command.add_argument("--identity", required=True, help="Name or accountable identity of the officer")
+	command.add_argument("--decided-at", required=True, help="ISO date")
+	command.add_argument("--rationale", required=True)
+	command.add_argument("--conditions-json", type=Path, help="Optional JSON array of use-specific conditions")
+	command.add_argument("--evidence-references-json", type=Path,
+					 help="Optional JSON array of evidence references; legal opinions are not mandatory")
+	command.add_argument("--expires-at", help="Optional ISO reassessment date")
+
+	command = commands.add_parser("show-authority-decisions", help="Show append-only authority decision history")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--document-id")
+	command.add_argument("--purpose", choices=DATASET_APPROVAL_PURPOSES)
+
+	command = commands.add_parser("show-approval-status", help="Show current authority status for one use")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--document-id", required=True)
+	command.add_argument("--purpose", choices=DATASET_APPROVAL_PURPOSES, required=True)
 
 	command = commands.add_parser("prepare", help="Build an approved, versioned corpus")
 	command.add_argument("--registry", type=Path, required=True)
@@ -65,6 +132,13 @@ def main() -> None:
 	command.add_argument("--near-duplicate-threshold", type=float, default=0.9)
 	command.add_argument("--composition-json", type=Path,
 					 help="Optional JSON object mapping categories to maximum source-document counts")
+	command.add_argument(
+		"--compare-dataset",
+		type=Path,
+		action="append",
+		default=[],
+		help="Previously verified prepared corpus to include in cross-corpus duplicate screening; repeatable",
+	)
 	command.add_argument("--pii-action", choices=("quarantine", "redact"), default="quarantine",
 					 help="Quarantine direct-PII hits by default; redaction is opt-in")
 
@@ -105,7 +179,7 @@ def main() -> None:
 			"ai_training_permission", "acquisition_method", "source_type",
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
-			"date_acquired", "category", "health_content_review_status",
+			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:
@@ -114,7 +188,7 @@ def main() -> None:
 		print(source_id)
 	elif args.command == "register-document":
 		document_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).register_document(
-			args.source_id, args.path, args.name, args.text_field, args.name_field)
+			args.source_id, args.path, args.name, args.text_field, args.name_field, args.split_group_id)
 		print(document_id)
 	elif args.command == "review-document":
 		DatasetRegistry(args.registry, tenant_id=args.tenant_id).review_document(
@@ -123,6 +197,42 @@ def main() -> None:
 			evidence_sha256=args.evidence_sha256, details=_json_object(args.details_json),
 			approval_expires_at=args.approval_expires_at)
 		print(f"Recorded {args.status} review for {args.document_id}")
+	elif args.command == "review-dataset":
+		document_ids = json.loads(args.document_ids_json.read_text(encoding="utf-8"))
+		if not isinstance(document_ids, list) or any(not isinstance(item, str) for item in document_ids):
+			parser.error("document-ids-json must contain a JSON array of document ID strings")
+		decision_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).review_dataset(
+			args.source_id, document_ids, status=args.status, decision_maker=args.decision_maker,
+			decision_role=args.decision_role, decided_at=args.decided_at,
+			evidence_ref=args.evidence_ref, evidence_sha256=args.evidence_sha256,
+			details=_json_object(args.details_json), approval_expires_at=args.approval_expires_at)
+		print(f"Recorded {args.status} dataset decision {decision_id} for {len(document_ids)} documents")
+	elif args.command == "show-dataset-decisions":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).dataset_decision_history(args.source_id)
+		print(json.dumps(history, indent=2, default=str))
+	elif args.command == "record-authority-decision":
+		document_ids = json.loads(args.document_ids_json.read_text(encoding="utf-8"))
+		if not isinstance(document_ids, list) or any(not isinstance(item, str) for item in document_ids):
+			parser.error("document-ids-json must contain a JSON array of document ID strings")
+		conditions = json.loads(args.conditions_json.read_text(encoding="utf-8")) if args.conditions_json else []
+		evidence_references = (
+			json.loads(args.evidence_references_json.read_text(encoding="utf-8"))
+			if args.evidence_references_json else []
+		)
+		decision_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_authority_decision(
+			args.source_id, document_ids, purpose=args.purpose, authority_role=args.authority_role,
+			decision=args.decision, identity=args.identity, decided_at=args.decided_at,
+			rationale=args.rationale, conditions=conditions,
+			evidence_references=evidence_references, expires_at=args.expires_at)
+		print(f"Recorded {args.decision} from {args.authority_role}: {decision_id}")
+	elif args.command == "show-authority-decisions":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).authority_decision_history(
+			args.source_id, document_id=args.document_id, purpose=args.purpose)
+		print(json.dumps(history, indent=2, default=str))
+	elif args.command == "show-approval-status":
+		status = DatasetRegistry(args.registry, tenant_id=args.tenant_id).training_approval_status(
+			args.document_id, purpose=args.purpose)
+		print(json.dumps(status, indent=2, default=str))
 	elif args.command == "prepare":
 		composition = _json_object(args.composition_json) if args.composition_json else {}
 		category_limits = composition.get("category_limits", composition)
@@ -133,7 +243,8 @@ def main() -> None:
 			validation_fraction=args.validation_fraction, test_fraction=args.test_fraction,
 			vocab_size=args.vocab_size, min_characters=args.min_characters,
 			near_duplicate_threshold=args.near_duplicate_threshold, dataset_version=args.dataset_version,
-			category_limits=category_limits, pii_action=args.pii_action)
+			category_limits=category_limits, pii_action=args.pii_action,
+			comparison_dataset_dirs=args.compare_dataset)
 		print(result)
 	elif args.command == "verify":
 		manifest = verify_prepared_dataset(args.dataset_dir)

@@ -7,8 +7,6 @@
     "dataset_name",
     "original_source",
     "publisher",
-    "license_name",
-    "license_version",
     "commercial_ml_training_permission",
     "ai_training_permission",
     "acquisition_method",
@@ -58,21 +56,19 @@
         "african_cultural_linguistic_wellbeing"
       ]
     },
+    "tokenizer_category": {
+      "enum": [
+        "mental_health_psychology",
+        "biomedical_neuroscience",
+        "general_english",
+        "conversational_everyday",
+        "medical_terminology",
+        null
+      ]
+    },
     "health_content_review_status": {
       "enum": ["pending", "approved", "restricted", "not_applicable"]
     }
   },
-  "allOf": [
-    {
-      "if": {"properties": {"source_type": {"const": "public_domain"}}, "required": ["source_type"]},
-      "then": {
-        "required": ["public_domain_jurisdiction", "public_domain_verification"],
-        "properties": {
-          "public_domain_jurisdiction": {"type": "string", "minLength": 1},
-          "public_domain_verification": {"type": "string", "minLength": 1}
-        }
-      }
-    }
-  ],
   "additionalProperties": false
 }

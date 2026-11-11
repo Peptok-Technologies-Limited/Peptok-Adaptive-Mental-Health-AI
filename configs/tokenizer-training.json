@@ -1,12 +1,34 @@
 {
-  "schema_version": 1,
-  "algorithms": ["bpe", "unigram", "wordpiece"],
-  "vocabulary_sizes": [16000, 21255, 32000],
-  "selected_algorithm": "bpe",
-  "selected_vocabulary_size": 21255,
+  "schema_version": 2,
+  "algorithms": ["bytelevel_bpe"],
+  "vocabulary_sizes": [16000, 32000, 48000],
+  "selected_algorithm": "bytelevel_bpe",
+  "selected_vocabulary_size": 32000,
   "character_coverage": 0.9995,
+  "composition": {
+    "target_proportions": {
+      "mental_health_psychology": 0.4,
+      "biomedical_neuroscience": 0.2,
+      "general_english": 0.25,
+      "conversational_everyday": 0.1,
+      "medical_terminology": 0.05
+    },
+    "max_source_fraction": 0.25,
+    "max_absolute_deviation": 0.05,
+    "seed": 42
+  },
   "pretrained_assets_used": false,
   "special_tokens": {
+    "bytelevel_bpe": {
+      "pad_token": "<pad>",
+      "pad_id": 0,
+      "bos_token": "<s>",
+      "bos_id": 1,
+      "eos_token": "</s>",
+      "eos_id": 2,
+      "unk_token": "<unk>",
+      "unk_id": 3
+    },
     "sentencepiece": {
       "pad_token": "<pad>",
       "pad_id": 0,

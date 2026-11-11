@@ -22,7 +22,19 @@
       "groups_facilitated",
       "groups_programmes"
     ],
-    "coping_tool_populations": {},
+    "coping_tool_populations": {
+      "journaling": ["adults"],
+      "gratitude": ["adults"],
+      "breathing": ["adults"],
+      "habit_tracking": ["adults"],
+      "mindfulness": ["adults"],
+      "meditation": ["adults"],
+      "guided_relaxation": ["adults"],
+      "sleep_hygiene": ["adults"],
+      "stress_management": ["adults"],
+      "self_reflection": ["adults"],
+      "physical_wellness": ["adults"]
+    },
     "max_recommendations": 5,
     "max_per_pillar": 3,
     "repeat_window": 10,
