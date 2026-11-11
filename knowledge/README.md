@@ -1,6 +1,6 @@
 # PAMHA Knowledge System
 
-This directory is the authoritative, versioned taxonomy and governance contract for PAMHA knowledge. It is not a document corpus, a vector index, or PAMHA-Core training material. The initial source registry is intentionally empty; no source or clinical content is approved by this specification.
+This directory is the authoritative, versioned taxonomy and governance contract for PAMHA knowledge. It is not itself a populated document corpus or PAMHA-Core training material. The checked-in source registry is intentionally empty; no source or clinical content is approved by this specification. A local knowledge service is implemented in `src/pamha_core/knowledge`.
 
 ## Contents
 
@@ -8,7 +8,7 @@ This directory is the authoritative, versioned taxonomy and governance contract 
 - `sources/`: governed source registry. Register sources only after rights and review requirements are met.
 - `schemas/`: JSON Schemas for source records and retrieval-ready item metadata.
 - `governance/`: evidence, clinical/safety review, and lifecycle requirements.
-- `ingestion/` and `retrieval/`: contracts for future pipelines; no ingestion/indexing service is implemented here.
+- `ingestion/` and `retrieval/`: implementation guidance and known limitations for the local service.
 - `tests/`: taxonomy and metadata contract tests.
 
 Machine-readable files use JSON, matching the repository's existing contract conventions and avoiding a YAML parser dependency. Validate the registry from the repository root with `python -m pytest tests/test_knowledge_taxonomy.py`.
@@ -16,9 +16,19 @@ Machine-readable files use JSON, matching the repository's existing contract con
 ## Separation of concerns
 
 1. **Taxonomy** identifies topics and scope.
-2. **Knowledge corpus** contains separately permissioned, reviewed source material. It is not populated here.
-3. **Knowledge retrieval** is a future service that will filter approved material and return provenance. The module mappings are routing declarations only, not live integrations.
+2. **Knowledge corpus** is separately permissioned and reviewed. The checked-in registry is empty; operators add sources and materials to a separately configured tenant-scoped SQLite store.
+3. **Knowledge retrieval** is implemented as keyword retrieval with optional, operator-configured local embeddings. The module mappings remain routing declarations, not live module integrations.
 4. **PAMHA-Core** is model/training infrastructure. Taxonomy or retrieved knowledge is not fed into model training unless separately authorized, reviewed, and explicitly configured.
 5. **PAMHA modules** apply relevant knowledge only within their capabilities, consent, safety policy, and limitations.
 
-Start at [the architecture specification](../docs/PAMHA_KNOWLEDGE_ARCHITECTURE.md). See the [source governance policy](governance/evidence_standards.md), [clinical review policy](governance/clinical_review.md), and [update policy](governance/update_policy.md).
+## Local implementation
+
+`KnowledgeRepository` creates a separate SQLite store and managed raw-document directory; it never reuses or modifies the training-corpus registry. A fresh database is initialized at schema version 1. Initialization refuses an unversioned non-empty database. Use `KnowledgeRepository.backup()` before operational changes. No schema migration beyond the initial version, scheduled backup, encryption-at-rest, or production storage service is included.
+
+The workflow is: register a pending source; review rights and clinical status; ingest a supported document; review each pending extracted item; retrieve only approved/current/permissioned material. Source updates reset rights and clinical review to pending; withdrawal and item updates preserve versions. The existing text screen checks known PII and sensitive-data patterns, but is not a comprehensive privacy detector.
+
+The WSGI adapter is created by `pamha_core.knowledge.api.create_wsgi_app(repository, authenticate)`. The authentication callback must verify the bearer credential and return a `TenantPrincipal` whose tenant is taken from trusted identity, never request JSON. Supported scopes are `knowledge:read`, `knowledge:answer`, `knowledge:redistribute`, `knowledge:admin`, `knowledge:review`, and `knowledge:audit`. Host-level TLS, credential issuance/rotation, persistence hardening, monitoring, and deployment are outside this library.
+
+Keyword search works without optional dependencies. Install `pamha-core[knowledge]` only when using `SentenceTransformerProvider`, and provide a separately approved model already present locally with an operator-assigned model version; model downloads are disabled. The RAG adapter requires an injected safety gate and generator, abstains on missing safety/evidence, and validates citation references, but is not a crisis detector or clinically validated service.
+
+Start at [the architecture specification](../docs/PAMHA_KNOWLEDGE_ARCHITECTURE.md). See the [source governance policy](governance/evidence_standards.md), [clinical review policy](governance/clinical_review.md), [update policy](governance/update_policy.md), [ingestion guidance](ingestion/README.md), and [retrieval guidance](retrieval/README.md).

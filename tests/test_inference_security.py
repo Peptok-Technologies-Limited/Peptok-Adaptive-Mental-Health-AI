@@ -21,22 +21,77 @@ class DummyEngine:
 
 def test_tenant_manager_issues_and_verifies_api_keys():
     manager = TenantManager()
-    manager.register_tenant("tenant-a", name="Tenant A", permissions={"inference:generate"})
+    manager.register_tenant(
+        "tenant-a", name="Tenant A",
+        permissions={"inference:generate", "credentials:issue"},
+        role_permissions={
+            "tenant_security_admin": {"credentials:issue"},
+            "inference_service": {"inference:generate"},
+        },
+    )
+    issuer = Principal(
+        tenant_id="tenant-a", subject="security-admin",
+        roles=("tenant_security_admin",), permissions=("credentials:issue",),
+        mfa_verified=True,
+    )
     raw_key, credential = manager.issue_api_key(
         "tenant-a",
+        actor=issuer,
         name="test-key",
-        permissions={"inference:generate"},
-        roles={"tenant_owner"},
+        roles={"inference_service"},
         expires_in=timedelta(minutes=5),
     )
 
     principal = manager.verify_api_key(raw_key)
     assert principal.tenant_id == "tenant-a"
     assert principal.credentials_id == credential.credential_id
+    assert credential.permissions == frozenset({"inference:generate"})
+    assert credential.roles == frozenset({"inference_service"})
+    manager.set_tenant_status("tenant-a", "suspended")
+    with pytest.raises(PermissionError, match="tenant is inactive"):
+        manager.verify_api_key(raw_key)
+    manager.set_tenant_status("tenant-a", "active")
     manager.revoke_api_key(credential.credential_id)
 
     with pytest.raises(PermissionError):
         manager.verify_api_key(raw_key)
+
+
+def test_api_key_issuance_requires_mfa_and_cannot_exceed_assigned_role():
+    manager = TenantManager()
+    manager.register_tenant(
+        "tenant-a", name="Tenant A",
+        permissions={"inference:generate", "credentials:issue"},
+        role_permissions={
+            "tenant_security_admin": {"credentials:issue"},
+            "inference_service": {"inference:generate"},
+        },
+    )
+    issuer = Principal(
+        tenant_id="tenant-a", subject="security-admin",
+        roles=("tenant_security_admin",), permissions=("credentials:issue",),
+    )
+    with pytest.raises(PermissionError, match="MFA"):
+        manager.issue_api_key(
+            "tenant-a", actor=issuer, name="without-mfa",
+            roles={"inference_service"}, expires_in=timedelta(minutes=5),
+        )
+
+    mfa_issuer = Principal(
+        tenant_id="tenant-a", subject="security-admin",
+        roles=issuer.roles, permissions=issuer.permissions, mfa_verified=True,
+    )
+    with pytest.raises(PermissionError, match="exceed the selected roles"):
+        manager.issue_api_key(
+            "tenant-a", actor=mfa_issuer, name="escalation-attempt",
+            roles={"inference_service"}, permissions={"*"},
+            expires_in=timedelta(minutes=5),
+        )
+    with pytest.raises(ValueError, match="90 days"):
+        manager.issue_api_key(
+            "tenant-a", actor=mfa_issuer, name="long-lived",
+            roles={"inference_service"}, expires_in=timedelta(days=91),
+        )
 
 
 def test_cross_tenant_model_access_is_rejected():
@@ -58,6 +113,13 @@ def test_cross_tenant_model_access_is_rejected():
     principal = Principal(tenant_id="tenant-b", subject="bob", permissions=("inference:generate",))
     decision = service.authorize(principal, action="inference:generate", model_id="pamha-core", model_version="0.1.0", tenant_id="tenant-b")
     assert decision.allowed is False
+
+
+def test_unbounded_model_policies_are_rejected():
+    with pytest.raises(ValueError, match="Unrestricted"):
+        AccessPolicy(model_id="pamha-core", allow_all=True)
+    with pytest.raises(ValueError, match="constrain"):
+        AccessPolicy(model_id="pamha-core")
 
 
 def test_model_access_is_denied_without_explicit_grant_or_policy():

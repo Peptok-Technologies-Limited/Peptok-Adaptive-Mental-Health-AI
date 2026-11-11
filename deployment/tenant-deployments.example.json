@@ -1,0 +1,11 @@
+{
+  "version": "v1",
+  "tenants": [
+    {
+      "tenant_id": "replace-with-tenant-id",
+      "platform_type": "third_party_api",
+      "enabled_capabilities": [],
+      "max_signal_bytes": 65536
+    }
+  ]
+}

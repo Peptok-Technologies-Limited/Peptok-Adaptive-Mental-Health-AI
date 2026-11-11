@@ -1,6 +1,6 @@
 # REC-003 Professional Help
 
-The professional-help service supports provider directory records, current-verification-aware discovery, preference-based matches, consented appointment preparation, referrals, and adapter interfaces for booking and Safety-authorized human handoff.
+The professional-help service supports provider directory records, current-verification-aware discovery, preference-based matches, consented appointment preparation, referrals, and adapter interfaces for booking and Safety-authorized human handoff. Recommendation eligibility requires the trusted verifier to provide current verified qualifications and specialisations, an explicit registration-required decision, and verified registration evidence when required in that jurisdiction. Self-entered qualifications and specialisations never establish credentials. A recommendation match also requires a booking adapter response with at least one future slot containing an opaque `slot_ref` and timezone-aware `starts_at`; the response records the check time and slot count.
 
 PAMHA-Verify or an authorized verification adapter must establish credential eligibility and freshness; PAMHA-Core does not certify qualifications. Matches are not clinical-fit judgments. Preparation sharing is explicit and consented but does not transmit data. Booking/referral/handoff outcomes are not promised without trusted provider confirmation. Crisis policy belongs to PAMHA-Safety.
 

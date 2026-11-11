@@ -1,12 +1,78 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import pickle
+import platform
 import random
+import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import torch
+
+CHECKPOINT_FORMAT_VERSION = 2
+CHECKPOINT_INDEX_VERSION = 1
+
+
+def _sha256_file(path: Path) -> str:
+	digest = hashlib.sha256()
+	with path.open("rb") as stream:
+		for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+			digest.update(chunk)
+	return digest.hexdigest()
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+	fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+	os.close(fd)
+	try:
+		Path(temporary_name).write_text(text, encoding="utf-8")
+		os.replace(temporary_name, path)
+	finally:
+		if os.path.exists(temporary_name):
+			os.unlink(temporary_name)
+
+
+def _write_checksum(path: Path) -> str:
+	checksum = _sha256_file(path)
+	_atomic_write_text(path.with_name(path.name + ".sha256"), f"{checksum}  {path.name}\n")
+	return checksum
+
+
+def _validate_torch_compatibility(checkpoint: dict[str, Any]) -> None:
+	if checkpoint.get("format_version") != CHECKPOINT_FORMAT_VERSION:
+		return
+	versions = checkpoint.get("software_versions")
+	if not isinstance(versions, dict) or not isinstance(versions.get("pytorch"), str):
+		raise ValueError("Checkpoint is missing its PyTorch software version")
+	saved_match = re.match(r"^(\d+)\.", versions["pytorch"])
+	current_match = re.match(r"^(\d+)\.", str(torch.__version__))
+	if saved_match is None or current_match is None:
+		raise ValueError("Checkpoint or runtime PyTorch version is not a supported version string")
+	if saved_match.group(1) != current_match.group(1):
+		raise ValueError(
+			f"Checkpoint PyTorch major version {saved_match.group(1)} is incompatible "
+			f"with runtime major version {current_match.group(1)}"
+		)
+
+
+def verify_checkpoint(path: Path) -> str:
+	"""Verify the SHA-256 sidecar and return the checkpoint file's digest."""
+	path = path.resolve(strict=True)
+	sidecar = path.with_name(path.name + ".sha256")
+	if not sidecar.is_file():
+		raise ValueError(f"Checkpoint integrity sidecar is missing: {sidecar}")
+	contents = sidecar.read_text(encoding="ascii").strip().split()
+	if len(contents) != 2 or contents[1] != path.name or len(contents[0]) != 64:
+		raise ValueError(f"Checkpoint integrity sidecar is malformed: {sidecar}")
+	actual = _sha256_file(path)
+	if actual != contents[0].lower():
+		raise ValueError(f"Checkpoint SHA-256 mismatch: {path}")
+	return actual
 
 
 def capture_rng_state() -> dict[str, Any]:
@@ -17,45 +83,327 @@ def capture_rng_state() -> dict[str, Any]:
 
 
 def restore_rng_state(state: dict[str, Any]) -> None:
+	if not isinstance(state, dict) or "python" not in state or "torch" not in state:
+		raise ValueError("Checkpoint is missing Python or PyTorch RNG state")
 	random.setstate(state["python"])
 	torch.set_rng_state(state["torch"])
 	if "cuda" in state and torch.cuda.is_available():
 		torch.cuda.set_rng_state_all(state["cuda"])
 
 
-def save_checkpoint(path: Path, model: torch.nn.Module, optimizer: torch.optim.Optimizer,
-					 scaler: Any, step: int, identity: str, run_manifest: dict[str, Any],
-					 seed: int, training_state: dict[str, Any] | None = None) -> None:
+def save_checkpoint(
+	path: Path,
+	model: torch.nn.Module,
+	optimizer: torch.optim.Optimizer,
+	scaler: Any,
+	step: int,
+	identity: str,
+	run_manifest: dict[str, Any],
+	seed: int,
+	training_state: dict[str, Any] | None = None,
+	*,
+	scheduler_state: dict[str, Any] | None = None,
+	epoch: float = 0.0,
+	dataset_version: str | None = None,
+	tokenizer: dict[str, Any] | None = None,
+	training_configuration: dict[str, Any] | None = None,
+	software_versions: dict[str, str] | None = None,
+) -> None:
+	if step < 0:
+		raise ValueError("Checkpoint step must be non-negative")
 	path.parent.mkdir(parents=True, exist_ok=True)
 	checkpoint = {
-		"format_version": 1, "model": model.state_dict(), "config": model.config.__dict__,
-		"optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(), "step": step,
-		"seed": seed, "identity": identity, "run_manifest": run_manifest,
-		"rng": capture_rng_state(), "training_state": training_state or {},
+		"format_version": CHECKPOINT_FORMAT_VERSION,
+		"model": model.state_dict(),
+		"config": model.config.__dict__,
+		"optimizer": optimizer.state_dict(),
+		"scheduler": scheduler_state or {},
+		"scaler": scaler.state_dict(),
+		"step": step,
+		"epoch": epoch,
+		"tokens_processed": int((training_state or {}).get("tokens_processed", 0)),
+		"seed": seed,
+		"identity": identity,
+		"dataset_version": dataset_version,
+		"tokenizer": tokenizer or {},
+		"training_configuration": training_configuration or run_manifest.get("config", {}),
+		"software_versions": software_versions or {
+			"python": platform.python_version(),
+			"pytorch": str(torch.__version__),
+		},
+		"run_manifest": run_manifest,
+		"rng": capture_rng_state(),
+		"training_state": training_state or {},
 	}
 	fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
 	os.close(fd)
 	try:
 		torch.save(checkpoint, temp_name)
 		os.replace(temp_name, path)
+		_write_checksum(path)
 	finally:
 		if os.path.exists(temp_name):
 			os.unlink(temp_name)
 
 
-def load_checkpoint(path: Path, expected_identity: str, model: torch.nn.Module,
-					optimizer: torch.optim.Optimizer, scaler: Any,
-					device: torch.device, *, return_training_state: bool = False,
-					) -> int | tuple[int, dict[str, Any]]:
-	checkpoint = torch.load(path, map_location=device, weights_only=False)
-	if checkpoint.get("format_version") != 1:
-		raise ValueError("Unsupported checkpoint format")
+def load_checkpoint_payload(
+	path: Path,
+	*,
+	verify_integrity: bool = True,
+	map_location: torch.device | str = "cpu",
+) -> dict[str, Any]:
+	"""Load a checkpoint using PyTorch's restricted unpickler."""
+	path = path.resolve(strict=True)
+	sidecar_exists = path.with_name(path.name + ".sha256").is_file()
+	if verify_integrity:
+		if sidecar_exists:
+			verify_checkpoint(path)
+	try:
+		checkpoint = torch.load(path, map_location=map_location, weights_only=True)
+	except (OSError, RuntimeError, ValueError, EOFError, TypeError, pickle.UnpicklingError) as exc:
+		raise ValueError(f"Could not safely load checkpoint {path}: {exc}") from exc
+	if not isinstance(checkpoint, dict):
+		raise TypeError("Checkpoint root must be a mapping")
+	version = checkpoint.get("format_version")
+	if version not in (1, CHECKPOINT_FORMAT_VERSION):
+		raise ValueError(f"Unsupported checkpoint format version: {version}")
+	if version == CHECKPOINT_FORMAT_VERSION and not sidecar_exists:
+		raise ValueError(f"Version {CHECKPOINT_FORMAT_VERSION} checkpoint has no integrity sidecar")
+	_validate_torch_compatibility(checkpoint)
+	return checkpoint
+
+
+def load_checkpoint(
+	path: Path,
+	expected_identity: str,
+	model: torch.nn.Module,
+	optimizer: torch.optim.Optimizer,
+	scaler: Any,
+	device: torch.device,
+	*,
+	scheduler: Any | None = None,
+	return_training_state: bool = False,
+) -> int | tuple[int, dict[str, Any]]:
+	checkpoint = load_checkpoint_payload(path, map_location=device)
 	if checkpoint.get("identity") != expected_identity:
 		raise ValueError("Checkpoint data/config identity does not match this run")
-	model.load_state_dict(checkpoint["model"])
-	optimizer.load_state_dict(checkpoint["optimizer"])
-	scaler.load_state_dict(checkpoint["scaler"])
-	restore_rng_state(checkpoint["rng"])
+	if checkpoint.get("config") != model.config.__dict__:
+		raise ValueError("Checkpoint model architecture does not match the configured model")
+	for field in ("model", "optimizer", "scaler", "rng", "step"):
+		if field not in checkpoint:
+			raise ValueError(f"Checkpoint is missing required training state: {field}")
+	try:
+		model.load_state_dict(checkpoint["model"], strict=True)
+		optimizer.load_state_dict(checkpoint["optimizer"])
+		scaler.load_state_dict(checkpoint["scaler"])
+		if scheduler is not None:
+			scheduler_state = checkpoint.get("scheduler")
+			if not isinstance(scheduler_state, dict) or not scheduler_state:
+				if checkpoint["format_version"] == CHECKPOINT_FORMAT_VERSION:
+					raise ValueError("Checkpoint is missing learning-rate scheduler state")
+				scheduler.step(int(checkpoint["step"]))
+			else:
+				scheduler.load_state_dict(scheduler_state)
+		restore_rng_state(checkpoint["rng"])
+	except (RuntimeError, KeyError, TypeError) as exc:
+		raise ValueError(f"Checkpoint training state is incompatible: {exc}") from exc
 	if return_training_state:
 		return int(checkpoint["step"]), checkpoint.get("training_state", {})
 	return int(checkpoint["step"])
+
+
+def load_model_for_inference(
+	checkpoint_dir: Path,
+	device: torch.device | str = "cpu",
+	*,
+	checkpoint_role: str = "latest",
+	checkpoint_step: int | None = None,
+) -> tuple[torch.nn.Module, Any]:
+	"""Reconstruct a model and its tokenizer from a verified checkpoint directory."""
+	from ..configs import ModelConfig
+	from ..model import PAMHACore
+	from ..tokenizer import load_tokenizer
+
+	checkpoint_dir = checkpoint_dir.resolve(strict=True)
+	index_path = checkpoint_dir / "checkpoint_index.json"
+	if index_path.is_file():
+		checkpoint_path = CheckpointManager(checkpoint_dir).resolve(
+			checkpoint_role, step=checkpoint_step
+		)
+	elif checkpoint_role == "latest" and checkpoint_step is None:
+		checkpoint_path = checkpoint_dir / "checkpoint.pt"
+	else:
+		raise FileNotFoundError(f"No checkpoint index is available for role {checkpoint_role}")
+	checkpoint = load_checkpoint_payload(checkpoint_path)
+	if "config" not in checkpoint or "model" not in checkpoint:
+		raise ValueError("Inference checkpoint lacks model configuration or weights")
+	tokenizer_info = checkpoint.get("tokenizer", {})
+	if not isinstance(tokenizer_info, dict):
+		raise ValueError("Checkpoint tokenizer metadata is malformed")
+	if checkpoint.get("format_version") == CHECKPOINT_FORMAT_VERSION:
+		if not isinstance(tokenizer_info, dict) or not {
+			"version", "location", "metadata", "files"
+		}.issubset(tokenizer_info):
+			raise ValueError("Checkpoint lacks required tokenizer identity and integrity metadata")
+		if (
+			tokenizer_info["location"] != "."
+			or not isinstance(tokenizer_info["files"], dict)
+			or not tokenizer_info["files"]
+			or not isinstance(tokenizer_info["metadata"], dict)
+		):
+			raise ValueError("Checkpoint tokenizer location or file inventory is invalid")
+		if "tokenizer.json" not in tokenizer_info["files"]:
+			raise ValueError("Checkpoint tokenizer file inventory omits tokenizer.json")
+		run_manifest = checkpoint.get("run_manifest")
+		if not isinstance(run_manifest, dict):
+			raise ValueError("Checkpoint is missing its run manifest")
+		if checkpoint.get("dataset_version") != run_manifest.get("dataset_version"):
+			raise ValueError("Checkpoint dataset version does not match its run manifest")
+		if checkpoint.get("training_configuration") != run_manifest.get("config", {}):
+			raise ValueError("Checkpoint training configuration does not match its run manifest")
+		if tokenizer_info["metadata"] != run_manifest.get("tokenizer"):
+			raise ValueError("Checkpoint tokenizer metadata does not match its run manifest")
+	try:
+		config = ModelConfig(**checkpoint["config"])
+		model = PAMHACore(config)
+		model.load_state_dict(checkpoint["model"], strict=True)
+	except (TypeError, ValueError, RuntimeError) as exc:
+		raise ValueError(f"Checkpoint architecture or weights are incompatible: {exc}") from exc
+	tokenizer_files = tokenizer_info.get("files", {})
+	for relative, expected_hash in tokenizer_files.items():
+		if not isinstance(relative, str) or not re.fullmatch(r"[0-9a-f]{64}", str(expected_hash)):
+			raise ValueError("Checkpoint tokenizer file inventory contains an invalid checksum")
+		asset = (checkpoint_dir / relative).resolve()
+		if not asset.is_relative_to(checkpoint_dir) or not asset.is_file():
+			raise ValueError(f"Checkpoint tokenizer asset is missing or unsafe: {relative}")
+		if _sha256_file(asset) != expected_hash:
+			raise ValueError(f"Checkpoint tokenizer asset checksum mismatch: {relative}")
+	tokenizer = load_tokenizer(checkpoint_dir)
+	tokenizer_metadata = tokenizer.metadata()
+	if tokenizer_metadata["vocab_size"] != config.vocab_size:
+		raise ValueError("Tokenizer vocabulary does not match checkpoint model")
+	metadata = tokenizer_info.get("metadata")
+	if checkpoint.get("format_version") == CHECKPOINT_FORMAT_VERSION:
+		saved_tokenizer_json = json.loads(
+			(checkpoint_dir / "tokenizer.json").read_text(encoding="utf-8")
+		)
+		derived_version = saved_tokenizer_json.get("tokenizer_version")
+		if derived_version is None:
+			payload = json.dumps(
+				tokenizer_files, sort_keys=True, separators=(",", ":")
+			).encode("utf-8")
+			derived_version = hashlib.sha256(payload).hexdigest()
+		if tokenizer_info["version"] != derived_version:
+			raise ValueError("Checkpoint tokenizer version does not match its saved files")
+	if metadata:
+		for field in ("type", "vocab_size", "pad_id", "bos_id", "eos_id", "unk_id"):
+			if metadata.get(field) != tokenizer_metadata.get(field):
+				raise ValueError(f"Checkpoint tokenizer {field} does not match saved tokenizer")
+	model.to(device)
+	return model, tokenizer
+
+
+class CheckpointManager:
+	"""Maintain latest, best, periodic, and final checkpoint references."""
+
+	def __init__(self, directory: Path):
+		self.directory = directory.resolve()
+		self.index_path = self.directory / "checkpoint_index.json"
+		self.index: dict[str, Any] = {
+			"schema_version": CHECKPOINT_INDEX_VERSION,
+			"latest": None,
+			"best": None,
+			"periodic": [],
+			"final": None,
+		}
+		if self.index_path.is_file():
+			self.index = json.loads(self.index_path.read_text(encoding="utf-8"))
+			if self.index.get("schema_version") != CHECKPOINT_INDEX_VERSION:
+				raise ValueError("Unsupported checkpoint index version")
+
+	def save(
+		self,
+		path: Path,
+		*,
+		step: int,
+		validation_loss: float | None = None,
+		periodic: bool = False,
+		final: bool = False,
+	) -> None:
+		self.directory.mkdir(parents=True, exist_ok=True)
+		checksum = verify_checkpoint(path)
+		latest = {"path": path.name, "step": step, "sha256": checksum}
+		self.index["latest"] = latest
+		if periodic:
+			relative_path = Path("periodic") / f"checkpoint-step-{step:08d}.pt"
+			target = self.directory / relative_path
+			target.parent.mkdir(parents=True, exist_ok=True)
+			self._copy_snapshot(path, target)
+			self.index["periodic"] = [
+				entry for entry in self.index["periodic"] if entry["step"] != step
+			]
+			self.index["periodic"].append({
+				"path": relative_path.as_posix(),
+				"step": step,
+				"sha256": checksum,
+			})
+			self.index["periodic"].sort(key=lambda entry: entry["step"])
+		if validation_loss is not None:
+			best = self.index.get("best")
+			if best is None or validation_loss < best["validation_loss"]:
+				best_path = self.directory / "checkpoint-best.pt"
+				self._copy_snapshot(path, best_path)
+				self.index["best"] = {
+					"path": best_path.name,
+					"step": step,
+					"sha256": checksum,
+					"validation_loss": validation_loss,
+				}
+		if final:
+			self.index["final"] = latest
+		_atomic_write_text(
+			self.index_path,
+			json.dumps(self.index, indent=2, sort_keys=True, allow_nan=False) + "\n",
+		)
+
+	def resolve(self, role: str = "latest", *, step: int | None = None) -> Path:
+		if role == "periodic":
+			if step is None:
+				raise ValueError("A training step is required to resolve a periodic checkpoint")
+			entry = next(
+				(item for item in self.index["periodic"] if item.get("step") == step),
+				None,
+			)
+		elif role in ("latest", "best", "final"):
+			entry = self.index.get(role)
+		else:
+			raise ValueError("Checkpoint role must be latest, best, periodic, or final")
+		if not entry:
+			qualifier = f" at step {step}" if role == "periodic" else ""
+			raise FileNotFoundError(
+				f"No {role}{qualifier} checkpoint is recorded in {self.index_path}"
+			)
+		path = (self.directory / entry["path"]).resolve()
+		if not path.is_relative_to(self.directory) or not path.is_file():
+			raise ValueError(f"Checkpoint index contains an unsafe or missing path: {entry['path']}")
+		if verify_checkpoint(path) != entry["sha256"]:
+			raise ValueError(f"{role.capitalize()} checkpoint checksum does not match its index")
+		return path
+
+	@staticmethod
+	def _copy_snapshot(source: Path, target: Path) -> None:
+		fd, temporary_name = tempfile.mkstemp(
+			prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+		)
+		os.close(fd)
+		try:
+			os.unlink(temporary_name)
+			try:
+				os.link(source, temporary_name)
+			except OSError:
+				shutil.copyfile(source, temporary_name)
+			os.replace(temporary_name, target)
+			_write_checksum(target)
+		finally:
+			if os.path.exists(temporary_name):
+				os.unlink(temporary_name)

@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "purpose": "Proposed sources for general conversational English; this register does not authorize acquisition or training.",
+  "generated_on": "2026-11-10",
+  "sources": [
+    {
+      "id": "PEPTOK-COMMISSIONED-ENGLISH",
+      "name": "Commissioned original everyday English",
+      "publisher_or_rightsholder": "Peptok and contracted writers",
+      "official_url": null,
+      "license": "Written commercial AI-training and adaptation rights must be obtained per contract",
+      "evidence_status": "not_yet_provided",
+      "priority": "first_priority",
+      "acquisition_status": "proposal_only",
+      "training_eligible": false,
+      "requirements": [
+        "Obtain signed rights covering commercial model training, adaptation, and intended distribution.",
+        "Use original, non-sensitive prompts and writing; do not solicit real personal or health disclosures.",
+        "Retain author, contract, provenance, privacy, and consent records."
+      ]
+    },
+    {
+      "id": "PROJECT-GUTENBERG-ENGLISH",
+      "name": "Individually reviewed Project Gutenberg English works",
+      "publisher_or_rightsholder": "Work-specific authors or public-domain rightsholders",
+      "official_url": "https://www.gutenberg.org/policy/permission.html",
+      "license": "Work- and jurisdiction-specific public-domain or license status",
+      "evidence_status": "review_each_work_and_edition",
+      "priority": "conditional_candidate_not_conversational",
+      "acquisition_status": "not_acquired_for_this_proposal",
+      "training_eligible": false,
+      "requirements": [
+        "Verify each work, edition, and intended jurisdiction before acquisition.",
+        "Separate literary content rights from Project Gutenberg trademark and branding terms.",
+        "Do not treat the collection or a public download as blanket commercial permission."
+      ]
+    },
+    {
+      "id": "OPENASSISTANT-OASST1",
+      "name": "OpenAssistant OASST1 text conversations",
+      "publisher_or_rightsholder": "OpenAssistant contributors and project",
+      "official_url": "https://huggingface.co/datasets/OpenAssistant/oasst1",
+      "license": "Apache-2.0 as declared in the dataset card",
+      "evidence_status": "dataset_card_reviewed_item_provenance_unverified",
+      "priority": "hold_pending_content_and_provenance_review",
+      "acquisition_status": "not_acquired_for_this_proposal",
+      "training_eligible": false,
+      "requirements": [
+        "Verify the dataset license covers each included contribution and the intended use.",
+        "Screen for personal data, sensitive disclosures, and mental-health content before any acquisition or use.",
+        "Assess contributor consent, source provenance, and applicable privacy obligations."
+      ]
+    },
+    {
+      "id": "GOOGLE-FLEURS-ENGLISH",
+      "name": "Google FLEURS English transcription subset",
+      "publisher_or_rightsholder": "Google Research and dataset contributors",
+      "official_url": "https://huggingface.co/datasets/google/fleurs",
+      "license": "CC BY 4.0 as declared by the dataset card",
+      "evidence_status": "existing_bounded_candidate_pending_review",
+      "priority": "low_volume_asr_text_only",
+      "acquisition_status": "already_acquired_candidate_no_new_acquisition",
+      "training_eligible": false,
+      "requirements": [
+        "Keep to the previously screened English text-only subset and pinned revision.",
+        "Preserve attribution and review transcription provenance and privacy limits.",
+        "Do not acquire audio for the everyday-English objective."
+      ]
+    },
+    {
+      "id": "MOZILLA-COMMON-VOICE-TEXT",
+      "name": "Mozilla Common Voice contributed text",
+      "publisher_or_rightsholder": "Contributors and Mozilla",
+      "official_url": "https://github.com/common-voice/cv-dataset/blob/main/README.md",
+      "license": "Release-specific terms not established by this review",
+      "evidence_status": "exact_release_terms_and_consent_unverified",
+      "priority": "hold",
+      "acquisition_status": "not_acquired_for_this_proposal",
+      "training_eligible": false,
+      "requirements": [
+        "Review exact release terms and provenance of each source sentence.",
+        "Confirm contributor consent and whether text-only use is covered.",
+        "Exclude speaker metadata and audio unless separately reviewed and approved."
+      ]
+    },
+    {
+      "id": "ENGLISH-WIKIPEDIA",
+      "name": "English Wikipedia",
+      "publisher_or_rightsholder": "Wikipedia contributors",
+      "official_url": "https://en.wikipedia.org/wiki/Wikipedia:Copyrights",
+      "license": "CC BY-SA and GFDL terms apply",
+      "evidence_status": "share_alike_and_distribution_compatibility_unresolved",
+      "priority": "hold_for_qualified_legal_review",
+      "acquisition_status": "not_acquired_for_this_proposal",
+      "training_eligible": false,
+      "requirements": [
+        "Resolve attribution and share-alike implications for model training and distribution.",
+        "Do not acquire or count as eligible until qualified review resolves compatibility."
+      ]
+    },
+    {
+      "id": "OPENSTAX-PSYCHOLOGY-2E",
+      "name": "OpenStax Psychology 2e",
+      "publisher_or_rightsholder": "Rice University, OpenStax, and contributors",
+      "official_url": "https://openstax.org/books/psychology-2e/pages/preface",
+      "license": "CC BY-NC-SA 4.0",
+      "evidence_status": "official_preface_reviewed",
+      "priority": "excluded_from_commercial_core",
+      "acquisition_status": "not_acquired",
+      "training_eligible": false,
+      "requirements": [
+        "Do not use for commercial-core training absent separate written commercial permission."
+      ]
+    }
+  ]
+}

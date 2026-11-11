@@ -5,9 +5,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from ..configs import ModelConfig
-from ..model import PAMHACore
-from ..tokenizer import load_tokenizer
+from ..training.checkpoint import load_model_for_inference
 from .engine import (
 	GenerationEngine,
 	GenerationError,
@@ -64,21 +62,16 @@ def generate(
 	if repetition_penalty <= 0:
 		raise ValueError("repetition_penalty must be positive")
 	model_dir = Path(model_dir).resolve()
-	checkpoint = torch.load(model_dir / "checkpoint.pt", map_location="cpu", weights_only=True)
-	config = ModelConfig(**checkpoint["config"])
-	model = PAMHACore(config)
-	model.load_state_dict(checkpoint["model"])
-	tokenizer = load_tokenizer(model_dir)
+	device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+	model, tokenizer = load_model_for_inference(model_dir, device)
+	config = model.config
 	metadata = tokenizer.metadata()
-	if metadata["vocab_size"] != config.vocab_size:
-		raise ValueError("Tokenizer vocabulary does not match checkpoint model")
 	encoded = tokenizer.encode(prompt, add_bos=True, add_eos=False)
 	if len(encoded) > config.context_length:
 		raise ValueError(f"Prompt is {len(encoded)} tokens; model context limit is {config.context_length}")
 	if not encoded:
 		encoded = [metadata["bos_id"]]
-	device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-	model.to(device).eval()
+	model.eval()
 	tokens = torch.tensor([encoded], dtype=torch.long, device=device)
 	for _ in range(max_new_tokens):
 		logits, _ = model(tokens[:, -config.context_length:])

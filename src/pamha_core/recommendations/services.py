@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
 import re
 import uuid
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from ..integration import TenantPrincipal, authorize_tenant
 from .models import RecommendationFeedback
 from .storage import RecommendationRepository
-
 
 CONTENT_READ_SCOPE = "recommendations:content:read"
 CONTENT_WRITE_SCOPE = "recommendations:content:write"
@@ -40,6 +39,8 @@ DATA_PURPOSE_FEEDBACK = "pamha.recommendations.feedback"
 _CONTENT_FORMATS = frozenset({
 	"article", "video", "audio", "podcast", "infographic", "educational_guide",
 	"exercise", "downloadable_resource", "external_learning_resource",
+	"expert_discussion", "lived_experience_story", "coping_strategy",
+	"emotional_wellbeing_resource",
 })
 _CONTENT_CATEGORIES = frozenset({
 	"mental_health_education", "psychology_emotional_wellbeing", "anxiety_stress",
@@ -62,7 +63,11 @@ _REFERRAL_STATUSES = frozenset({
 	"requested", "destination_acknowledged", "appointment_confirmed",
 	"completed", "cancelled", "rejected",
 })
-_ALLOWED_TOOL_TYPES = {"journaling", "gratitude", "breathing", "habit_tracking"}
+_ALLOWED_TOOL_TYPES = {
+	"journaling", "gratitude", "breathing", "habit_tracking", "mindfulness",
+	"meditation", "guided_relaxation", "sleep_hygiene", "stress_management",
+	"self_reflection", "physical_wellness",
+}
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:-]{1,160}$")
 
 
@@ -77,7 +82,9 @@ class ProfessionalVerificationLookup(Protocol):
 
 
 class BookingProvider(Protocol):
-	def availability(self, tenant_id: str, professional_ref: str) -> tuple[dict[str, Any], ...]: ...
+	def availability(self, tenant_id: str, professional_ref: str) -> tuple[dict[str, Any], ...]:
+		"""Return slots with opaque slot_ref and timezone-aware starts_at fields."""
+		...
 	def request_booking(
 		self, tenant_id: str, professional_ref: str, subject_ref: str, slot_ref: str,
 	) -> dict[str, Any]: ...
@@ -95,7 +102,17 @@ class HumanHandoffProvider(Protocol):
 	def submit(self, tenant_id: str, escalation: dict[str, Any]) -> dict[str, Any]: ...
 
 class FacilitatorEligibilityLookup(Protocol):
-	def is_eligible(self, tenant_id: str, facilitator_ref: str) -> bool: ...
+	def is_eligible(
+		self, tenant_id: str, facilitator_ref: str, *, leadership_type: str,
+	) -> bool: ...
+
+
+class CommunitySafetyLookup(Protocol):
+	"""Trusted provider for current moderation/safeguarding reviews."""
+
+	def status_for(
+		self, tenant_id: str, group_ref: str, *, leadership_type: str,
+	) -> dict[str, Any] | None: ...
 
 
 def _authorize(principal: TenantPrincipal, tenant_id: str, scope: str) -> None:
@@ -1013,12 +1030,14 @@ class ProfessionalHelpService:
 		items = self.repository.list(tenant_id, "professional", limit=limit)
 		results = []
 		for item in items:
-			status = self._current_verification(tenant_id, item)
+			verification = self._verification_details(tenant_id, item)
+			status = verification["status"]
 			if status != "verified" or item["directory_status"] != "active":
 				continue
+			verified_specialisations = verification["verified_specialisations"]
 			if category is not None and item["category"] != category:
 				continue
-			if specialisation is not None and specialisation not in item["specialisations"]:
+			if specialisation is not None and specialisation not in verified_specialisations:
 				continue
 			if language is not None and language.casefold() not in {x.casefold() for x in item["languages"]}:
 				continue
@@ -1027,6 +1046,9 @@ class ProfessionalHelpService:
 			if service_mode is not None and service_mode not in item["service_modes"]:
 				continue
 			item["current_verification_status"] = status
+			item["verified_qualifications"] = verification["verified_qualifications"]
+			item["verified_specialisations"] = verified_specialisations
+			item["verified_registration"] = verification["registration"]
 			results.append(item)
 		return tuple(results)
 
@@ -1060,8 +1082,13 @@ class ProfessionalHelpService:
 			principal, tenant_id, language=language, geography=geography,
 			service_mode=service_mode, limit=500,
 		):
+			availability = self.current_availability(
+				principal, tenant_id, professional["professional_ref"],
+			)
+			if not availability["available"]:
+				continue
 			factors = []
-			if not needs or set(needs).intersection(professional["specialisations"]):
+			if not needs or set(needs).intersection(professional["verified_specialisations"]):
 				if needs:
 					factors.append("user_stated_specialisation")
 				if language:
@@ -1070,11 +1097,14 @@ class ProfessionalHelpService:
 					factors.append("location_preference")
 				if service_mode:
 					factors.append("consultation_format_preference")
+				factors.append("current_availability")
 				matches.append({
 					"professional_ref": professional["professional_ref"],
 					"display_name": professional["display_name"],
 					"matching_factors": factors,
 					"verification_status": "verified",
+					"availability_checked_at": availability["checked_at"],
+					"available_slot_count": availability["future_slot_count"],
 					"choice_note": "This is a preference-based discovery result, not a clinical-fit determination.",
 				})
 				if len(matches) >= limit:
@@ -1229,6 +1259,30 @@ class ProfessionalHelpService:
 			tenant_id, _record_id(professional_ref, "professional_ref"),
 		)
 
+	def current_availability(
+		self, principal: TenantPrincipal, tenant_id: str, professional_ref: str,
+	) -> dict[str, Any]:
+		slots = self.booking_availability(principal, tenant_id, professional_ref)
+		if not isinstance(slots, (tuple, list)):
+			raise RuntimeError("Booking provider returned invalid availability")
+		now = datetime.now(timezone.utc)
+		future_slots = []
+		for slot in slots:
+			if not isinstance(slot, dict):
+				continue
+			try:
+				_record_id(slot.get("slot_ref"), "slot_ref")
+				starts_at = _parse_aware_datetime(slot.get("starts_at"), "starts_at")
+			except (TypeError, ValueError):
+				continue
+			if starts_at > now:
+				future_slots.append(slot)
+		return {
+			"available": bool(future_slots),
+			"checked_at": now.isoformat(),
+			"future_slot_count": len(future_slots),
+		}
+
 	def cancel_booking(
 		self, principal: TenantPrincipal, tenant_id: str, booking_ref: str,
 	) -> dict[str, Any]:
@@ -1280,29 +1334,72 @@ class ProfessionalHelpService:
 			"message": "A human response is not guaranteed unless the provider confirms acknowledgement.",
 		}
 
-	def _current_verification(self, tenant_id: str, professional: dict[str, Any]) -> str:
+	def _verification_details(self, tenant_id: str, professional: dict[str, Any]) -> dict[str, Any]:
 		if self.verification_lookup is None:
-			return "pending_verification"
-		result = self.verification_lookup.status_for(
-			tenant_id, professional["professional_ref"], professional["jurisdiction"],
-		)
+			return {"status": "pending_verification"}
+		try:
+			result = self.verification_lookup.status_for(
+				tenant_id, professional["professional_ref"], professional["jurisdiction"],
+			)
+		except Exception:
+			return {"status": "pending_verification"}
 		if not isinstance(result, dict) or result.get("status") not in _PROFESSIONAL_STATUSES:
-			return "pending_verification"
+			return {"status": "pending_verification"}
 		status = result["status"]
 		if status == "licence_expired":
-			return "expired"
+			return {"status": "expired"}
 		if status == "verified":
 			if result.get("verification_source") not in {"pamha_verify", "authorized_external_verifier"}:
-				return "pending_verification"
+				return {"status": "pending_verification"}
 			try:
 				checked = _parse_aware_datetime(result["checked_at"], "checked_at")
 				expires = _parse_aware_datetime(result["expires_at"], "expires_at")
 			except (KeyError, TypeError, ValueError):
-				return "pending_verification"
+				return {"status": "pending_verification"}
 			now = datetime.now(timezone.utc)
 			if expires <= now or checked > now:
-				return "expired"
-		return status
+				return {"status": "expired"}
+			qualifications = result.get("verified_qualifications")
+			specialisations = result.get("verified_specialisations")
+			registration_required = result.get("registration_required")
+			if (
+				not isinstance(qualifications, list) or not qualifications
+				or any(not isinstance(item, str) or not item.strip() for item in qualifications)
+				or not isinstance(specialisations, list)
+				or any(not isinstance(item, str) or not item.strip() for item in specialisations)
+				or not isinstance(registration_required, bool)
+			):
+				return {"status": "pending_verification"}
+			registration = {
+				"required": registration_required,
+				"status": "not_required",
+				"authority": None,
+				"reference": None,
+			}
+			if registration_required and (
+				result.get("registration_status") != "verified"
+				or not isinstance(result.get("registration_authority"), str)
+				or not result["registration_authority"].strip()
+				or not isinstance(result.get("registration_ref"), str)
+				or not result["registration_ref"].strip()
+			):
+				return {"status": "pending_verification"}
+			if registration_required:
+				registration.update({
+					"status": "verified",
+					"authority": result["registration_authority"].strip(),
+					"reference": result["registration_ref"].strip(),
+				})
+			return {
+				"status": "verified",
+				"verified_qualifications": tuple(dict.fromkeys(item.strip() for item in qualifications)),
+				"verified_specialisations": tuple(dict.fromkeys(item.strip() for item in specialisations)),
+				"registration": registration,
+			}
+		return {"status": status}
+
+	def _current_verification(self, tenant_id: str, professional: dict[str, Any]) -> str:
+		return self._verification_details(tenant_id, professional)["status"]
 
 	def _create_private(
 		self, principal: TenantPrincipal, tenant_id: str, record_type: str,
@@ -1319,10 +1416,12 @@ class SupportGroupsService:
 	def __init__(
 		self, repository: RecommendationRepository, consent_verifier: ConsentVerifier,
 		facilitator_eligibility: FacilitatorEligibilityLookup | None = None,
+		community_safety: CommunitySafetyLookup | None = None,
 	):
 		self.repository = repository
 		self.consent_verifier = consent_verifier
 		self.facilitator_eligibility = facilitator_eligibility
+		self.community_safety = community_safety
 
 	def create_group(
 		self, principal: TenantPrincipal, tenant_id: str, record: dict[str, Any],
@@ -1332,6 +1431,7 @@ class SupportGroupsService:
 			"group_id", "name", "description", "topic", "category", "format", "language",
 			"geographic_coverage", "minimum_age", "maximum_age", "membership_requirements",
 			"moderation_status", "availability_status", "accessibility", "safeguarding",
+			"leadership_type",
 		}
 		data = _object(record, required | {"facilitator_ref", "capacity", "community_rules"},
 			required, "support group")
@@ -1342,6 +1442,8 @@ class SupportGroupsService:
 			raise ValueError("Unsupported support-group category")
 		if data["format"] not in {"online", "in_person", "hybrid"}:
 			raise ValueError("Unsupported group format")
+		if data["leadership_type"] not in {"peer_led", "professionally_supervised"}:
+			raise ValueError("leadership_type must be peer_led or professionally_supervised")
 		minimum = _bounded_int(data["minimum_age"], "minimum_age", 0, 120)
 		maximum = _bounded_int(data["maximum_age"], "maximum_age", minimum, 120)
 		data["minimum_age"], data["maximum_age"] = minimum, maximum
@@ -1381,16 +1483,25 @@ class SupportGroupsService:
 			raise ValueError("Unsupported group format")
 		needle = query.casefold().strip()
 		records = self.repository.list(tenant_id, "support_group", limit=limit)
-		return tuple(item for item in records if
-			item.get("status") == "active" and item["availability_status"] == "available"
-			and item["moderation_status"] == "moderated"
-			and (age is None or item["minimum_age"] <= age <= item["maximum_age"])
-			and (topic is None or topic.casefold() in item["topic"].casefold())
-			and (language is None or item["language"].casefold() == language.casefold())
-			and (group_format is None or item["format"] == group_format)
-			and (geography is None or not item["geographic_coverage"] or geography in item["geographic_coverage"])
-			and (not needle or needle in " ".join((item["name"], item["description"], item["topic"])).casefold())
-		)
+		results = []
+		for item in records:
+			if (
+				item.get("status") != "active" or item["availability_status"] != "available"
+				or item["moderation_status"] != "moderated"
+				or (age is not None and not item["minimum_age"] <= age <= item["maximum_age"])
+				or (topic is not None and topic.casefold() not in item["topic"].casefold())
+				or (language is not None and item["language"].casefold() != language.casefold())
+				or (group_format is not None and item["format"] != group_format)
+				or (geography is not None and geography not in item["geographic_coverage"])
+				or (needle and needle not in " ".join((item["name"], item["description"], item["topic"])).casefold())
+			):
+				continue
+			assessment = self._current_community_safety(tenant_id, item)
+			if assessment is None or not self._facilitator_is_eligible(tenant_id, item):
+				continue
+			item["community_safety_assessment"] = assessment
+			results.append(item)
+		return tuple(results)
 
 	def get_group(
 		self, principal: TenantPrincipal, tenant_id: str, group_id: str, *, age: int | None = None,
@@ -1399,10 +1510,19 @@ class SupportGroupsService:
 		group = self.repository.get(tenant_id, "support_group", _record_id(group_id, "group_id"))
 		if group is None:
 			raise ValueError("Support group not found")
+		if (
+			group.get("status") != "active" or group.get("availability_status") != "available"
+			or group.get("moderation_status") != "moderated"
+		):
+			raise ValueError("Support group not found")
+		assessment = self._current_community_safety(tenant_id, group)
+		if assessment is None or not self._facilitator_is_eligible(tenant_id, group):
+			raise ValueError("Support group safety assessment is unavailable")
 		if age is None:
 			raise ValueError("age is required to retrieve age-restricted group details")
 		if not group["minimum_age"] <= _bounded_int(age, "age", 0, 120) <= group["maximum_age"]:
 			raise PermissionError("User does not meet the group's age eligibility")
+		group["community_safety_assessment"] = assessment
 		return group
 
 	def set_group_status(
@@ -1420,11 +1540,10 @@ class SupportGroupsService:
 			or not group.get("safeguarding")
 		):
 			raise ValueError("Active groups require moderation, facilitator, and safeguarding metadata")
-		if status == "active":
-			if self.facilitator_eligibility is None or not self.facilitator_eligibility.is_eligible(
-				tenant_id, group["facilitator_ref"],
-			):
-				raise PermissionError("Facilitator eligibility must be confirmed by an authorized verifier")
+		if status == "active" and self._current_community_safety(tenant_id, group) is None:
+			raise PermissionError("A current approved community safety assessment is required")
+		if status == "active" and not self._facilitator_is_eligible(tenant_id, group):
+			raise PermissionError("Facilitator eligibility must be confirmed for this leadership type")
 		for field in ("record_version", "created_at", "updated_at", "expires_at"):
 			group.pop(field, None)
 		group["status"] = status
@@ -1432,6 +1551,49 @@ class SupportGroupsService:
 			tenant_id, "support_group", group_id, group,
 			expected_version=expected_version, actor_ref=principal.subject, retain_history=True,
 		)
+
+	def _current_community_safety(
+		self, tenant_id: str, group: dict[str, Any],
+	) -> dict[str, Any] | None:
+		if self.community_safety is None:
+			return None
+		try:
+			assessment = self.community_safety.status_for(
+				tenant_id, group["group_id"], leadership_type=group["leadership_type"],
+			)
+		except Exception as error:
+			raise RuntimeError("Community safety assessment is unavailable") from error
+		if not isinstance(assessment, dict) or assessment.get("status") != "approved":
+			return None
+		try:
+			decision_ref = _record_id(assessment.get("decision_ref"), "decision_ref")
+			moderation_policy_ref = _record_id(
+				assessment.get("moderation_policy_ref"), "moderation_policy_ref",
+			)
+			checked_at = _parse_aware_datetime(assessment.get("checked_at"), "checked_at")
+			expires_at = _parse_aware_datetime(assessment.get("expires_at"), "expires_at")
+		except (TypeError, ValueError):
+			return None
+		now = datetime.now(timezone.utc)
+		if checked_at > now or expires_at <= now:
+			return None
+		return {
+			"status": "approved", "decision_ref": decision_ref,
+			"moderation_policy_ref": moderation_policy_ref,
+			"checked_at": checked_at.isoformat(), "expires_at": expires_at.isoformat(),
+			"leadership_type": group["leadership_type"],
+		}
+
+	def _facilitator_is_eligible(self, tenant_id: str, group: dict[str, Any]) -> bool:
+		if self.facilitator_eligibility is None:
+			return False
+		try:
+			return self.facilitator_eligibility.is_eligible(
+				tenant_id, group["facilitator_ref"],
+				leadership_type=group["leadership_type"],
+			) is True
+		except Exception as error:
+			raise RuntimeError("Facilitator eligibility is unavailable") from error
 
 	def request_membership(
 		self, principal: TenantPrincipal, tenant_id: str, subject_ref: str,

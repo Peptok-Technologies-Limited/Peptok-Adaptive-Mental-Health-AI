@@ -3,6 +3,12 @@
 **Status:** Architecture proposal based on the repository state inspected on 2026-11-09.
 **Scope:** Audit and specification only. This document does not implement a registry, serving API, or production runtime.
 
+**Model configuration update:** The current default profile is 24 layers,
+1,280-wide with 20 heads, FFN width 5,120, context 512 and configured
+vocabulary 21,255 (exactly 500,000,000 trainable parameters). The training
+path enforces the 500M minimum after tokenizer vocabulary handoff. The
+historical findings below about model dimensions predate this change.
+
 ## Executive summary
 
 The repository is not starting from zero: it contains a compact decoder-only Transformer, two tokenizer implementations, a governed corpus-preparation pipeline, a resumable training checkpoint, and a single-request local text-generation function. These are useful research/runtime building blocks, but they do not constitute an independent model-serving service.
@@ -21,7 +27,7 @@ Inspected the model, configuration, tokenizer, corpus verification, training, ch
 | --- | --- |
 | Model | `src/pamha_core/model/transformer.py` implements `PAMHACore`, a decoder-only causal Transformer with learned position embeddings, causal scaled-dot-product attention, residual blocks, and a tied input/output token embedding. |
 | Configuration | `ModelConfig` validates positive dimensions, head divisibility, and dropout range. There are two competing modules named `pamha_core.configs`: `src/pamha_core/configs.py` and `src/pamha_core/configs/__init__.py`. Python imports the package directory; its `TrainingConfig` uses legacy `amp` and lacks `precision`, unlike the sibling module. |
-| Default model/training settings | `configs/default.json` requests vocabulary 8,000, context 256, width 384, six layers, six heads, dropout 0.1, 1,000 training steps, batch size 16, and `precision: "fp32"`. Training replaces the configured vocabulary size with the prepared tokenizer's actual vocabulary. These settings are configuration, not evidence of a trained model's quality or suitability. |
+| Default model/training settings | `configs/default.json` requests vocabulary 21,255, context 512, width 1,280, 24 layers, 20 heads, FFN width 5,120, dropout 0.1, 1,000 training steps, batch size 16, and `precision: "fp32"`; the exact count is 500,000,000 trainable parameters. Training replaces the configured vocabulary with the prepared tokenizer's actual vocabulary and rejects a resulting model below 500M. These settings are configuration, not evidence of a trained model's quality or suitability. |
 | Tokenizers | `src/pamha_core/tokenizer/tokenizer.py` supports byte and SentencePiece tokenizers. Corpus preparation requires SentencePiece and trains it from the training split only. Metadata records tokenizer type, vocabulary and special-token IDs; prepared-dataset verification checks the tokenizer corpus digest against the train split. |
 | Dataset provenance | The prepared dataset manifest schema is version 2 (`configs/prepared-dataset.schema.json`). Training calls `verify_prepared_dataset`, checks the validation split setting, and records dataset and tokenizer identities in the run/checkpoint metadata. Dataset manifest hashes provide integrity checks, not signed provenance against an editor able to rewrite files and recompute hashes. |
 | Training | `train.py` calls `TrainingConfig.from_json` and `pamha_core.training.train`. The trainer seeds Python/PyTorch, selects CUDA when available unless `--cpu` is set, uses AdamW and supports configured fp32/fp16/bf16 precision. The default configuration import mismatch currently prevents loading the checked-in config. |
@@ -156,13 +162,15 @@ Example shape (illustrative only; it is not an approved or registered model):
   "architecture_id": "pamha_core.decoder_transformer",
   "architecture_version": 1,
   "architecture_config": {
-    "vocab_size": 8000,
-    "context_length": 256,
-    "width": 384,
-    "layers": 6,
-    "heads": 6,
+    "vocab_size": 21255,
+    "context_length": 512,
+    "width": 1280,
+    "layers": 24,
+    "heads": 20,
+    "feed_forward_dim": 5120,
     "dropout": 0.1
   },
+  "parameter_count": 500000000,
   "checkpoint": {
     "format": "pytorch-state-dict",
     "format_version": 1,
@@ -173,14 +181,14 @@ Example shape (illustrative only; it is not an approved or registered model):
     "tokenizer_id": "pamha-core-tokenizer",
     "version": "dataset-bound-version",
     "type": "sentencepiece",
-    "vocabulary_size": 8000,
+    "vocabulary_size": 21255,
     "special_tokens": {"pad_id": 0, "bos_id": 1, "eos_id": 2, "unk_id": 3},
     "files": [
       {"name": "tokenizer.model", "sha256": "<64 lowercase hexadecimal characters>"},
       {"name": "tokenizer.json", "sha256": "<64 lowercase hexadecimal characters>"}
     ]
   },
-  "context_length": 256,
+  "context_length": 512,
   "execution": {"devices": ["cpu"], "precisions": ["fp32"]},
   "provenance": {
     "training_run_id": "<opaque run identifier>",

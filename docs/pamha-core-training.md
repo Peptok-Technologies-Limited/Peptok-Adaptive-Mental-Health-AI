@@ -56,13 +56,26 @@ python train.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --
 ```
 
 Omit `--tokenizer-dir` only to use the tokenizer bundled in the prepared corpus.
-The model vocabulary size is set to the loaded tokenizer's vocabulary, and a
-separately trained tokenizer must match the verified corpus identity and train
-split checksum. CUDA mixed precision is explicit: `fp16`/`bf16` require CUDA,
-and bf16 additionally requires device support. CPU training uses fp32. Lower
-batch size, context length, or model width for limited memory; gradient
-accumulation increases effective batch size without requiring the full batch
-in memory at once.
+The model vocabulary size is set to the loaded tokenizer's vocabulary, then
+the default training configuration enforces at least 500,000,000 trainable
+parameters before constructing the model. The constructed trainable parameter
+count is also checked against the validated configuration before optimization.
+A tokenizer whose actual vocabulary
+would put the count below the floor is rejected explicitly. A separately
+trained tokenizer must match the verified corpus identity and train split
+checksum. When the bundled tokenizer is used, training copies its files
+and the exact prepared-dataset manifest into the run output; tokenizer
+validation checks those copies against the dataset's recorded checksums.
+Separately trained tokenizers continue to require their own verified
+`artifact.json`. The unseen evaluator records the separate artifact hash as
+`null` for a prepared-dataset tokenizer; its tokenizer files remain bound to
+the prepared manifest. CUDA mixed precision is explicit: `fp16`/`bf16` require CUDA,
+and bf16 additionally requires device support. CPU training uses fp32. For
+limited memory, lower microbatch size and compensate with gradient
+accumulation; use supported mixed precision where validated. Do not reduce the
+model below 500M to fit hardware. If the required dimensions do not fit,
+defer training until suitable hardware or a separately tested
+activation-checkpointing/distributed implementation is available.
 
 ## Monitoring and outputs
 
@@ -70,17 +83,66 @@ The output directory must be empty for a new run. An existing run is never
 silently overwritten. Outputs include:
 
 - `run_manifest.json`: resolved model/training config, source dataset version
-  and identity, tokenizer metadata, eligible-window counts, and explicit
+  and identity, configured and constructed trainable parameter counts,
+  tokenizer metadata, eligible-window counts, source revision/dirty-state
+  provenance, software and host/device/kernel details, planned and consumed
+  token budgets, preparation/input document and window throughput, latest
+  checkpoint measurements, recovery history, and explicit
   `test_split_used: false`.
 - `training_history.jsonl`: structured training and validation events with
   losses, validation perplexity, learning rate, gradient norm, tokens processed,
-  elapsed duration, and peak CUDA memory when available.
+  elapsed duration, tokens per second, peak process RSS, and peak
+  allocated/reserved CUDA memory when available. Validation events expose the
+  actual validation steps for cadence measurement. Non-finite loss, gradient,
+  or gradient norm stops training with an explicit error.
 - `validation_report.json`: latest validation result and whether it is the
   final optimizer step; validation perplexity is `exp(validation_loss)`.
-- `checkpoint.pt`: atomically replaced resume checkpoint containing model,
-  optimizer, scaler, global RNG state, step, and cumulative token/time counters.
-- `checkpoint_history.jsonl`: each checkpoint step and path.
+- `checkpoint.pt`: atomically replaced latest resume checkpoint. Format v2
+  stores model/config, optimizer, learning-rate scheduler, precision scaler,
+  step, epoch, tokens, RNG state, tokenizer identity and file hashes, dataset
+  version, full training configuration, run identity, and software versions.
+- `checkpoint.pt.sha256`: SHA-256 integrity sidecar verified before a v2
+  checkpoint is loaded. It detects corruption but is not a digital signature;
+  obtain checkpoints from a trusted source.
+- `checkpoint_index.json`: role references for latest, best validation,
+  periodic, and final checkpoints. The final role points at latest rather than
+  making another full-size copy. Periodic and best snapshots use same-volume
+  hard links where available, with a copy fallback.
+- `periodic/checkpoint-step-*.pt`: interval snapshots, each with a matching
+  checksum sidecar.
+- `checkpoint-best.pt`: best observed validation-loss snapshot and checksum.
+- `checkpoint_history.jsonl`: each latest-checkpoint step and path, save
+  duration, file size, and available memory measurements.
+- `recovery_history.jsonl`: durable run-start/resume events, including the
+  checkpoint step and consumed-token count at the start of each attempt.
 - Copies of the verified dataset manifest and tokenizer assets used.
+
+The inference loader reconstructs the model from the recorded architecture,
+verifies the checkpoint checksum, tokenizer vocabulary/special-token IDs, and
+the saved tokenizer asset hashes before returning the model and tokenizer. It
+can load `"latest"`, `"best"`, `"final"`, or a selected `"periodic"` step:
+
+```python
+from pathlib import Path
+from pamha_core.training import load_model_for_inference
+
+model, tokenizer = load_model_for_inference(
+    Path("checkpoints/pamha-core-run"),
+    device="cpu",
+    checkpoint_role="best",
+)
+```
+
+Legacy format-v1 checkpoints remain readable with PyTorch's restricted
+weights-only loader, but do not have v2 sidecar integrity verification or the
+complete scheduler/provenance metadata.
+
+These run records are instrumentation, not hardware qualification. No target
+GPU benchmark has established end-to-end input throughput, validation cadence,
+checkpoint storage performance, or capacity/cost for the approved 500M
+configuration. Do not start production training until an eligible corpus and
+approved isolated target environment are available and those measurements have
+been recorded.
 
 Validation uses reproducibly sampled windows from the validation partition and
 does not update gradients. It runs initially and at `validation_every` steps
@@ -88,12 +150,15 @@ does not update gradients. It runs initially and at `validation_every` steps
 reserved for a separately invoked final evaluation and is not included in the
 training run.
 
-Resume requires the original run manifest, checkpoint, and exact matching
-configuration/dataset/tokenizer identity. Optimizer, precision scaler, RNG,
-token count, and elapsed-time state are restored; changing the run identity is
-rejected rather than silently starting over. CUDA kernels may still have
-device/backend-specific nondeterminism, so seed control is not a guarantee of
-bitwise equivalence across hardware and software versions.
+Resume requires the original run manifest, valid checkpoint checksum, and
+exact matching configuration/dataset/tokenizer identity. Optimizer, scheduler,
+precision scaler, RNG, token count, epoch, best validation loss, and elapsed
+time are restored; changing the run identity or scheduler configuration is
+rejected rather than silently starting over. Checkpoints can move between
+compatible CPU/CUDA environments, subject to PyTorch/model-format compatibility
+and available memory. CUDA kernels may still have device/backend-specific
+nondeterminism, so seed control is not a guarantee of bitwise equivalence
+across hardware and software versions.
 
 ## Interpretation and limitations
 

@@ -4,7 +4,7 @@ import hashlib
 import re
 import unicodedata
 from collections import defaultdict
-from typing import Iterable
+from collections.abc import Iterable
 
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
 _PHONE = re.compile(r"(?<!\w)(?:\+?\d[\d ()-]{7,}\d)(?!\w)")
@@ -88,6 +88,91 @@ def identify_language(text: str, seed: int) -> str:
 		return detect(text)
 	except Exception as exc:
 		raise ValueError(f"language identification inconclusive: {exc}") from exc
+
+
+def identify_language_profile(
+	text: str,
+	seed: int = 1729,
+	*,
+	minimum_confidence: float = 0.85,
+	mixed_sample_characters: int = 1200,
+) -> dict[str, object]:
+	"""Classify a document conservatively and flag confident within-document language changes."""
+	if not 0 < minimum_confidence <= 1:
+		raise ValueError("minimum_confidence must be in (0, 1]")
+	if mixed_sample_characters < 100:
+		raise ValueError("mixed_sample_characters must be at least 100")
+	if len(text.strip()) < 80:
+		return {
+			"status": "uncertain",
+			"language": None,
+			"confidence": None,
+			"sample_languages": [],
+			"reason": "text_too_short_for_reliable_language_identification",
+		}
+	try:
+		from langdetect import DetectorFactory, detect_langs
+	except ImportError as exc:
+		raise RuntimeError("Install pamha-core[corpus] for language identification") from exc
+	from langdetect.lang_detect_exception import LangDetectException
+
+	DetectorFactory.seed = seed
+	normalized = " ".join(text.split())
+	samples = [normalized]
+	if len(normalized) > mixed_sample_characters * 2:
+		midpoint = len(normalized) // 2
+		starts = (
+			0,
+			max(0, midpoint - mixed_sample_characters // 2),
+			max(0, len(normalized) - mixed_sample_characters),
+		)
+		samples = [
+			normalized[start:start + mixed_sample_characters]
+			for start in dict.fromkeys(starts)
+		]
+
+	sample_results: list[tuple[str | None, float]] = []
+	for sample in samples:
+		try:
+			ranked = detect_langs(sample)
+		except LangDetectException:
+			sample_results.append((None, 0.0))
+			continue
+		if not ranked:
+			sample_results.append((None, 0.0))
+			continue
+		language = ranked[0].lang
+		confidence = float(ranked[0].prob)
+		sample_results.append((
+			language if confidence >= minimum_confidence else None,
+			confidence,
+		))
+
+	confident_languages = [language for language, _ in sample_results if language]
+	if len(set(confident_languages)) > 1:
+		return {
+			"status": "mixed",
+			"language": None,
+			"confidence": min(
+				confidence for language, confidence in sample_results if language),
+			"sample_languages": confident_languages,
+			"reason": "confident_samples_disagree",
+		}
+	if len(confident_languages) != len(sample_results) or not confident_languages:
+		return {
+			"status": "uncertain",
+			"language": None,
+			"confidence": max((confidence for _, confidence in sample_results), default=None),
+			"sample_languages": confident_languages,
+			"reason": "language_detector_confidence_below_threshold",
+		}
+	return {
+		"status": "identified",
+		"language": confident_languages[0],
+		"confidence": min(confidence for _, confidence in sample_results),
+		"sample_languages": confident_languages,
+		"reason": None,
+	}
 
 
 def document_digest(text: str) -> str:

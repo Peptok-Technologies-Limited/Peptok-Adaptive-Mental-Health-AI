@@ -1,6 +1,7 @@
 {
   "architecture": "pamha_core.decoder_transformer",
   "estimated_fp32_adamw_parameter_and_optimizer_bytes": 22978560,
+  "historical_note": "Generated for the pre-500M profile; not the current model-small.json configuration.",
   "initialization": "normal_random_weights_zero_biases_randomized_norm_scales",
   "input_output_embeddings_tied": true,
   "model_config": {

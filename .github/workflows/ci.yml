@@ -16,6 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -45,8 +47,11 @@ jobs:
           pytest
           tests/test_model_registry.py
           tests/test_tokenizer.py
+          tests/test_training_data.py
+          tests/test_training_tokenizer_handoff.py
           tests/test_checkpoint.py
           tests/test_model_evaluation.py
+          tests/test_unseen_evaluation.py
           tests/test_inference_generate.py
           tests/test_inference_api.py
           tests/test_inference_evaluation.py
@@ -71,6 +76,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip

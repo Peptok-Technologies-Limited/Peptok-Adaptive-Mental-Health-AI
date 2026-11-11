@@ -29,11 +29,22 @@ _TOOL_TYPES = {
 	"gratitude": ("gratitude_exercise", "subcat_gratitude_exercise", {"gratitude"}),
 	"breathing": ("breathing_exercise", "subcat_breathing_exercise", {"breathing"}),
 	"habit_tracking": ("habit_tracking", "subcat_habit_tracking", {"habit", "habits", "habit_tracking"}),
+	"mindfulness": ("mindfulness_exercise", "subcat_mindfulness_exercise", {"mindfulness", "meditation"}),
+	"meditation": ("mindfulness_exercise", "subcat_mindfulness_exercise", {"meditation", "mindfulness"}),
+	"guided_relaxation": ("relaxation_routine", "subcat_relaxation_routine", {"relaxation", "guided_relaxation"}),
+	"sleep_hygiene": ("sleep_routine", "subcat_sleep_routine", {"sleep", "sleep_hygiene", "routine"}),
+	"stress_management": ("stress_management", "subcat_stress_management", {"stress", "stress_management", "coping"}),
+	"self_reflection": ("self_reflection", "subcat_self_reflection", {"reflection", "self_reflection"}),
+	"physical_wellness": ("physical_wellness_activity", "subcat_physical_wellness_activity", {"physical_wellness", "movement", "activity"}),
 }
 _FORMAT_TYPES = {
 	"video": ("content_audio_visual", "wellbeing_video", "subcat_wellbeing_video"),
 	"audio": ("content_audio_visual", "wellbeing_audio", "subcat_wellbeing_audio"),
 	"podcast": ("content_audio_visual", "wellbeing_audio", "subcat_wellbeing_audio"),
+	"expert_discussion": ("content_education", "expert_resource", "subcat_expert_resource"),
+	"lived_experience_story": ("content_motivation", "motivational_resource", "subcat_motivational_resource"),
+	"coping_strategy": ("content_education", "psychoeducation_resource", "subcat_psychoeducation_resource"),
+	"emotional_wellbeing_resource": ("content_education", "psychoeducation_resource", "subcat_psychoeducation_resource"),
 }
 _FORMAT_TYPES_DEFAULT = ("content_education", "educational_article", "subcat_educational_article")
 
@@ -162,7 +173,10 @@ class CandidateGenerator:
 			if language and item["language"].casefold() != language.casefold():
 				continue
 			geographies = frozenset(item.get("geographic_relevance", ()))
-			if geography and geographies and geography not in geographies:
+			if geographies and (
+				geography is None
+				or geography.casefold() not in {value.casefold() for value in geographies}
+			):
 				continue
 			category_id, type_id, subcategory_id = _FORMAT_TYPES.get(
 				item["format"], _FORMAT_TYPES_DEFAULT,
@@ -214,19 +228,21 @@ class CandidateGenerator:
 	) -> tuple[Candidate, ...]:
 		needs = context.values_for("need", frozenset({"direct_report"}))
 		age_group = self._age_group(context.age())
+		geography = self._first(context.values("geography"))
 		if not needs and "REC-003" not in context.values("focus_pillar"):
 			return ()
-		if age_group is None:
+		if age_group is None or geography is None:
 			return ()
 		matches = self.professionals.match(
 			principal, principal.tenant_id, needs=needs,
 			consent_ref=context.consent_ref, subject_ref=context.subject_ref,
 			language=self._first(context.values("language")),
-			geography=self._first(context.values("geography")), limit=100,
+			geography=geography,
+			service_mode=self._first(context.values("format")), limit=100,
 		)
 		professionals = self.professionals.search_professionals(
 			principal, principal.tenant_id, language=self._first(context.values("language")),
-			geography=self._first(context.values("geography")), limit=500,
+			geography=geography, limit=500,
 		)
 		by_ref = {item["professional_ref"]: item for item in professionals}
 		result = []
@@ -244,13 +260,18 @@ class CandidateGenerator:
 				pillar_id="REC-003", category_id=type_record["category_id"], type_id=type_id,
 				subcategory_id=subcategory_id, title=record["display_name"],
 				description="Preference-based professional discovery; this is not a clinical-fit determination.",
-				resource_ref=record["professional_ref"], tags=tuple(record["specialisations"]),
+				resource_ref=record["professional_ref"], tags=tuple(record["verified_specialisations"]),
 				source_ref=record["professional_ref"], language=self._first(record["languages"]),
 				geographies=frozenset({record["jurisdiction"]}),
 				age_groups=frozenset(), formats=frozenset(record["service_modes"]), provenance={
 					"verification_status": "verified",
 					"verification_checked_at": record.get("verification_checked_at"),
 					"verification_source": record.get("verification_source"),
+					"verified_qualifications": list(record["verified_qualifications"]),
+					"verified_specialisations": list(record["verified_specialisations"]),
+					"registration": record["verified_registration"],
+					"availability_checked_at": match["availability_checked_at"],
+					"available_slot_count": match["available_slot_count"],
 					"matching_factors": list(match["matching_factors"]),
 				},
 			))
@@ -262,18 +283,22 @@ class CandidateGenerator:
 		age = context.age()
 		if age is None:
 			return (), "age_unknown_groups_withheld"
+		geography = self._first(context.values("geography"))
 		focus = "REC-004" in context.values("focus_pillar")
 		if not context.values("need") and not focus:
 			return (), None
 		items = self.groups.search(
 			principal, principal.tenant_id, age=age,
 			language=self._first(context.values("language")),
-			geography=self._first(context.values("geography")), limit=500,
+			geography=geography, limit=500,
 		)
 		result = []
 		for item in items:
+			if geography is None and item["geographic_coverage"]:
+				continue
 			group_category = item["category"]
 			category_id, type_id, subcategory_id = self._group_taxonomy(item)
+			safety_assessment = item["community_safety_assessment"]
 			result.append(self._candidate(
 				pillar_id="REC-004", category_id=category_id, type_id=type_id,
 				subcategory_id=subcategory_id, title=item["name"],
@@ -285,7 +310,9 @@ class CandidateGenerator:
 				formats=frozenset({item["format"]}),
 				provenance={
 					"group_ref": item["group_id"], "moderation_status": item["moderation_status"],
+					"leadership_type": item["leadership_type"],
 					"facilitator_ref": item.get("facilitator_ref"),
+					"community_safety_assessment": safety_assessment,
 				},
 			))
 		return tuple(result), None
@@ -365,6 +392,6 @@ class CandidateGenerator:
 
 	@staticmethod
 	def _group_taxonomy(item: dict[str, Any]) -> tuple[str, str, str]:
-		if item["format"] == "online":
-			return "groups_discovery", "online_support_group", "subcat_online_support_group"
-		return "groups_discovery", "local_support_group", "subcat_local_support_group"
+		if item["leadership_type"] == "peer_led":
+			return "groups_peer_community", "peer_community", "subcat_peer_community"
+		return "groups_facilitated", "facilitated_support_group", "subcat_facilitated_support_group"

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "language": "English",
+  "access_filter": "open access[filter]",
+  "license_policy": [
+    "CC0",
+    "CC BY"
+  ],
+  "topics": [
+    {
+      "id": "clinical-psychology",
+      "terms": ["clinical psychology", "psychological assessment"]
+    },
+    {
+      "id": "psychiatry",
+      "terms": ["psychiatry", "psychiatric disorder"]
+    },
+    {
+      "id": "depression",
+      "terms": ["depression", "depressive disorder"]
+    },
+    {
+      "id": "anxiety-disorders",
+      "terms": ["anxiety disorder", "generalized anxiety", "panic disorder"]
+    },
+    {
+      "id": "trauma-ptsd",
+      "terms": ["post-traumatic stress disorder", "psychological trauma", "PTSD"]
+    },
+    {
+      "id": "cognitive-behavioural-therapy",
+      "terms": ["cognitive behavioral therapy", "cognitive behavioural therapy"]
+    },
+    {
+      "id": "emotional-regulation",
+      "terms": ["emotion regulation", "emotional regulation"]
+    },
+    {
+      "id": "neuroscience",
+      "terms": ["neuroscience", "cognitive neuroscience"]
+    },
+    {
+      "id": "behavioural-science",
+      "terms": ["behavioral science", "behavioural science"]
+    },
+    {
+      "id": "child-adolescent-mental-health",
+      "terms": ["child mental health", "adolescent mental health"]
+    },
+    {
+      "id": "sleep-science",
+      "terms": ["sleep science", "sleep disorder"]
+    },
+    {
+      "id": "addiction-substance-use",
+      "terms": ["substance use disorder", "addiction", "substance misuse"]
+    },
+    {
+      "id": "psychotherapy",
+      "terms": ["psychotherapy", "psychotherapeutic treatment"]
+    },
+    {
+      "id": "neurodevelopmental-conditions",
+      "terms": ["neurodevelopmental disorder", "autism spectrum disorder", "ADHD"]
+    }
+  ]
+}

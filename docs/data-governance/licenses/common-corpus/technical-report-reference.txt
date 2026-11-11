@@ -1,0 +1,6 @@
+The pinned dataset card says a comprehensive technical report (ICRL 2026 - oral) accompanies the release, but exposes the target only as the literal placeholder "[link]". The pinned repository file listing contains no report/paper/provenance file. No substitute publication has been presented as that report.
+
+Pinned revision: 307910e4c5d040d6f318e6edf2a2b97849155771
+Dataset card: https://huggingface.co/datasets/PleIAs/common_corpus
+
+The card documents row fields `identifier`, `license`, `creator`, `language`, and `text`; the identifier is often an original-resource link. The actual row values reside in Parquet shards. Those payloads were not acquired in this documentation task, so no document-level license/provenance records are claimed as preserved here.

@@ -16,7 +16,8 @@
     "redistribution_restrictions": {"type": "string", "minLength": 1},
     "attribution_requirements": {"type": "string", "minLength": 1},
     "date_acquired": {"type": "string", "format": "date"},
-    "category": {"enum": ["general_language", "mental_health_education", "psychology_behavioural_science", "emotional_wellbeing", "stress_anxiety_education", "mindfulness_relaxation", "healthy_relationships", "self_awareness_emotional_literacy", "youth_wellbeing_education", "african_cultural_linguistic_wellbeing"]},
+    "category": {"enum": ["general_language", "educational_material", "peptok_owned_original", "mental_health_education", "psychology_behavioural_science", "emotional_wellbeing", "emotional_literacy", "stress_anxiety_education", "mindfulness_relaxation", "coping_skills", "healthy_relationships", "social_wellbeing", "self_awareness_emotional_literacy", "youth_wellbeing_education", "african_cultural_linguistic_wellbeing"]},
+    "tokenizer_category": {"enum": ["mental_health_psychology", "biomedical_neuroscience", "general_english", "conversational_everyday", "medical_terminology", null]},
     "health_content_review_status": {"enum": ["pending", "approved", "restricted", "not_applicable"]}
   },
   "additionalProperties": false

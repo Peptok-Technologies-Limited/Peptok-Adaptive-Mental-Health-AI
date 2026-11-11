@@ -6,7 +6,7 @@
   "properties": {
     "recommendation": {"$ref": "recommendation.schema.json"},
     "content_id": {"type": "string", "minLength": 1},
-    "content_format": {"enum": ["article", "video", "audio", "infographic", "educational_resource"]},
+    "content_format": {"enum": ["article", "video", "audio", "infographic", "educational_resource", "podcast", "expert_discussion", "lived_experience_story", "coping_strategy", "emotional_wellbeing_resource"]},
     "content_provider": {"type": "string", "minLength": 1},
     "content_url": {"type": ["string", "null"]},
     "resource_reference": {"type": ["string", "null"]},

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA Tenant Deployment Settings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "tenants"
+  ],
+  "properties": {
+    "version": {
+      "const": "v1"
+    },
+    "tenants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "platform_type",
+          "enabled_capabilities"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform_type": {
+            "enum": [
+              "mental_health_social",
+              "independent_therapist",
+              "employee_wellbeing",
+              "healthcare_wellbeing",
+              "research_institution",
+              "third_party_api",
+              "custom"
+            ]
+          },
+          "enabled_capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "max_signal_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 65536
+          }
+        }
+      }
+    }
+  }
+}
