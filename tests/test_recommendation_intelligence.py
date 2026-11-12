@@ -39,6 +39,7 @@ from pamha_core.recommendations.services import (
 	DATA_PURPOSE_FEEDBACK,
 	DATA_PURPOSE_PROFESSIONAL_PREPARATION,
 )
+from pamha_core.safety import PAMHASafetyProvider, SafetyAssessment
 
 ROOT = Path(__file__).parents[1]
 TENANT = "tenant-intelligence"
@@ -436,6 +437,41 @@ def test_safety_withhold_and_missing_safety_fail_closed(tmp_path):
 	)
 	assert status.startswith("503")
 	assert body["error"] == "provider_unavailable"
+
+
+def test_pamha_safety_provider_withholds_missing_assessment_before_recommendation(tmp_path):
+	class Assessments:
+		current = None
+
+		def current_for(self, tenant_id, subject_ref):
+			assert tenant_id == TENANT
+			assert subject_ref == SUBJECT
+			return self.current
+
+	store = Assessments()
+	service, _repository, principal, content, _, _ = build_system(tmp_path)
+	service.safety_provider = PAMHASafetyProvider(store)
+	add_content(content, principal)
+
+	result = service.generate(principal, request())
+
+	assert result["status"] == "safety_withheld"
+	assert result["recommendations"] == []
+
+	now = datetime.now(timezone.utc)
+	store.current = SafetyAssessment(
+		tenant_id=TENANT,
+		subject_ref=SUBJECT,
+		decision_ref="safety:current",
+		policy_version="reviewed-safety-policy-v1",
+		action=SafetyAction.ALLOW,
+		checked_at=now,
+		expires_at=now + timedelta(minutes=2),
+	)
+	allowed = service.generate(principal, request())
+
+	assert allowed["status"] == "generated"
+	assert allowed["recommendations"]
 
 
 def test_preferences_consent_and_feedback_control_repetition(tmp_path):
