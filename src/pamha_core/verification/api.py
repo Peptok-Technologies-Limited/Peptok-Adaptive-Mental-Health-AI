@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from http import HTTPStatus
 import json
+from http import HTTPStatus
 from typing import Any, Callable
 
 from ..api import Authenticator, StartResponse
+from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
+from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from .contracts import (
 	ProfessionalClaim,
 	VerificationDimension,
@@ -27,6 +29,8 @@ def _json_response(start_response: StartResponse, status: HTTPStatus,
 		("Content-Length", str(len(encoded))),
 		("Cache-Control", "no-store"),
 		("X-Content-Type-Options", "nosniff"),
+		("X-Frame-Options", "DENY"),
+		("Referrer-Policy", "no-referrer"),
 	]
 	if headers:
 		response_headers.extend(headers)
@@ -35,10 +39,12 @@ def _json_response(start_response: StartResponse, status: HTTPStatus,
 
 
 def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Authenticator,
-					max_request_bytes: int = 65_536) -> Callable[..., list[bytes]]:
+					max_request_bytes: int = 65_536,
+					rate_limiter: TenantRateLimiter | None = None) -> Callable[..., list[bytes]]:
 	"""Create verify/monitor routes; authenticate must return a trusted tenant principal."""
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO")
@@ -60,6 +66,12 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
+		decision = limiter.check(principal.tenant_id)
+		if not decision.allowed:
+			return _json_response(
+				start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "rate_limited"},
+				[("Retry-After", str(decision.retry_after_seconds))],
+			)
 		try:
 			content_length = int(environ.get("CONTENT_LENGTH", ""))
 		except ValueError:
@@ -69,7 +81,7 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 			return _json_response(start_response, HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
 								 {"error": "request_too_large", "message": "Request exceeds the configured size limit"})
 		try:
-			payload = json.loads(environ["wsgi.input"].read(content_length))
+			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
 			if not isinstance(payload, dict) or set(payload) != _REQUEST_FIELDS:
 				raise ValueError("Request fields do not match verification contract v1")
 			if not isinstance(payload["claims"], list) or not payload["claims"]:

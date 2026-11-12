@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
 import json
-from pathlib import Path
 import sqlite3
+from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
+from ..storage_security import require_local_sqlite
 from .contracts import (
 	ScoreStatus,
 	WellbeingDimensionScore,
@@ -24,6 +25,7 @@ class SQLiteScoreRepository:
 	"""Tenant-scoped storage for derived reports only; raw observations are not retained."""
 
 	def __init__(self, path: Path):
+		require_local_sqlite("PAMHA_ENVIRONMENT")
 		self.path = path.resolve()
 		self.path.parent.mkdir(parents=True, exist_ok=True)
 		with self._connect() as connection:

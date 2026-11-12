@@ -4,9 +4,11 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+from .privacy import validate_privacy_activity, validate_subject_token
 
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "restricted", "expired", "reassessment_required")
 AUTHORITY_ROLES = (
@@ -57,6 +59,47 @@ COMMERCIAL_SCOPE_CONDITION = (
 	"this approval does not authorize commercial use."
 )
 RISK_AREAS = ("legal", "privacy", "clinical", "technical", "quality")
+REQUIRED_GOVERNANCE_ASSESSMENTS = {
+	"provenance": "verified",
+	"license_and_permitted_use": "reviewed",
+	"privacy": "reviewed",
+	"deidentification": "assessed",
+	"poisoning": "reviewed",
+	"access_control": "restricted",
+}
+
+
+def _validate_training_governance_review(document: dict[str, Any]) -> dict[str, Any]:
+	if document.get("approval_status") != "approved":
+		raise ValueError(
+			f"Document has no current approved governance review: {document['document_id']}")
+	expires_at = document.get("approval_expires_at")
+	if expires_at and expires_at < date.today().isoformat():
+		raise ValueError(
+			f"Document governance review has expired: {document['document_id']}")
+	try:
+		details = json.loads(document.get("review_details") or "{}")
+	except json.JSONDecodeError as exc:
+		raise ValueError(f"Document governance review is invalid: {document['document_id']}") from exc
+	assessment = details.get("governance_assessment") if isinstance(details, dict) else None
+	if not isinstance(assessment, dict):
+		raise TypeError(
+			f"Document has no structured governance assessment: {document['document_id']}")
+	if any(assessment.get(name) != expected
+		   for name, expected in REQUIRED_GOVERNANCE_ASSESSMENTS.items()):
+		raise ValueError(
+			f"Document governance assessment is incomplete: {document['document_id']}")
+	notes = assessment.get("notes")
+	if not isinstance(notes, str) or not notes.strip():
+		raise ValueError(
+			f"Document governance assessment has no review notes: {document['document_id']}")
+	return {
+		"reviewer": document["reviewer"],
+		"reviewed_at": document["reviewed_at"],
+		"evidence_ref": document["evidence_ref"],
+		"evidence_sha256": document["evidence_sha256"],
+		"review_details": details,
+	}
 
 
 class DatasetRegistry:
@@ -105,7 +148,71 @@ class DatasetRegistry:
 				category TEXT NOT NULL,
 				tokenizer_category TEXT,
 				health_content_review_status TEXT NOT NULL DEFAULT 'not_applicable',
+				privacy_activity_id TEXT NOT NULL DEFAULT '',
 				registered_at TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS privacy_activities (
+				tenant_id TEXT NOT NULL,
+				activity_id TEXT NOT NULL,
+				revision INTEGER NOT NULL,
+				status TEXT NOT NULL,
+				status_reason TEXT NOT NULL DEFAULT '',
+				record_json TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				reviewed_at TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL,
+				PRIMARY KEY (tenant_id, activity_id)
+			);
+			CREATE TABLE IF NOT EXISTS privacy_activity_history (
+				tenant_id TEXT NOT NULL,
+				revision_id TEXT PRIMARY KEY,
+				activity_id TEXT NOT NULL,
+				revision INTEGER NOT NULL,
+				status TEXT NOT NULL,
+				status_reason TEXT NOT NULL DEFAULT '',
+				record_json TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				reviewed_at TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS privacy_consents (
+				tenant_id TEXT NOT NULL,
+				consent_id TEXT PRIMARY KEY,
+				activity_id TEXT NOT NULL,
+				subject_token TEXT NOT NULL,
+				purpose TEXT NOT NULL,
+				status TEXT NOT NULL,
+				recorded_at TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS data_subject_requests (
+				tenant_id TEXT NOT NULL,
+				request_id TEXT PRIMARY KEY,
+				activity_id TEXT NOT NULL,
+				subject_token TEXT NOT NULL,
+				request_type TEXT NOT NULL,
+				status TEXT NOT NULL,
+				opened_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				updated_by TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL DEFAULT '',
+				details_json TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS data_subject_request_history (
+				tenant_id TEXT NOT NULL,
+				event_id TEXT PRIMARY KEY,
+				request_id TEXT NOT NULL,
+				status TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				updated_by TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL DEFAULT '',
+				details_json TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS documents (
 				tenant_id TEXT NOT NULL,
@@ -199,10 +306,21 @@ class DatasetRegistry:
 				"public_domain_jurisdiction": "TEXT NOT NULL DEFAULT ''",
 				"public_domain_verification": "TEXT NOT NULL DEFAULT ''",
 				"tokenizer_category": "TEXT",
+				"privacy_activity_id": "TEXT NOT NULL DEFAULT ''",
 			}
 			for name, definition in migrations.items():
 				if name not in source_columns:
 					connection.execute(f"ALTER TABLE sources ADD COLUMN {name} {definition}")
+			for table in ("data_subject_requests", "data_subject_request_history"):
+				columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+				if "evidence_sha256" not in columns:
+					connection.execute(
+						f"ALTER TABLE {table} ADD COLUMN evidence_sha256 TEXT NOT NULL DEFAULT ''")
+			for table in ("privacy_activities", "privacy_activity_history"):
+				columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+				if "status_reason" not in columns:
+					connection.execute(
+						f"ALTER TABLE {table} ADD COLUMN status_reason TEXT NOT NULL DEFAULT ''")
 			connection.executescript("""
 			CREATE INDEX IF NOT EXISTS documents_tenant_approval_idx
 				ON documents(tenant_id, approval_status);
@@ -212,6 +330,10 @@ class DatasetRegistry:
 				ON authority_decisions(tenant_id, source_id, authority_role);
 			CREATE INDEX IF NOT EXISTS authority_decision_documents_document_idx
 				ON authority_decision_documents(document_id, purpose);
+			CREATE INDEX IF NOT EXISTS privacy_consents_lookup_idx
+				ON privacy_consents(tenant_id, activity_id, subject_token);
+			CREATE INDEX IF NOT EXISTS data_subject_requests_lookup_idx
+				ON data_subject_requests(tenant_id, activity_id, subject_token, request_type);
 			""")
 
 	@staticmethod
@@ -221,6 +343,351 @@ class DatasetRegistry:
 			for chunk in iter(lambda: stream.read(1024 * 1024), b""):
 				digest.update(chunk)
 		return digest.hexdigest()
+
+	def _validate_evidence_reference(self, evidence_ref: str, evidence_sha256: str) -> str:
+		if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+			raise ValueError("evidence_ref must be documented")
+		if not isinstance(evidence_sha256, str) or len(evidence_sha256) != 64 or any(
+			char not in "0123456789abcdef" for char in evidence_sha256.casefold()
+		):
+			raise ValueError("evidence_sha256 must be a 64-character SHA-256 hex digest")
+		evidence_ref = evidence_ref.strip()
+		evidence_path = Path(evidence_ref)
+		if not evidence_path.is_absolute():
+			evidence_path = self.path.parent / evidence_path
+		if evidence_path.is_file():
+			if self.sha256_file(evidence_path) != evidence_sha256.casefold():
+				raise ValueError("Evidence checksum does not match evidence_sha256")
+		elif not evidence_ref.startswith(("https://", "http://")):
+			raise ValueError("evidence_ref must identify a local evidence file or HTTP(S) source")
+		return evidence_ref
+
+	def record_privacy_activity(
+		self,
+		activity_id: str,
+		record: dict[str, Any],
+		*,
+		reviewer: str,
+		reviewed_at: str,
+		evidence_ref: str,
+		evidence_sha256: str,
+	) -> int:
+		"""Append a reviewed privacy-processing record; never infer legal applicability."""
+		validate_privacy_activity(record)
+		if not isinstance(activity_id, str) or not activity_id.strip():
+			raise ValueError("activity_id must be a non-empty opaque identifier")
+		if not isinstance(reviewer, str) or not reviewer.strip():
+			raise ValueError("A privacy reviewer identity is required")
+		evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+		try:
+			date.fromisoformat(reviewed_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("reviewed_at must use ISO date format YYYY-MM-DD") from exc
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT revision FROM privacy_activities WHERE tenant_id = ? AND activity_id = ?",
+				(self.tenant_id, activity_id.strip()),
+			).fetchone()
+			revision = (row["revision"] if row else 0) + 1
+			record_json = json.dumps(record, ensure_ascii=False, sort_keys=True)
+			values = (
+				self.tenant_id, activity_id.strip(), revision, "approved", "",
+				record_json,
+				reviewer.strip(), reviewed_at, evidence_ref.strip(), evidence_sha256.casefold(),
+			)
+			connection.execute(
+				"""INSERT INTO privacy_activities (
+					tenant_id, activity_id, revision, status, status_reason, record_json, reviewer,
+					reviewed_at, evidence_ref, evidence_sha256
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(tenant_id, activity_id) DO UPDATE SET
+					revision=excluded.revision, status=excluded.status,
+					status_reason=excluded.status_reason,
+					record_json=excluded.record_json, reviewer=excluded.reviewer,
+					reviewed_at=excluded.reviewed_at, evidence_ref=excluded.evidence_ref,
+					evidence_sha256=excluded.evidence_sha256""",
+				values,
+			)
+			connection.execute(
+				"""INSERT INTO privacy_activity_history (
+					tenant_id, revision_id, activity_id, revision, status, status_reason, record_json,
+					reviewer, reviewed_at, evidence_ref, evidence_sha256
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, str(uuid.uuid4()), activity_id.strip(), revision, "approved", "",
+				 record_json, reviewer.strip(), reviewed_at, evidence_ref.strip(), evidence_sha256.casefold()),
+			)
+		return revision
+
+	def revoke_privacy_activity(
+		self,
+		activity_id: str,
+		*,
+		reviewer: str,
+		reviewed_at: str,
+		reason: str,
+		evidence_ref: str,
+		evidence_sha256: str,
+	) -> int:
+		if not isinstance(reviewer, str) or not reviewer.strip():
+			raise ValueError("A privacy reviewer identity is required")
+		if not isinstance(reason, str) or not reason.strip():
+			raise ValueError("A reason is required to revoke a privacy activity")
+		try:
+			date.fromisoformat(reviewed_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("reviewed_at must use ISO date format YYYY-MM-DD") from exc
+		evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT * FROM privacy_activities WHERE tenant_id = ? AND activity_id = ?",
+				(self.tenant_id, activity_id),
+			).fetchone()
+			if row is None or row["status"] != "approved":
+				raise ValueError(f"No active privacy activity to revoke: {activity_id}")
+			revision = row["revision"] + 1
+			reason = reason.strip()
+			connection.execute(
+				"""UPDATE privacy_activities SET revision = ?, status = 'revoked',
+				status_reason = ?, reviewer = ?, reviewed_at = ?, evidence_ref = ?,
+				evidence_sha256 = ? WHERE tenant_id = ? AND activity_id = ?""",
+				(revision, reason, reviewer.strip(), reviewed_at, evidence_ref,
+				 evidence_sha256.casefold(), self.tenant_id, activity_id),
+			)
+			connection.execute(
+				"""INSERT INTO privacy_activity_history (
+					tenant_id, revision_id, activity_id, revision, status, status_reason,
+					record_json, reviewer, reviewed_at, evidence_ref, evidence_sha256
+				) VALUES (?, ?, ?, ?, 'revoked', ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, str(uuid.uuid4()), activity_id, revision, reason,
+				 row["record_json"], reviewer.strip(), reviewed_at, evidence_ref,
+				 evidence_sha256.casefold()),
+			)
+		return revision
+
+	def privacy_activity_history(self, activity_id: str) -> list[dict[str, Any]]:
+		with self._connect() as connection:
+			rows = connection.execute(
+				"""SELECT revision, status, status_reason, record_json, reviewer,
+				reviewed_at, evidence_ref, evidence_sha256
+				FROM privacy_activity_history
+				WHERE tenant_id = ? AND activity_id = ? ORDER BY revision""",
+				(self.tenant_id, activity_id),
+			).fetchall()
+		return [
+			{**dict(row), "record": json.loads(row["record_json"])}
+			for row in rows
+		]
+
+	def privacy_activity_snapshot(
+		self, activity_id: str, *, subject_tokens: list[str] | None = None,
+	) -> dict[str, Any]:
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT * FROM privacy_activities WHERE tenant_id = ? AND activity_id = ?",
+				(self.tenant_id, activity_id),
+			).fetchone()
+		if row is None or row["status"] != "approved":
+			raise ValueError(f"No approved privacy activity record: {activity_id}")
+		record = json.loads(row["record_json"])
+		validate_privacy_activity(record)
+		tokens = sorted({validate_subject_token(token) for token in (subject_tokens or [])})
+		retention_start = date.fromisoformat(record["retention"]["effective_from"])
+		retention_deadline = retention_start + timedelta(days=record["retention"]["period_days"])
+		if date.today() >= retention_deadline:
+			raise ValueError(f"Privacy activity retention period has expired: {activity_id}")
+		consent_statuses: dict[str, str] = {}
+		for token in tokens:
+			with self._connect() as connection:
+				consent = connection.execute(
+					"""SELECT status FROM privacy_consents
+					WHERE tenant_id = ? AND activity_id = ? AND subject_token = ?
+					ORDER BY rowid DESC LIMIT 1""",
+					(self.tenant_id, activity_id, token),
+				).fetchone()
+				blocking_request = connection.execute(
+					"""SELECT request_type, status FROM data_subject_requests
+					WHERE tenant_id = ? AND activity_id = ? AND subject_token = ?
+					AND request_type IN ('erasure', 'restriction', 'withdraw_consent', 'objection')
+					ORDER BY rowid DESC""",
+					(self.tenant_id, activity_id, token),
+				).fetchall()
+			if record["consent"]["required"] and (
+				consent is None or consent["status"] != "granted"
+			):
+				raise ValueError(f"Required consent is missing or withdrawn for activity {activity_id}")
+			consent_statuses[token] = consent["status"] if consent else "not_required"
+			if any(item["status"] not in ("completed", "rejected") for item in blocking_request):
+				raise PermissionError(
+					f"Unresolved data-subject request blocks activity {activity_id}")
+			if any(
+				item["request_type"] in ("erasure", "withdraw_consent", "restriction", "objection")
+				and item["status"] == "completed"
+				for item in blocking_request
+			):
+				raise PermissionError(
+					f"Completed erasure, withdrawal, restriction, or objection blocks activity {activity_id}")
+		return {
+			"activity_id": activity_id,
+			"revision": row["revision"],
+			"status": row["status"],
+			"status_reason": row["status_reason"],
+			"record": record,
+			"reviewer": row["reviewer"],
+			"reviewed_at": row["reviewed_at"],
+			"evidence_ref": row["evidence_ref"],
+			"evidence_sha256": row["evidence_sha256"],
+			"subject_tokens": tokens,
+			"consent_statuses": consent_statuses,
+		}
+
+	def record_data_subject_consent(
+		self,
+		activity_id: str,
+		subject_token: str,
+		*,
+		purpose: str,
+		status: str,
+		recorded_at: str,
+		reviewer: str,
+		evidence_ref: str,
+		evidence_sha256: str,
+	) -> str:
+		if status not in ("granted", "withdrawn", "revoked"):
+			raise ValueError("Consent status must be granted, withdrawn, or revoked")
+		token = validate_subject_token(subject_token)
+		self.privacy_activity_snapshot(activity_id)
+		for field, value in (("purpose", purpose), ("reviewer", reviewer)):
+			if not isinstance(value, str) or not value.strip():
+				raise ValueError(f"{field} must be documented")
+		try:
+			date.fromisoformat(recorded_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("recorded_at must use ISO date format YYYY-MM-DD") from exc
+		evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+		consent_id = str(uuid.uuid4())
+		with self._connect() as connection:
+			connection.execute(
+				"""INSERT INTO privacy_consents (
+					tenant_id, consent_id, activity_id, subject_token, purpose, status,
+					recorded_at, reviewer, evidence_ref, evidence_sha256
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, consent_id, activity_id, token, purpose.strip(), status,
+				 recorded_at, reviewer.strip(), evidence_ref.strip(), evidence_sha256.casefold()),
+			)
+		return consent_id
+
+	def record_data_subject_request(
+		self,
+		activity_id: str,
+		subject_token: str,
+		request_type: str,
+		*,
+		status: str,
+		updated_at: str,
+		updated_by: str,
+		evidence_ref: str,
+		evidence_sha256: str,
+	) -> str:
+		request_types = {
+			"access", "rectification", "erasure", "restriction", "objection",
+			"portability", "withdraw_consent",
+		}
+		statuses = {"received", "identity_verified", "in_progress", "completed", "rejected"}
+		if request_type not in request_types or status not in statuses:
+			raise ValueError("Unsupported data-subject request type or status")
+		if status != "received":
+			raise ValueError("A data-subject request must be opened in received status")
+		token = validate_subject_token(subject_token)
+		self.privacy_activity_snapshot(activity_id)
+		for field, value in (("updated_by", updated_by),):
+			if not isinstance(value, str) or not value.strip():
+				raise ValueError(f"{field} must be documented")
+		evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+		try:
+			date.fromisoformat(updated_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("updated_at must use ISO date format YYYY-MM-DD") from exc
+		request_id = str(uuid.uuid4())
+		details = json.dumps({"contains_direct_identifiers": False}, sort_keys=True)
+		with self._connect() as connection:
+			connection.execute(
+				"""INSERT INTO data_subject_requests (
+					tenant_id, request_id, activity_id, subject_token, request_type, status,
+					opened_at, updated_at, updated_by, evidence_ref, evidence_sha256, details_json
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, request_id, activity_id, token, request_type, status,
+					 updated_at, updated_at, updated_by.strip(), evidence_ref, evidence_sha256.casefold(), details),
+			)
+			connection.execute(
+				"""INSERT INTO data_subject_request_history (
+					tenant_id, event_id, request_id, status, updated_at, updated_by,
+						evidence_ref, evidence_sha256, details_json
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, str(uuid.uuid4()), request_id, status, updated_at,
+					 updated_by.strip(), evidence_ref, evidence_sha256.casefold(), details),
+			)
+		return request_id
+
+	def update_data_subject_request(
+		self,
+		request_id: str,
+		*,
+		status: str,
+		updated_at: str,
+		updated_by: str,
+		evidence_ref: str,
+		evidence_sha256: str,
+	) -> None:
+		order = {"received": 0, "identity_verified": 1, "in_progress": 2, "completed": 3, "rejected": 3}
+		if status not in order:
+			raise ValueError("Unsupported data-subject request status")
+		if any(not isinstance(value, str) or not value.strip() for value in (updated_by, evidence_ref)):
+			raise ValueError("updated_by and evidence_ref must be documented")
+		try:
+			date.fromisoformat(updated_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("updated_at must use ISO date format YYYY-MM-DD") from exc
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT * FROM data_subject_requests WHERE tenant_id = ? AND request_id = ?",
+				(self.tenant_id, request_id),
+			).fetchone()
+			if row is None:
+				raise ValueError(f"Unknown data-subject request: {request_id}")
+			if row["status"] in ("completed", "rejected") or (
+				status != "rejected" and order[status] != order[row["status"]] + 1
+			):
+				raise ValueError("Data-subject request status must advance one step or enter a terminal state")
+			evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+			details = json.dumps({"contains_direct_identifiers": False}, sort_keys=True)
+			connection.execute(
+				"""UPDATE data_subject_requests SET status = ?, updated_at = ?,
+				updated_by = ?, evidence_ref = ?, evidence_sha256 = ?
+				WHERE tenant_id = ? AND request_id = ?""",
+				(status, updated_at, updated_by.strip(), evidence_ref, evidence_sha256.casefold(),
+				 self.tenant_id, request_id),
+			)
+			connection.execute(
+				"""INSERT INTO data_subject_request_history (
+					tenant_id, event_id, request_id, status, updated_at, updated_by,
+					evidence_ref, evidence_sha256, details_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(self.tenant_id, str(uuid.uuid4()), request_id, status, updated_at,
+				 updated_by.strip(), evidence_ref, evidence_sha256.casefold(), details),
+			)
+
+	def data_subject_request_history(self, request_id: str) -> list[dict[str, Any]]:
+		with self._connect() as connection:
+			rows = connection.execute(
+				"""SELECT status, updated_at, updated_by, evidence_ref, evidence_sha256, details_json
+				FROM data_subject_request_history
+				WHERE tenant_id = ? AND request_id = ? ORDER BY rowid""",
+				(self.tenant_id, request_id),
+			).fetchall()
+		return [
+			{**dict(row), "details": json.loads(row["details_json"])}
+			for row in rows
+		]
 
 	def register_source(self, *, dataset_name: str, original_source: str, publisher: str,
 					source_url: str = "", author_rightsholder: str = "unknown",
@@ -233,7 +700,8 @@ class DatasetRegistry:
 					category: str, health_content_review_status: str = "not_applicable",
 					public_domain_jurisdiction: str = "",
 					public_domain_verification: str = "",
-					tokenizer_category: str | None = None) -> str:
+					tokenizer_category: str | None = None,
+					privacy_activity_id: str = "") -> str:
 		for name, value in (("dataset_name", dataset_name), ("original_source", original_source),
 						("publisher", publisher),
 						("modification_restrictions", modification_restrictions),
@@ -259,6 +727,8 @@ class DatasetRegistry:
 			raise ValueError("commercial_ml_training_permission must be true, false, or unknown")
 		if ai_training_permission not in (True, False, None):
 			raise ValueError("ai_training_permission must be true, false, or unknown")
+		if privacy_activity_id:
+			self.privacy_activity_snapshot(privacy_activity_id)
 		source_id = str(uuid.uuid4())
 		with self._connect() as connection:
 			connection.execute("""INSERT INTO sources (
@@ -266,8 +736,9 @@ class DatasetRegistry:
 				license_name, license_version, commercial_ml_training_permission, ai_training_permission,
 				acquisition_method, source_type, public_domain_jurisdiction, public_domain_verification,
 				modification_restrictions, redistribution_restrictions, attribution_requirements,
-				date_acquired, category, tokenizer_category, health_content_review_status, registered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				date_acquired, category, tokenizer_category, health_content_review_status,
+				privacy_activity_id, registered_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
 				self.tenant_id, source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
 				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip() or "unknown",
 				license_version.strip() or "unknown",
@@ -276,13 +747,14 @@ class DatasetRegistry:
 				source_type, public_domain_jurisdiction.strip(), public_domain_verification.strip(),
 				modification_restrictions.strip(), redistribution_restrictions.strip(),
 				attribution_requirements.strip(), date_acquired, category, tokenizer_category, health_content_review_status,
-				datetime.now(timezone.utc).isoformat(),
+				privacy_activity_id, datetime.now(timezone.utc).isoformat(),
 			))
 		return source_id
 
 	def register_document(self, source_id: str, path: Path, document_name: str | None = None,
 					  text_field: str | None = None, name_field: str | None = None,
-					  split_group_id: str | None = None) -> str:
+					  split_group_id: str | None = None,
+					  subject_tokens: list[str] | None = None) -> str:
 		path = path.resolve(strict=True)
 		if not path.is_file():
 			raise ValueError("document path must be a regular file")
@@ -294,10 +766,24 @@ class DatasetRegistry:
 		metadata = {"text_field": text_field, "name_field": name_field}
 		if split_group_id is not None:
 			metadata["split_group_id"] = split_group_id.strip()
+		tokens = sorted({validate_subject_token(token) for token in (subject_tokens or [])})
+		if tokens:
+			metadata["subject_tokens"] = tokens
 		with self._connect() as connection:
-			if connection.execute("SELECT 1 FROM sources WHERE source_id = ? AND tenant_id = ?",
-									   (source_id, self.tenant_id)).fetchone() is None:
+			source = connection.execute(
+				"SELECT privacy_activity_id FROM sources WHERE source_id = ? AND tenant_id = ?",
+				(source_id, self.tenant_id),
+			).fetchone()
+			if source is None:
 				raise ValueError(f"Unknown source_id: {source_id}")
+			if source["privacy_activity_id"]:
+				activity = self.privacy_activity_snapshot(
+					source["privacy_activity_id"], subject_tokens=tokens)
+				if activity["record"]["personal_data_processed"] and not tokens:
+					raise ValueError(
+						"Personal-data documents must include opaque subject_tokens for consent and rights enforcement")
+				if not activity["record"]["personal_data_processed"] and tokens:
+					raise ValueError("subject_tokens are not permitted for an activity assessed as non-personal")
 			try:
 				connection.execute("""INSERT INTO documents
 				(tenant_id, document_id, source_id, document_name, raw_path, document_sha256, metadata_json)
@@ -722,34 +1208,53 @@ class DatasetRegistry:
 				raise ValueError("Approval snapshot references an unknown or cross-tenant document")
 		documents = {}
 		for document_id in ids:
-				row = all_documents[document_id]
-				approval = self.training_approval_status(document_id, purpose=purpose)
-				if approval["status"] not in (
-					"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
-				):
-					raise ValueError(
-						f"Document is not approved for {purpose}: {approval['status']} ({document_id})"
+			row = all_documents[document_id]
+			governance_review = _validate_training_governance_review(row)
+			activity_id = row.get("privacy_activity_id")
+			if not isinstance(activity_id, str) or not activity_id:
+				raise ValueError(
+					f"Source has no approved privacy activity record: {row['source_id']}")
+			metadata = json.loads(row.get("metadata_json") or "{}")
+			subject_tokens = metadata.get("subject_tokens", [])
+			if not isinstance(subject_tokens, list):
+				raise ValueError(f"Invalid subject token mapping: {document_id}")
+			privacy_activity = self.privacy_activity_snapshot(
+				activity_id, subject_tokens=subject_tokens)
+			if privacy_activity["record"]["personal_data_processed"] and not subject_tokens:
+				raise ValueError(
+					f"Personal-data document has no subject token mapping: {document_id}")
+			if not privacy_activity["record"]["personal_data_processed"] and subject_tokens:
+				raise ValueError(
+					f"Non-personal activity has unexpected subject tokens: {document_id}")
+			approval = self.training_approval_status(document_id, purpose=purpose)
+			if approval["status"] not in (
+				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+			):
+				raise ValueError(
+					f"Document is not approved for {purpose}: {approval['status']} ({document_id})"
+				)
+			documents[document_id] = {
+				"document": {
+					key: row[key] for key in (
+						"document_id", "source_id", "document_name", "document_sha256", "metadata_json"
 					)
-				documents[document_id] = {
-					"document": {
-						key: row[key] for key in (
-							"document_id", "source_id", "document_name", "document_sha256", "metadata_json"
-						)
-					},
-					"source": {
-						key: row[key] for key in (
-							"source_id", "dataset_name", "original_source", "publisher", "source_url",
-							"author_rightsholder", "license_name", "license_version",
-							"commercial_ml_training_permission", "ai_training_permission",
-							"acquisition_method", "source_type", "public_domain_jurisdiction",
-							"public_domain_verification", "modification_restrictions",
-							"redistribution_restrictions", "attribution_requirements",
-							"date_acquired", "category", "tokenizer_category",
-							"health_content_review_status",
-						)
-					},
-					"approval": approval,
-				}
+				},
+				"governance_review": governance_review,
+				"privacy_activity": privacy_activity,
+				"source": {
+					key: row[key] for key in (
+						"source_id", "dataset_name", "original_source", "publisher", "source_url",
+						"author_rightsholder", "license_name", "license_version",
+						"commercial_ml_training_permission", "ai_training_permission",
+						"acquisition_method", "source_type", "public_domain_jurisdiction",
+						"public_domain_verification", "modification_restrictions",
+						"redistribution_restrictions", "attribution_requirements",
+						"date_acquired", "category", "tokenizer_category",
+						"health_content_review_status", "privacy_activity_id",
+					)
+				},
+				"approval": approval,
+			}
 		snapshot: dict[str, Any] = {
 				"schema_version": 2,
 				"registry_path": str(self.path),
@@ -784,6 +1289,7 @@ class DatasetRegistry:
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.tokenizer_category, s.health_content_review_status
+				, s.privacy_activity_id
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.document_id = ? AND d.tenant_id = ?""",
 				(document_id, self.tenant_id)).fetchone()
@@ -798,6 +1304,7 @@ class DatasetRegistry:
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.tokenizer_category, s.health_content_review_status
+				, s.privacy_activity_id
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.tenant_id = ? ORDER BY d.document_id""", (self.tenant_id,)).fetchall()
 			return [dict(row) for row in rows]
@@ -840,6 +1347,7 @@ class DatasetRegistry:
 			"public_domain_verification", "modification_restrictions",
 			"redistribution_restrictions", "attribution_requirements", "date_acquired",
 			"category", "tokenizer_category", "health_content_review_status",
+			"privacy_activity_id",
 		)
 		document_fields = (
 			"document_id", "source_id", "document_name", "document_sha256", "metadata_json",
@@ -854,7 +1362,8 @@ class DatasetRegistry:
 					s.acquisition_method, s.source_type, s.public_domain_jurisdiction,
 					s.public_domain_verification, s.modification_restrictions,
 					s.redistribution_restrictions, s.attribution_requirements,
-					s.date_acquired, s.category, s.tokenizer_category, s.health_content_review_status
+					s.date_acquired, s.category, s.tokenizer_category, s.health_content_review_status,
+					s.privacy_activity_id
 					FROM documents d JOIN sources s
 					ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 					WHERE d.tenant_id = ? AND d.document_id IN ({placeholders})""",

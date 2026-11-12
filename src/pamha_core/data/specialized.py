@@ -13,7 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
-from .cleaning import clean_text, pii_findings, quality_findings, sensitive_data_findings
+from .cleaning import (
+	clean_text,
+	pii_findings,
+	poisoning_findings,
+	quality_findings,
+	sensitive_data_findings,
+)
 from .registry import DatasetRegistry
 
 
@@ -224,6 +230,23 @@ def _normalise(record: dict[str, Any], transform: str) -> tuple[dict[str, Any] |
 	raise ValueError(f"Unsupported transform: {transform}")
 
 
+def _candidate_text_parts(record: dict[str, Any]) -> list[str]:
+	messages = record.get("messages")
+	if isinstance(messages, list):
+		return [
+			item["content"] for item in messages
+			if isinstance(item, dict) and isinstance(item.get("content"), str)
+		]
+	if isinstance(record.get("text"), str):
+		return [record["text"]]
+	if isinstance(record.get("patterns"), list) and isinstance(record.get("responses"), list):
+		return [
+			item for item in (*record["patterns"], *record["responses"])
+			if isinstance(item, str)
+		]
+	raise ValueError("Specialized candidate has no recognized text fields")
+
+
 def _payload_digest(payload: dict[str, Any]) -> str:
 	encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 	return hashlib.sha256(encoded.casefold().encode("utf-8")).hexdigest()
@@ -359,6 +382,7 @@ def prepare_specialized_datasets(catalog_path: Path, workspace_root: Path) -> di
 				"invalid_records": 0,
 				"direct_pii_pattern_records_quarantined": 0,
 				"sensitive_personal_pattern_records_quarantined": 0,
+				"poisoning_pattern_records_quarantined": 0,
 				"exact_duplicate_records_excluded": 0,
 				"missing_text_records": 0,
 			}
@@ -408,6 +432,9 @@ def prepare_specialized_datasets(catalog_path: Path, workspace_root: Path) -> di
 					text_parts = [clean_text(text) for text in text_parts]
 					if any(quality_findings(text, min_characters=1) for text in text_parts):
 						file_report["invalid_records"] += 1
+						continue
+					if any(poisoning_findings(text) for text in text_parts):
+						file_report["poisoning_pattern_records_quarantined"] += 1
 						continue
 					has_pii = any(pii_findings(text) for text in text_parts)
 					has_sensitive = any(sensitive_data_findings(text) for text in text_parts)
@@ -587,6 +614,12 @@ def load_approved_specialized_records(
 		raise PermissionError(
 			f"{dataset_id} has no three-authority approval for supervised_finetuning"
 		)
+	approved_document_ids = {
+		item["document_id"] for item in documents
+		if item["document_sha256"] in approved_hashes
+	}
+	registry.authority_approval_snapshot(
+		approved_document_ids, purpose="supervised_finetuning")
 	for document in documents:
 		raw_path = Path(document["raw_path"])
 		if not raw_path.is_file() or _sha256_file(raw_path) != document["document_sha256"]:
@@ -605,6 +638,13 @@ def load_approved_specialized_records(
 				record = json.loads(line)
 				if not isinstance(record, dict) or role not in record.get("candidate_roles", []):
 					raise ValueError(f"Invalid specialized record at {path}:{line_number}")
+				text_parts = _candidate_text_parts(record)
+				if any(
+					pii_findings(text) or sensitive_data_findings(text) or poisoning_findings(text)
+					for text in text_parts
+				):
+					raise ValueError(
+						f"Specialized record failed security screening at {path}:{line_number}")
 				records.append(record)
 	if not records:
 		raise PermissionError(f"No approved processed records are available for {dataset_id}/{role}")

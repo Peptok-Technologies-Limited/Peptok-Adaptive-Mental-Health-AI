@@ -226,6 +226,27 @@ def test_wsgi_api_tenant_mismatch_does_not_read_another_tenant(tmp_path):
 	assert repository.list(TENANT, "journal_entry", owner_ref=SUBJECT)
 
 
+def test_private_history_rejects_bulk_page_over_100_records(tmp_path):
+	app, _repository = build_app(tmp_path)
+	status, body, _ = call(
+		app, "/v1/recommendations/coping/journal",
+		query=f"subject_ref={SUBJECT}&consent_ref={CONSENT}&limit=101",
+	)
+	assert status.startswith("422")
+	assert body["error"] == "invalid_request"
+
+
+def test_recommendations_api_applies_default_tenant_rate_limit(tmp_path):
+	app, _repository = build_app(tmp_path)
+	for _ in range(120):
+		status, _, _ = call(app, "/v1/recommendations/audit")
+		assert status.startswith("200")
+	status, body, headers = call(app, "/v1/recommendations/audit")
+	assert status.startswith("429")
+	assert body["error"] == "rate_limited"
+	assert ("Retry-After", "60") in headers
+
+
 def test_wsgi_api_feedback_is_consent_gated_and_distinct_from_effectiveness(tmp_path):
 	app, repository = build_app(tmp_path)
 	feedback = {

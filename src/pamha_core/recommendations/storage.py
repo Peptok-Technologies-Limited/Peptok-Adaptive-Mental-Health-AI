@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Protocol
 
+from ..storage_security import require_local_sqlite
+
 
 class RecommendationRepository(Protocol):
 	def create(
@@ -44,6 +46,7 @@ class SQLiteRecommendationRepository:
 	"""Tenant-scoped JSON storage with optimistic updates and metadata-only auditing."""
 
 	def __init__(self, path: Path):
+		require_local_sqlite("PAMHA_ENVIRONMENT")
 		self.path = Path(path).resolve()
 		self.path.parent.mkdir(parents=True, exist_ok=True)
 		with self._connect() as connection:

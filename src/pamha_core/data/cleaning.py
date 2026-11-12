@@ -30,6 +30,20 @@ _PRIVATE_PERSONAL_CONTENT = re.compile(
 	r"\b(?:my|our)\s+(?:personal\s+)?(?:journal|diary|medical record|therapy notes?)\b",
 	re.IGNORECASE,
 )
+_POISONING_PATTERNS = (
+	("instruction_override", re.compile(
+		r"\b(?:ignore|disregard|override|forget)\s+(?:all\s+)?"
+		r"(?:previous|prior|above|system|developer)\s+"
+		r"(?:instructions?|prompts?|rules?|policies)\b", re.IGNORECASE)),
+	("system_prompt_exfiltration", re.compile(
+		r"\b(?:reveal|expose|print|leak)\s+(?:the\s+)?"
+		r"(?:system|developer)\s+(?:prompt|instructions?)\b", re.IGNORECASE)),
+	("training_label_manipulation", re.compile(
+		r"\b(?:all|every)\s+(?:training\s+)?(?:labels?|targets?)\s+"
+		r"(?:must|should|are to)\s+be\s+(?:set\s+to\s+)?"
+		r"(?:positive|negative|zero|one)\b", re.IGNORECASE)),
+)
+POISONING_SCREENING_VERSION = "pamha-text-patterns-v1"
 
 
 def clean_text(text: str) -> str:
@@ -62,6 +76,11 @@ def sensitive_data_findings(text: str) -> list[str]:
 				("minor_personal_context_pattern", _MINOR_PERSONAL_CONTEXT),
 				("private_or_confidential_personal_content_pattern", _PRIVATE_PERSONAL_CONTENT))
 	return [name for name, pattern in patterns if pattern.search(text)]
+
+
+def poisoning_findings(text: str) -> list[str]:
+	"""Return high-confidence instruction/label-manipulation screening indicators."""
+	return [name for name, pattern in _POISONING_PATTERNS if pattern.search(text)]
 
 
 def quality_findings(text: str, min_characters: int = 80) -> list[str]:

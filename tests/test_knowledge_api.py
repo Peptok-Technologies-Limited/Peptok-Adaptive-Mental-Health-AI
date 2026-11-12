@@ -72,6 +72,13 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 	)
 	assert status.startswith("201")
 	assert body["review_status"] == "pending"
+	status, body, _ = call(app, "/v1/admin/knowledge/documents", "POST", {
+		"source_id": source_data["source_id"], "file_name": "payload.exe",
+		"content_base64": base64.b64encode(b"not executable").decode("ascii"),
+		"item_metadata": item_metadata(),
+	})
+	assert status.startswith("422")
+	assert body["error"] == "invalid_request"
 
 	status, _, _ = call(app, "/v1/admin/knowledge/source-review", "POST", {
 		"source_id": source_data["source_id"], "decision": "approved",

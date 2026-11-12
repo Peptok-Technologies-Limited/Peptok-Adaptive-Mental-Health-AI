@@ -9,8 +9,9 @@ from http import HTTPStatus
 from typing import Any
 
 from ..api import Authenticator, StartResponse
+from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
-from ..recommendations.rate_limit import (
+from ..rate_limit import (
 	SlidingWindowTenantRateLimiter,
 	TenantRateLimiter,
 )
@@ -154,12 +155,18 @@ def _admin_dispatch(
 		payload = _read_json(environ, maximum)
 		if set(payload) != {"source_id", "file_name", "content_base64", "item_metadata"}:
 			raise ValueError("Document ingestion request fields are invalid")
+		file_name = payload["file_name"]
+		if not isinstance(file_name, str) or file_name.rsplit(".", 1)[-1].casefold() not in {
+			"txt", "md", "markdown", "json", "jsonl", "ndjson", "csv",
+			"html", "htm", "pdf", "docx",
+		}:
+			raise ValueError("Document file type is not supported")
 		try:
 			content = base64.b64decode(payload["content_base64"], validate=True)
 		except (TypeError, binascii.Error) as exc:
 			raise ValueError("content_base64 must be valid base64") from exc
 		result = repository.ingest_bytes(
-			principal.tenant_id, payload["source_id"], payload["file_name"],
+			principal.tenant_id, payload["source_id"], file_name,
 			content, payload["item_metadata"], principal.subject,
 		)
 		return _response(start_response, HTTPStatus.ACCEPTED, {
@@ -289,7 +296,7 @@ def _read_json(environ: dict[str, Any], maximum: int) -> dict[str, Any]:
 	if length < 0 or length > maximum:
 		raise ValueError("Request body exceeds configured limits")
 	body = environ["wsgi.input"].read(length)
-	value = json.loads(body)
+	value = strict_json_loads(body)
 	if not isinstance(value, dict):
 		raise TypeError("Request body must be a JSON object")
 	return value

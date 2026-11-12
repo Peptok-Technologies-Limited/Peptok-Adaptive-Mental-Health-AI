@@ -1,16 +1,20 @@
-from datetime import datetime, timezone
 import io
 import json
-
-import pytest
+from datetime import datetime, timezone
 
 from pamha_core.client import PAMHAClient
-from pamha_core.insights import InsightObservation, InsightRequest, WellbeingInsightEngine
+from pamha_core.insights import (
+	InsightRequest,
+	WellbeingInsightEngine,
+)
 from pamha_core.insights.api import create_wsgi_app as create_insights_app
 from pamha_core.insights.contracts import DATA_PURPOSE_WELLBEING_INSIGHTS
 from pamha_core.insights.service import INSIGHT_GENERATE_SCOPE, WellbeingInsightService
 from pamha_core.integration import TenantPrincipal
-from pamha_core.score import ObservationOrigin, WellbeingObservation, WellbeingScoreEngine, WellbeingScoreRequest
+from pamha_core.score import (
+	WellbeingScoreEngine,
+	WellbeingScoreRequest,
+)
 from pamha_core.score.api import create_wsgi_app as create_score_app
 from pamha_core.score.contracts import DATA_PURPOSE_WELLBEING_SCORE
 from pamha_core.score.service import (
@@ -97,6 +101,31 @@ def test_insights_api_requires_consent_and_returns_non_diagnostic_report():
 	assert all("diagnosis" not in item["observation"].lower() for item in report["insights"])
 	status, _ = _call(app, "/v1/insights/generate", {**base, "tenant_id": "tenant-b"})
 	assert status.startswith("422")
+
+
+def test_api_rate_limit_and_duplicate_json_key_rejection():
+	consent = ConsentVerifier({DATA_PURPOSE_WELLBEING_INSIGHTS})
+	service = WellbeingInsightService(WellbeingInsightEngine(), consent)
+	principal = TenantPrincipal("tenant-a", "synthetic-integration", frozenset({INSIGHT_GENERATE_SCOPE}))
+	app = create_insights_app(service, lambda _token: principal)
+	payload = b'{"contract_version":"v1","contract_version":"v1"}'
+
+	def post(raw_body):
+		statuses = []
+		def start_response(status, _headers):
+			statuses.append(status)
+		environ = {
+			"PATH_INFO": "/v1/insights/generate", "REQUEST_METHOD": "POST",
+			"CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(raw_body)),
+			"HTTP_AUTHORIZATION": "Bearer token", "wsgi.input": io.BytesIO(raw_body),
+		}
+		b"".join(app(environ, start_response))
+		return statuses[0]
+
+	assert post(payload).startswith("422")
+	for _ in range(119):
+		assert post(b"{}").startswith("422")
+	assert post(b"{}").startswith("429")
 
 
 def test_client_decodes_score_and_insight_reports(monkeypatch):

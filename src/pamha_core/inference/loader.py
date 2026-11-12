@@ -113,9 +113,9 @@ def export_training_checkpoint(
 		checkpoint = load_checkpoint_payload(source)
 	except (OSError, RuntimeError, ValueError, EOFError, TypeError) as exc:
 		raise ValueError(f"Could not read trusted training checkpoint: {exc}") from exc
-	if checkpoint.get("format_version") not in (1, CHECKPOINT_FORMAT_VERSION):
+	if checkpoint.get("format_version") not in (1, 2, CHECKPOINT_FORMAT_VERSION):
 		raise ValueError(
-			"Unsupported training checkpoint format; expected format_version 1 or "
+			"Unsupported training checkpoint format; expected format_version 1, 2, or "
 			f"{CHECKPOINT_FORMAT_VERSION}"
 		)
 	state_dict = checkpoint.get("model")

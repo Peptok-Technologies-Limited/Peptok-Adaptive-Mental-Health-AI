@@ -22,7 +22,12 @@ from ..configs import TrainingConfig
 from ..data.preparation import verify_prepared_approvals, verify_prepared_dataset
 from ..model import PAMHACore
 from ..tokenizer import load_tokenizer
-from .checkpoint import CheckpointManager, load_checkpoint, save_checkpoint
+from .checkpoint import (
+	CheckpointManager,
+	_checkpoint_signing_key,
+	load_checkpoint,
+	save_checkpoint,
+)
 from .data import CausalLanguageDataset, read_split_documents
 from .precision import create_grad_scaler, precision_settings
 
@@ -33,6 +38,7 @@ def _identity(config: TrainingConfig, dataset_manifest: dict, tokenizer_metadata
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
+		"dataset_integrity_signature": dataset_manifest["integrity_signature"],
 		"tokenizer": tokenizer_metadata,
 	}
 	encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -310,6 +316,7 @@ def train(
 	force_cpu: bool = False,
 	tokenizer_dir: Path | None = None,
 ) -> None:
+	_checkpoint_signing_key()
 	dataset_dir = dataset_dir.resolve(strict=True)
 	dataset_manifest = verify_prepared_dataset(dataset_dir)
 	training_approval_snapshot = verify_prepared_approvals(
@@ -372,6 +379,7 @@ def train(
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],
+		"dataset_integrity_signature": dataset_manifest["integrity_signature"],
 		"training_approval_snapshot": training_approval_snapshot,
 		"config": config.to_dict(),
 		"trainable_parameter_count": config.model.trainable_parameter_count,

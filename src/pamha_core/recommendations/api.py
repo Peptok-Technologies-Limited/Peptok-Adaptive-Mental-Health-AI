@@ -10,11 +10,12 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, unquote
 
 from ..api import Authenticator, StartResponse
+from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
+from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
 from .intelligence import RecommendationIntelligenceService, RecommendationRequest
 from .models import RecommendationFeedback
-from .rate_limit import TenantRateLimiter
 from .services import (
 	ContentCatalogService,
 	CopingToolsService,
@@ -58,6 +59,7 @@ def create_wsgi_app(
 		or max_request_bytes < 1
 	):
 		raise ValueError("max_request_bytes must be positive")
+	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
@@ -107,14 +109,13 @@ def create_wsgi_app(
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response_with_request_id)
 		tenant_id = principal.tenant_id
-		if rate_limiter is not None:
-			decision = rate_limiter.check(tenant_id)
-			if not decision.allowed:
-				return _response(
-					start_response_with_request_id, HTTPStatus.TOO_MANY_REQUESTS,
-					{"error": "rate_limited", "message": "Request limit exceeded"},
-					[("Retry-After", str(decision.retry_after_seconds))],
-				)
+		decision = limiter.check(tenant_id)
+		if not decision.allowed:
+			return _response(
+				start_response_with_request_id, HTTPStatus.TOO_MANY_REQUESTS,
+				{"error": "rate_limited", "message": "Request limit exceeded"},
+				[("Retry-After", str(decision.retry_after_seconds))],
+			)
 
 		method = environ.get("REQUEST_METHOD", "")
 		if method not in {"GET", "POST", "PUT", "DELETE"}:
@@ -188,7 +189,7 @@ def _read_payload(environ: dict[str, Any], method: str, maximum: int) -> dict[st
 		)
 	try:
 		body = environ["wsgi.input"].read(length)
-		payload = json.loads(body)
+		payload = strict_json_loads(body)
 	except (KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as error:
 		raise ValueError("Request body must be valid JSON") from error
 	if not isinstance(payload, dict):
@@ -223,6 +224,10 @@ def _int_value(value: str | None, default: int) -> int:
 		return int(value)
 	except ValueError as error:
 		raise ValueError("Query limit/age must be an integer") from error
+
+
+def _private_history_limit(value: str | None, default: int = 100) -> int:
+	return _bounded_api_int(_int_value(value, default), "limit", 1, 100)
 
 
 def _required(data: dict[str, Any], name: str) -> Any:
@@ -271,7 +276,7 @@ def _dispatch(
 		if parts == ["history"] and method == "GET":
 			return {"items": intelligence.history(
 				principal, _value(query, "subject_ref") or "",
-				limit=_int_value(_value(query, "limit"), 50),
+				limit=_private_history_limit(_value(query, "limit"), 50),
 			)}, HTTPStatus.OK
 		if parts == ["history", "reset"] and method == "POST":
 			return intelligence.reset_history(
@@ -410,13 +415,13 @@ def _dispatch(
 			if method == "GET":
 				return {"entries": coping.journal_history(
 					principal, tenant, _value(query, "subject_ref") or "",
-					_value(query, "consent_ref") or "", _int_value(_value(query, "limit"), 100),
+					_value(query, "consent_ref") or "", _private_history_limit(_value(query, "limit")),
 				)}, HTTPStatus.OK
 		if len(parts) == 3 and parts[1] == "journal" and parts[2] == "prompts":
 			if method == "GET":
 				return {"prompts": coping.list_journal_prompts(
 					principal, tenant, _value(query, "subject_ref") or "",
-					_value(query, "consent_ref") or "", _int_value(_value(query, "limit"), 100),
+					_value(query, "consent_ref") or "", _private_history_limit(_value(query, "limit")),
 				)}, HTTPStatus.OK
 			if method == "POST":
 				return coping.create_journal_prompt(
@@ -436,13 +441,13 @@ def _dispatch(
 			if method == "GET":
 				return {"entries": coping.gratitude_history(
 					principal, tenant, _value(query, "subject_ref") or "",
-					_value(query, "consent_ref") or "", _int_value(_value(query, "limit"), 100),
+					_value(query, "consent_ref") or "", _private_history_limit(_value(query, "limit")),
 				)}, HTTPStatus.OK
 		if len(parts) == 3 and parts[1] == "gratitude" and parts[2] == "prompts":
 			if method == "GET":
 				return {"prompts": coping.list_gratitude_prompts(
 					principal, tenant, _value(query, "subject_ref") or "",
-					_value(query, "consent_ref") or "", _int_value(_value(query, "limit"), 100),
+					_value(query, "consent_ref") or "", _private_history_limit(_value(query, "limit")),
 				)}, HTTPStatus.OK
 			if method == "POST":
 				return coping.create_gratitude_prompt(
@@ -473,7 +478,7 @@ def _dispatch(
 			if method == "GET":
 				return {"habits": coping.habit_history(
 					principal, tenant, _value(query, "subject_ref") or "",
-					_value(query, "consent_ref") or "", _int_value(_value(query, "limit"), 100),
+					_value(query, "consent_ref") or "", _private_history_limit(_value(query, "limit")),
 				)}, HTTPStatus.OK
 		if len(parts) == 3 and parts[1] == "habits" and parts[2] == "completions" and method == "POST":
 			raise ValueError("Habit completions path requires /habits/{habit_id}/completions")

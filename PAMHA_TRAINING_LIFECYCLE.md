@@ -34,6 +34,16 @@ Every run should record:
 - parent model checkpoint and stage if continuing from a PAMHA checkpoint; otherwise an explicit fresh initialization marker;
 - the exact list of evaluation sets used for prompt/model selection, never merely a dataset name.
 
+Every prepared corpus must first pass the signed schema-v7 dataset gate:
+source/document provenance and permitted-use decisions, a structured privacy
+and de-identification assessment, the versioned poisoning screen, current
+three-authority approval for the exact training purpose, split/file integrity,
+and documented least-privilege storage controls. Preparation and training both
+require `PAMHA_DATASET_MANIFEST_KEY` and its key ID from an external secret
+manager; never store the key with the data. Pattern-based privacy and poisoning
+screens are heuristic and do not replace qualified review. The local CLI does
+not set filesystem ACLs or authenticate reviewer identities.
+
 Reserve final tests before training starts. Do not generate overlapping windows before the document/source split. Do not tune against the final test set. Re-running after a changed manifest or tokenizer must create a new run identity.
 
 ## Training acceptance policy

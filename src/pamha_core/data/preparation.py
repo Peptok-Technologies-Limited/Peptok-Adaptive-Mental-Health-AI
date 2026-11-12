@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import importlib.metadata
 import json
 import os
@@ -18,11 +19,13 @@ from typing import Any
 from .. import __version__
 from ..tokenizer import make_tokenizer
 from .cleaning import (
+	POISONING_SCREENING_VERSION,
 	clean_text,
 	document_digest,
 	identify_language,
 	near_duplicate_pairs,
 	pii_findings,
+	poisoning_findings,
 	quality_findings,
 	redact_pii,
 	sensitive_data_findings,
@@ -31,7 +34,7 @@ from .extractors import extract_documents
 from .registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
 from .splitting import split_document_groups
 
-PREPARED_SCHEMA_VERSION = 6
+PREPARED_SCHEMA_VERSION = 7
 
 
 def _sha256_file(path: Path) -> str:
@@ -52,6 +55,47 @@ def _package_version(package: str) -> str:
 def _canonical_digest(value: Any) -> str:
 	return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
 								separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _dataset_manifest_key() -> tuple[bytes, str]:
+	encoded_key = os.environ.get("PAMHA_DATASET_MANIFEST_KEY")
+	key_id = os.environ.get("PAMHA_DATASET_MANIFEST_KEY_ID")
+	if not encoded_key or not key_id:
+		raise RuntimeError(
+			"Set PAMHA_DATASET_MANIFEST_KEY and PAMHA_DATASET_MANIFEST_KEY_ID "
+			"from an external secret store to prepare or verify a training dataset")
+	try:
+		padding = "=" * (-len(encoded_key) % 4)
+		key = base64.b64decode(encoded_key + padding, altchars=b"-_", validate=True)
+	except ValueError as exc:
+		raise ValueError("PAMHA_DATASET_MANIFEST_KEY must be URL-safe base64") from exc
+	if len(key) < 32:
+		raise ValueError("PAMHA_DATASET_MANIFEST_KEY must decode to at least 32 bytes")
+	if not key_id.strip():
+		raise ValueError("PAMHA_DATASET_MANIFEST_KEY_ID must not be empty")
+	return key, key_id
+
+
+def _sign_dataset_manifest(manifest: dict[str, Any]) -> dict[str, str]:
+	key, key_id = _dataset_manifest_key()
+	unsigned = {name: value for name, value in manifest.items() if name != "integrity_signature"}
+	canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+	signature = hmac.new(key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+	return {"algorithm": "HMAC-SHA256", "key_id": key_id, "value": signature}
+
+
+def _verify_dataset_manifest_signature(manifest: dict[str, Any]) -> None:
+	signature = manifest.get("integrity_signature")
+	if not isinstance(signature, dict) or signature.get("algorithm") != "HMAC-SHA256":
+		raise ValueError("Prepared dataset manifest has no supported integrity signature")
+	_, key_id = _dataset_manifest_key()
+	if signature.get("key_id") != key_id:
+		raise ValueError("Dataset manifest signing key ID does not match")
+	expected = _sign_dataset_manifest(manifest)
+	if not isinstance(signature.get("value"), str) or not hmac.compare_digest(
+		signature["value"], expected["value"]
+	):
+		raise ValueError("Prepared dataset manifest signature mismatch")
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
@@ -310,6 +354,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 						  "personal_clinical_narrative_pattern", "minor_personal_context_pattern",
 						  "private_or_confidential_personal_content_pattern"],
 		"uncertain_pii_action": "quarantine", "language_identifier": _package_version("langdetect"),
+		"poisoning_screening": POISONING_SCREENING_VERSION,
 		"tokenizer_training_split": "train only", "tokenizer_algorithm": "SentencePiece BPE",
 		"split_group_strategy": "registered split_group_id when supplied, otherwise registered source document ID",
 		"cross_corpus_comparison": comparison_corpora,
@@ -344,7 +389,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 	row_records: list[dict[str, Any]] = []
 	outcomes: dict[str, dict[str, Any]] = {}
 	unique_digests: set[str] = set()
-	rejected_count = quarantined_count = duplicate_count = failed_count = 0
+	rejected_count = quarantined_count = duplicate_count = failed_count = poisoning_count = 0
 
 	for registered in documents:
 		document_id = registered["document_id"]
@@ -363,6 +408,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"attribution_requirements": registered["attribution_requirements"],
 			"date_acquired": registered["date_acquired"], "category": registered["category"],
 			"health_content_review_status": registered["health_content_review_status"],
+			"privacy_activity_id": registered["privacy_activity_id"],
 		})
 		if document_id not in selected_document_ids:
 			reason = "category_excluded_by_composition_limit"
@@ -399,6 +445,17 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			doc_quarantined = doc_rejected = doc_duplicates = 0
 			for record_index, (name, raw_text) in enumerate(extracted, start=1):
 				text = clean_text(raw_text)
+				poisoning_indicators = poisoning_findings(text)
+				if poisoning_indicators:
+					doc_quarantined += 1
+					poisoning_count += 1
+					outcomes[f"{document_id}:{record_index}"] = {
+						"document_id": f"{document_id}:{record_index}", "source_document_id": document_id,
+						"document_name": name, "source_id": registered["source_id"],
+						"status": "quarantined",
+						"reason": "training_data_poisoning_screening:" + ",".join(poisoning_indicators),
+					}
+					continue
 				sensitive_findings = sensitive_data_findings(text)
 				if sensitive_findings:
 					doc_quarantined += 1
@@ -593,7 +650,8 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		failure = {"run_id": run_id, "status": "failed", "counts": {
 			"registered_documents": len(documents), "accepted_documents": len(accepted),
 			"rejected_documents": rejected_count, "quarantined_documents": quarantined_count,
-			"duplicates": duplicate_count, "failed_documents": failed_count},
+			"duplicates": duplicate_count, "failed_documents": failed_count,
+			"poisoning_flagged_items": poisoning_count},
 			"processing_configuration": processing_configuration,
 			"errors": [str(exc)], "documents": list(outcomes.values())}
 		_write_report(run_dir / run_id, failure)
@@ -653,6 +711,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		"fractions": [validation_fraction, test_fraction],
 		"min_characters": min_characters, "near_duplicate_threshold": near_duplicate_threshold,
 		"category_limits": category_limits, "pii_action": pii_action,
+		"poisoning_screening": POISONING_SCREENING_VERSION,
 		"comparison_corpora": comparison_corpora,
 		"approval_snapshot_sha256": approval_snapshot["snapshot_sha256"],
 		"accepted_split_groups": sorted(
@@ -679,7 +738,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					 "datasets": _package_version("datasets"), "sentencepiece": _package_version("sentencepiece")},
 	}
 	version_digest = _canonical_digest(version_payload)
-	resolved_version = dataset_version or f"v6-{version_digest[:16]}"
+	resolved_version = dataset_version or f"v7-{version_digest[:16]}"
 	if not re.fullmatch(r"[A-Za-z0-9._-]+", resolved_version):
 		raise ValueError("dataset_version may only contain letters, numbers, dot, underscore, and hyphen")
 	final_dir = tenant_output / resolved_version
@@ -736,6 +795,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"quarantined_items": quarantined_count,
 			"duplicates": duplicate_count + len(near_duplicates) + cross_corpus_near_duplicate_count,
 			"failed_source_documents": failed_count,
+			"poisoning_flagged_items": poisoning_count,
 			"training_records": split_record_counts["train"],
 			"validation_records": split_record_counts["validation"],
 			"test_records": split_record_counts["test"],
@@ -762,6 +822,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"file_sha256": file_checksums,
 		}
 		manifest["manifest_sha256"] = _canonical_digest(manifest)
+		manifest["integrity_signature"] = _sign_dataset_manifest(manifest)
 		(staging / "dataset_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 		report = {
 			"run_id": run_id, "status": "complete", "dataset_version": resolved_version,
@@ -781,7 +842,8 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		failure = {"run_id": run_id, "status": "failed", "counts": {
 			"registered_source_documents": len(documents), "accepted_text_documents": len(accepted),
 			"rejected_items": rejected_count, "quarantined_items": quarantined_count,
-			"duplicates": duplicate_count + len(near_duplicates), "failed_source_documents": failed_count},
+			"duplicates": duplicate_count + len(near_duplicates), "failed_source_documents": failed_count,
+			"poisoning_flagged_items": poisoning_count},
 			"processing_configuration": processing_configuration,
 			"errors": [f"{type(exc).__name__}: {exc}"], "documents": list(outcomes.values())}
 		_write_report(run_dir / run_id, failure)
@@ -840,6 +902,9 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 	dataset_dir = dataset_dir.resolve(strict=True)
 	manifest_path = dataset_dir / "dataset_manifest.json"
 	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+	if not isinstance(manifest, dict):
+		raise TypeError("Prepared dataset manifest must be a JSON object")
+	_verify_dataset_manifest_signature(manifest)
 	if manifest.get("schema_version") != PREPARED_SCHEMA_VERSION or manifest.get("status") != "complete":
 		raise ValueError("Unsupported or incomplete prepared dataset manifest")
 	tenant_scope = manifest.get("tenant_scope")
@@ -850,6 +915,7 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 	claimed_manifest_hash = manifest.get("manifest_sha256")
 	unsigned = dict(manifest)
 	unsigned.pop("manifest_sha256", None)
+	unsigned.pop("integrity_signature", None)
 	if claimed_manifest_hash != _canonical_digest(unsigned):
 		raise ValueError("Dataset manifest checksum mismatch")
 	if not manifest.get("dataset_version") or not manifest.get("dataset_identity"):
@@ -959,6 +1025,7 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 			or source.get("license_name") != live_source["license_name"]
 			or source.get("license_version") != live_source["license_version"]
 			or source.get("source_type") != live_source["source_type"]
+			or source.get("privacy_activity_id") != live_source["privacy_activity_id"]
 		):
 			raise ValueError("Prepared source inventory differs from its approval snapshot")
 	approved_source_document_ids = {
@@ -995,6 +1062,12 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 				record = json.loads(line)
 				if not isinstance(record, dict) or not isinstance(record.get("text"), str):
 					raise TypeError(f"Invalid {split_name} record at line {line_number}")
+				if pii_findings(record["text"]) or sensitive_data_findings(record["text"]):
+					raise ValueError(
+						f"Privacy screening failed for prepared {split_name} record at line {line_number}")
+				if poisoning_findings(record["text"]):
+					raise ValueError(
+						f"Poisoning screening failed for prepared {split_name} record at line {line_number}")
 				document_id = record.get("source_document_id")
 				group_id = record.get("split_group_id")
 				if not isinstance(document_id, str) or document_id not in snapshot_documents:

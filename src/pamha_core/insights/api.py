@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from http import HTTPStatus
-import json
 from typing import Any, Callable
 
 from ..api import Authenticator, StartResponse
+from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
+from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from ..score.contracts import ObservationOrigin
 from .contracts import (
-	InsightClassification,
 	InsightObservation,
 	InsightReport,
 	InsightRequest,
@@ -22,9 +23,11 @@ _OPTIONAL_OBSERVATION_FIELDS = {"evidence_ref", "topic_codes"}
 
 
 def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticator,
-					max_request_bytes: int = 262_144) -> Callable[..., list[bytes]]:
+					max_request_bytes: int = 262_144,
+					rate_limiter: TenantRateLimiter | None = None) -> Callable[..., list[bytes]]:
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		if environ.get("PATH_INFO") != "/v1/insights/generate":
@@ -43,6 +46,12 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
+		decision = limiter.check(principal.tenant_id)
+		if not decision.allowed:
+			return _json_response(
+				start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "rate_limited"},
+				[("Retry-After", str(decision.retry_after_seconds))],
+			)
 		try:
 			content_length = int(environ.get("CONTENT_LENGTH", ""))
 		except ValueError:
@@ -52,7 +61,7 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 			return _json_response(start_response, HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
 								 {"error": "request_too_large"})
 		try:
-			payload = json.loads(environ["wsgi.input"].read(content_length))
+			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
 			if not isinstance(payload, dict) or set(payload) != _REQUEST_FIELDS:
 				raise ValueError("Request fields do not match insights contract v1")
 			if not isinstance(payload["as_of"], str) or not isinstance(payload["observations"], list):
@@ -103,16 +112,21 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 
 
 def _json_response(start_response: StartResponse, status: HTTPStatus,
-				   body: dict[str, Any]) -> list[bytes]:
+				   body: dict[str, Any],
+				   extra_headers: list[tuple[str, str]] | None = None) -> list[bytes]:
 	encoded = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 	headers = [
 		("Content-Type", "application/json; charset=utf-8"),
 		("Content-Length", str(len(encoded))),
 		("Cache-Control", "no-store"),
 		("X-Content-Type-Options", "nosniff"),
+		("X-Frame-Options", "DENY"),
+		("Referrer-Policy", "no-referrer"),
 	]
 	if status is HTTPStatus.UNAUTHORIZED:
 		headers.append(("WWW-Authenticate", "Bearer"))
+	if extra_headers:
+		headers.extend(extra_headers)
 	start_response(f"{status.value} {status.phrase}", headers)
 	return [encoded]
 

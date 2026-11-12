@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:pamha:schemas:prepared-dataset:v6",
+  "$id": "urn:pamha:schemas:prepared-dataset:v7",
   "title": "PAMHA-Core Prepared Dataset Manifest",
   "type": "object",
   "required": [
@@ -21,11 +21,12 @@
     "versions",
     "tokenizer",
     "file_sha256",
-    "manifest_sha256"
+    "manifest_sha256",
+    "integrity_signature"
   ],
   "properties": {
     "schema_version": {
-      "const": 6
+      "const": 7
     },
     "tenant_scope": {
       "type": "string",
@@ -78,7 +79,8 @@
           "redistribution_restrictions",
           "attribution_requirements",
           "date_acquired",
-          "category"
+          "category",
+          "privacy_activity_id"
         ],
         "properties": {
           "source_id": {
@@ -123,6 +125,10 @@
           },
           "public_domain_verification": {
             "type": "string"
+          },
+          "privacy_activity_id": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
@@ -345,6 +351,16 @@
     "manifest_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "integrity_signature": {
+      "type": "object",
+      "required": ["algorithm", "key_id", "value"],
+      "properties": {
+        "algorithm": {"const": "HMAC-SHA256"},
+        "key_id": {"type": "string", "minLength": 1},
+        "value": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "additionalProperties": false
     }
   }
 }
