@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from http import HTTPStatus
-import json
 from typing import Any, Callable
 
 from ..api import Authenticator, StartResponse
+from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
+from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from .contracts import (
 	ObservationOrigin,
-	ScoreStatus,
 	WellbeingObservation,
 	WellbeingScoreRequest,
 	WellbeingScoreResult,
@@ -22,9 +23,11 @@ _OBSERVATION_OPTIONAL_FIELDS = {"evidence_ref"}
 
 
 def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
-					max_request_bytes: int = 262_144) -> Callable[..., list[bytes]]:
+					max_request_bytes: int = 262_144,
+					rate_limiter: TenantRateLimiter | None = None) -> Callable[..., list[bytes]]:
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO")
@@ -44,6 +47,12 @@ def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
+		decision = limiter.check(principal.tenant_id)
+		if not decision.allowed:
+			return _json_response(
+				start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "rate_limited"},
+				[("Retry-After", str(decision.retry_after_seconds))],
+			)
 		try:
 			content_length = int(environ.get("CONTENT_LENGTH", ""))
 		except ValueError:
@@ -53,7 +62,7 @@ def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
 			return _json_response(start_response, HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
 								 {"error": "request_too_large"})
 		try:
-			payload = json.loads(environ["wsgi.input"].read(content_length))
+			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
 			if not isinstance(payload, dict):
 				raise ValueError("Request must be a JSON object")
 			if path == "/v1/scores/calculate":
@@ -128,6 +137,8 @@ def _json_response(start_response: StartResponse, status: HTTPStatus,
 			("Content-Length", str(len(encoded))),
 			("Cache-Control", "no-store"),
 			("X-Content-Type-Options", "nosniff"),
+			("X-Frame-Options", "DENY"),
+			("Referrer-Policy", "no-referrer"),
 			*( [("WWW-Authenticate", "Bearer")] if status is HTTPStatus.UNAUTHORIZED else [] ),
 		])
 		return [encoded]

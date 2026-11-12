@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
+from ..storage_security import require_local_sqlite
 from .registry import TaxonomyRegistry
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,6 +91,7 @@ class KnowledgeRepository:
 		knowledge_dir: str | Path,
 		embedding_provider: EmbeddingProvider | None = None,
 	):
+		require_local_sqlite("PAMHA_ENVIRONMENT")
 		self.database_path = Path(database_path)
 		self.documents_dir = Path(documents_dir)
 		self.knowledge_dir = Path(knowledge_dir)
@@ -418,7 +420,13 @@ class KnowledgeRepository:
 		max_file_bytes: int = 20_000_000,
 	) -> IngestionResult:
 		self._require_identity(tenant_id, actor)
-		if not isinstance(file_name, str) or Path(file_name).name != file_name or file_name in {"", ".", ".."}:
+		if (
+			not isinstance(file_name, str)
+			or Path(file_name).name != file_name
+			or "\\" in file_name
+			or "\x00" in file_name
+			or file_name in {"", ".", ".."}
+		):
 			raise ValueError("file_name must be a plain file name")
 		if not isinstance(content, bytes) or len(content) > max_file_bytes:
 			raise ValueError("Document content must be bytes within the configured size limit")

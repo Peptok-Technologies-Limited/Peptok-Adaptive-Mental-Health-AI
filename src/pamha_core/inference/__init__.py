@@ -63,11 +63,18 @@ from .security import (
 	TenantManager,
 	TenantQuota,
 )
+from .security_evaluation import (
+	assess_canary_exposure,
+	assess_membership_inference,
+	score_membership_examples,
+)
 from .storage import ArtifactStore, LocalArtifactStore
 
 __all__ = [
 	"LoadedModel",
 	"AccessPolicy",
+	"assess_canary_exposure",
+	"assess_membership_inference",
 	"AlertEvaluator",
 	"AlertRule",
 	"ArtifactStore",
@@ -107,6 +114,7 @@ __all__ = [
 	"QuotaTracker",
 	"RequestGuard",
 	"RequestScheduler",
+	"score_membership_examples",
 	"RegressionDecision",
 	"RegressionGate",
 	"RegressionThresholds",

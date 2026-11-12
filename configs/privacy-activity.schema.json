@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pamha:schemas:privacy-processing-activity:v1",
+  "title": "PAMHA Privacy Processing Activity Assessment",
+  "type": "object",
+  "required": [
+    "controller",
+    "purpose",
+    "jurisdictions",
+    "jurisdiction_assessments",
+    "personal_data_processed",
+    "minors_data_processed",
+    "data_categories",
+    "legal_basis_by_jurisdiction",
+    "consent",
+    "children",
+    "hipaa_assessment",
+    "pipeda_assessment",
+    "data_subject_rights",
+    "retention",
+    "access_policy",
+    "cross_border_transfers",
+    "privacy_impact_assessment"
+  ],
+  "properties": {
+    "controller": {"type": "string", "minLength": 1},
+    "purpose": {"type": "string", "minLength": 1},
+    "jurisdictions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["EU_GDPR", "UK_GDPR", "UGANDA_PDPA", "US", "CANADA_PIPEDA"]}
+    },
+    "jurisdiction_assessments": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status", "rationale", "reviewed_by"],
+        "properties": {
+          "status": {"enum": ["applicable", "not_applicable", "blocked"]},
+          "rationale": {"type": "string", "minLength": 1},
+          "reviewed_by": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "personal_data_processed": {"type": "boolean"},
+    "minors_data_processed": {"type": "boolean"},
+    "data_categories": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "legal_basis_by_jurisdiction": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["basis", "rationale", "reviewed_by"],
+        "properties": {
+          "basis": {"type": "string", "minLength": 1},
+          "rationale": {"type": "string", "minLength": 1},
+          "reviewed_by": {"type": "string", "minLength": 1},
+          "evidence_reference": {"type": "string"}
+        }
+      }
+    },
+    "consent": {
+      "type": "object",
+      "required": ["required", "status", "capture_method", "withdrawal_process"],
+      "properties": {
+        "required": {"type": "boolean"},
+        "status": {"enum": ["implemented", "not_required", "blocked"]},
+        "capture_method": {"type": "string", "minLength": 1},
+        "withdrawal_process": {"type": "string", "minLength": 1}
+      }
+    },
+    "children": {
+      "type": "object",
+      "required": ["coppa_assessment", "adolescent_safeguards", "adolescent_safeguards_status"],
+      "properties": {
+        "coppa_assessment": {"enum": ["assessed_applicable", "assessed_not_applicable", "blocked"]},
+        "adolescent_safeguards": {"type": "string", "minLength": 1},
+        "adolescent_safeguards_status": {"enum": ["implemented", "not_applicable", "blocked"]}
+      }
+    },
+    "hipaa_assessment": {
+      "type": "object",
+      "required": ["status", "rationale"],
+      "properties": {
+        "status": {"enum": ["assessed_applicable", "assessed_not_applicable", "blocked"]},
+        "rationale": {"type": "string", "minLength": 1},
+        "covered_entity_or_business_associate": {"type": "boolean"}
+      }
+    },
+    "pipeda_assessment": {
+      "type": "object",
+      "required": ["status", "provinces_assessed", "rationale"],
+      "properties": {
+        "status": {"enum": ["assessed_applicable", "assessed_not_applicable", "blocked"]},
+        "provinces_assessed": {"type": "array", "items": {"type": "string"}},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    },
+    "data_subject_rights": {
+      "type": "object",
+      "required": ["intake_channel", "procedure_reference", "identity_verification", "deletion_propagation"],
+      "properties": {
+        "intake_channel": {"type": "string", "minLength": 1},
+        "procedure_reference": {"type": "string", "minLength": 1},
+        "identity_verification": {"type": "string", "minLength": 1},
+        "deletion_propagation": {"type": "string", "minLength": 1}
+      }
+    },
+    "retention": {
+      "type": "object",
+      "required": ["trigger", "effective_from", "period_days", "disposition", "enforcement_status", "deletion_owner"],
+      "properties": {
+        "trigger": {"type": "string", "minLength": 1},
+        "effective_from": {"type": "string", "format": "date"},
+        "period_days": {"type": "integer", "minimum": 1},
+        "disposition": {"enum": ["delete", "anonymize"]},
+        "enforcement_status": {"const": "implemented"},
+        "deletion_owner": {"type": "string", "minLength": 1}
+      }
+    },
+    "access_policy": {
+      "type": "object",
+      "required": ["roles", "least_privilege", "audit_logging", "policy_reference"],
+      "properties": {
+        "roles": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "least_privilege": {"const": true},
+        "audit_logging": {"const": true},
+        "policy_reference": {"type": "string", "minLength": 1}
+      }
+    },
+    "cross_border_transfers": {
+      "type": "object",
+      "required": ["status", "destinations", "safeguards"],
+      "properties": {
+        "status": {"enum": ["local_only", "assessed", "blocked"]},
+        "destinations": {"type": "array", "items": {"type": "string"}},
+        "safeguards": {"type": "string", "minLength": 1}
+      }
+    },
+    "privacy_impact_assessment": {
+      "type": "object",
+      "required": ["status", "rationale"],
+      "properties": {
+        "status": {"enum": ["completed", "documented_not_required", "blocked"]},
+        "rationale": {"type": "string", "minLength": 1},
+        "evidence_reference": {"type": "string"}
+      }
+    }
+  },
+  "additionalProperties": false
+}

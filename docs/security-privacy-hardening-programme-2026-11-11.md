@@ -38,6 +38,26 @@ Focused inference security, API, and service tests passed (**16 passed**); the c
 
 **Residual P0 work:** the repository does not implement an identity provider, MFA challenge/attestation, privileged admin console, secret manager, automated key rotation/deployment, or isolated development/staging/production infrastructure. `mfa_verified` must only be set by a trusted host authenticator after its MFA check; a caller-controlled assertion is not sufficient. The example uses a mounted credentials file and is for local configuration only. Therefore the acceptance criterion is **not yet met for production**; host identity, secret storage, environment isolation, developer access, and operational rotation still need independent deployment verification.
 
+## Priority 4 Model Security Update
+
+The model-security work adds authenticated format-v3 training checkpoints
+(HMAC-SHA256 with an externally supplied key), explicit release privacy-attack
+assessment utilities for score-based membership inference and exact synthetic
+canary recovery, and regression tests for checkpoint tampering, quotas, model
+access, and prompt text that attempts to override authorization. See
+[Model security and AI safety assessment](model-security-and-ai-safety.md).
+
+These are implementation controls and synthetic software tests, not evidence
+that a trained PAMHA model resisted adaptive attacks. The current generator has
+no tool execution interface; this means prompt text cannot itself perform an
+application action, not that generated content is safe or jailbreak-resistant.
+The evaluation acceptance criterion remains **open** until a release candidate
+is evaluated with governed member/non-member samples, synthetic canaries,
+versioned adversarial prompts, and extraction-style queries, with approved
+thresholds and accountable residual-risk review. Production-wide quotas,
+independently signed inference-registry manifests, differential privacy, and
+deployment identity/key/storage controls also remain open.
+
 ## Scope and Evidence
 
 Reviewed repository code, configuration, CI, tests, and existing governance/readiness documentation for identity, authorization, consent, persistence, training-data gates, privacy screening, inference, model artifacts, deployment, dependency checks, and operational procedures. The local Git inventory showed no tracked corpus, checkpoint, local database, or credential file beyond placeholders/examples.
@@ -182,6 +202,87 @@ Use OWASP ASVS for application verification planning, OWASP Top 10 for vulnerabi
 | Prioritized remediation plan | Findings SP-01 through SP-12 and phased gates recorded here. |
 | Automated security testing framework | Partial CI, unit tests, Bandit, and runtime `pip-audit`; coverage and gates remain incomplete. |
 | Final security readiness assessment | **Not ready for real-user or production use.** Requires Phase 2-6 evidence and independent sign-off. |
+
+## Priority 5 Database and Storage Security Update (2026-11-12)
+
+Sensitive SQLite repositories for recommendations (including journal-like
+records), wellbeing scores, and tenant knowledge now fail to initialize unless
+`PAMHA_ENVIRONMENT` explicitly identifies local development or testing. This
+prevents these plaintext SQLite backends from being selected in staging or
+production. The recommendations API also has a default in-process tenant
+request limiter and caps private-history pages at 100 records.
+
+These are safety gates and API-side defense-in-depth, not encryption or
+production isolation. SQLite data, journals, and audit events remain plaintext;
+the mutation audit is not tamper-resistant and reads are not comprehensively
+audited. A production encrypted database adapter, database-enforced tenant
+isolation, isolated service identities/keys, protected backups and restores,
+TLS deployment verification, and distributed extraction monitoring remain
+unimplemented. See [Database and storage security](database-and-storage-security.md).
+The Priority 5 acceptance criterion remains **open**; do not process real-user
+health data with the included SQLite repositories.
+
+## Priority 6 API and Application Security Update (2026-11-12)
+
+Added consistent strict JSON parsing that rejects duplicate keys and
+non-standard numeric values; enabled default bounded per-tenant request
+limiting for assessment, insight, score, and verification APIs; retained
+existing recommendation and knowledge throttles; added standard response
+security headers to the score/insight/verification/assessment APIs; and
+restricted knowledge upload names/types at the repository/API boundary.
+
+These are code-level controls, not evidence of OWASP conformance. Rate limits
+are process-local; identity verification remains injected; TLS and trusted
+proxy configuration are deployment responsibilities. This codebase has no
+browser-cookie session or account lifecycle endpoints, so CSRF/session and
+account-enumeration flows require controls in any integrating identity/UI
+system. See [API and application security](api-application-security.md) for
+the ASVS/API Top 10 status and pre-production verification plan. Priority 6
+remains **open** pending full route testing and independent deployment review.
+
+## Priorities 7-10 — Infrastructure, Response, Health Data, and Independent Review
+
+The local inference container has non-root/read-only/capability-drop protections.
+Dependabot is scheduled weekly. Added `.github/workflows/security-assurance.yml`
+to scan all application source for high-severity Bandit findings, audit the
+runtime dependency set, review pull-request dependency changes, and validate
+and scan the AWS Terraform foundation. Added `infra/aws/foundation` with
+private multi-AZ networking, VPC endpoints, scoped security groups and ECS
+roles, encrypted/versioned artifact and audit buckets, CloudTrail and VPC flow
+logs, S3 access logs, and notification wiring. Local Terraform format,
+validation, dependency-graph, and Checkov scans pass; local Bandit high-severity
+scan returned no findings. The Docker daemon is unavailable and workflow
+execution on GitHub has not been observed. The foundation has not been applied
+to AWS, and its SNS topic has no subscriber. There is no deployable application
+stack: inference still requires a local SQLite model registry and local
+artifacts, so storage integration, ingress, image scanning/signing, and backup
+recovery remain deployment gates.
+See
+[Infrastructure and cloud security](infrastructure-cloud-security.md).
+
+Expanded operational requirements for centralized event monitoring,
+tamper-evident audit export, breach handling, recovery exercises, and compliance
+reporting are recorded in
+[Security monitoring, audit, and incident response](security-monitoring-and-incident-response.md).
+No deployed durable event pipeline, protected cross-account audit store,
+incident on-call roster, or executed tabletop/restore evidence is present.
+
+Added [Mental-health data protection](mental-health-data-protection.md) to
+document existing owner/tenant-scoped application behavior and clinical,
+journal, therapist, minor, crisis, profiling, and social/clinical separation
+gaps. No therapist portal, age assurance, youth safeguarding workflow, or
+clinical record access system is supplied here; real-user clinical deployment
+remains blocked.
+
+Added an [Independent security verification plan](independent-security-verification.md)
+with evidence requirements for penetration testing, privacy review, access
+control, AI red teaming, disaster recovery, and independent sign-off. None of
+these external exercises has been evidenced as completed.
+
+**Status:** Priorities 7, 8, 9, and 10 remain **open** for production. The new
+workflow and documents are repository controls and plans, not proof of cloud
+security, operational monitoring, clinical safety, legal compliance, or
+independent verification.
 
 ## Audit Reproduction Notes
 

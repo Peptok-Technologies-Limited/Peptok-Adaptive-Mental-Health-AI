@@ -62,6 +62,14 @@ authority decision appends a new history entry and supersedes only that
 authority's current decision for the selected documents and purpose. Pending,
 deferred, rejected, and restricted records are never silently promoted.
 
+Before any record can enter a prepared corpus, its approved document review
+must also contain a structured `governance_assessment` documenting provenance,
+licence/use review, privacy review, de-identification assessment, poisoning
+review, and restricted access. Preparation then runs privacy and poisoning
+screens and records integrity/version metadata. The assessment is a human
+review record, not a software guarantee that an anonymisation method is
+effective or that heuristic screening finds every threat.
+
 An explicit `false` commercial-training permission is recorded as a scope
 restriction: it does not automatically veto a specifically approved
 non-commercial tokenizer, pretraining, or fine-tuning activity, and any such
@@ -131,3 +139,24 @@ Existing pending records remain pending until the three officers make and
 record their own decisions. Legacy evidence references remain historical:
 missing attachment files neither authorize a use nor block a new authority
 assessment.
+
+## Training release integrity and access
+
+Prepared dataset manifests use schema v7 and require an HMAC-SHA256 signature.
+Set `PAMHA_DATASET_MANIFEST_KEY` to a URL-safe base64 key of at least 32 bytes
+and `PAMHA_DATASET_MANIFEST_KEY_ID` to its non-empty identifier from an
+external secret manager for both preparation and every later verification.
+Keep this key outside the repository, registry, dataset, and logs, and restrict
+it to authorized data stewards and training jobs. The signature authenticates
+the manifest and its recorded file hashes; training recomputes file hashes
+before consuming the train/validation records. The training run manifest binds
+the dataset version, manifest digest, signature, approval snapshot, config,
+tokenizer, code revision, software, hardware, and seed.
+
+The local CLI cannot authenticate reviewer identities or set a universal
+filesystem ACL. Enforce least-privilege access on the registry, raw corpus,
+prepared releases, and signing key in the deployment/storage layer, and record
+that access-control review in each document's governance assessment. A hash or
+signature does not substitute for backups, immutable storage, or protecting
+the signing key. Older unsigned prepared releases must be regenerated before
+training.

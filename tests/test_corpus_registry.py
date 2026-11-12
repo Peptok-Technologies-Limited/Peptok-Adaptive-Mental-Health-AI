@@ -4,12 +4,14 @@ import json
 import sqlite3
 
 import pytest
+from privacy_fixtures import register_synthetic_privacy_activity
 
 from pamha_core.data import DatasetRegistry, prepare_corpus, split_document_groups
 from pamha_core.data.preparation import _check_approval, verify_prepared_dataset
 
 
 def register_source(registry: DatasetRegistry, *, commercial_permission=True) -> str:
+	privacy_activity_id = register_synthetic_privacy_activity(registry)
 	return registry.register_source(
 		dataset_name="Synthetic demonstration source", original_source="Synthetic test fixture",
 		publisher="Test publisher", license_name="Test-only permission",
@@ -18,7 +20,7 @@ def register_source(registry: DatasetRegistry, *, commercial_permission=True) ->
 		source_type="other_approved",
 		modification_restrictions="Test only", redistribution_restrictions="Test only",
 		attribution_requirements="Test attribution", date_acquired="2026-01-01",
-		category="general_language")
+		category="general_language", privacy_activity_id=privacy_activity_id)
 
 
 def approved_review_details() -> dict:
@@ -34,6 +36,15 @@ def approved_review_details() -> dict:
 		"minors_personal_information_excluded": True,
 		"public_domain_verified": False,
 		"review_notes": "Synthetic test evidence only; not a legal clearance template.",
+		"governance_assessment": {
+			"provenance": "verified",
+			"license_and_permitted_use": "reviewed",
+			"privacy": "reviewed",
+			"deidentification": "assessed",
+			"poisoning": "reviewed",
+			"access_control": "restricted",
+			"notes": "Synthetic test-only governance assessment.",
+		},
 	}
 
 
@@ -78,6 +89,25 @@ def test_legacy_document_review_evidence_does_not_authorize_training(tmp_path):
 	)["status"] == "PENDING_COMPLIANCE_REVIEW"
 	with registry._connect() as connection:
 		assert connection.execute("SELECT COUNT(*) FROM approval_history").fetchone()[0] == 1
+
+
+def test_training_approval_requires_documented_governance_assessment(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "fixture.txt"
+	document_path.write_text("Synthetic approved training review fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	evidence_path = tmp_path / "evidence.txt"
+	evidence_path.write_text("Synthetic governance evidence.", encoding="utf-8")
+	registry.review_document(
+		document_id, status="approved", reviewer="test", reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+		details=approved_review_details() | {"governance_assessment": None},
+	)
+	record_three_authority_approvals(registry, source_id, [document_id])
+	with pytest.raises(TypeError, match="no structured governance assessment"):
+		registry.authority_approval_snapshot([document_id], purpose="tokenizer_fitting")
 
 
 def test_missing_legacy_evidence_attachment_does_not_invalidate_snapshot(tmp_path):
@@ -408,7 +438,10 @@ def test_noncommercial_training_can_be_conditionally_approved_without_commercial
 ):
 	monkeypatch.setenv("PAMHA_TEST_SET_KEY", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
 	monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "noncommercial-training-test")
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY", base64.urlsafe_b64encode(b"m" * 32).decode("ascii"))
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY_ID", "noncommercial-manifest-test")
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	privacy_activity_id = register_synthetic_privacy_activity(registry)
 	source_id = registry.register_source(
 		dataset_name="Noncommercial synthetic source",
 		original_source="Synthetic fixture",
@@ -424,6 +457,7 @@ def test_noncommercial_training_can_be_conditionally_approved_without_commercial
 		attribution_requirements="Test fixture",
 		date_acquired="2026-01-01",
 		category="general_language",
+		privacy_activity_id=privacy_activity_id,
 	)
 	document_ids = []
 	for index, text in enumerate((
@@ -431,9 +465,18 @@ def test_noncommercial_training_can_be_conditionally_approved_without_commercial
 		"Synthetic noncommercial passage two describes thoughtful questions and useful examples.",
 		"Synthetic noncommercial passage three describes precise language and respectful discussion.",
 	)):
+		evidence_path = tmp_path / "noncommercial-evidence.txt"
+		evidence_path.write_text("Synthetic test evidence.", encoding="utf-8")
 		document_path = tmp_path / f"noncommercial-training-{index}.txt"
 		document_path.write_text(text, encoding="utf-8")
-		document_ids.append(registry.register_document(source_id, document_path))
+		document_id = registry.register_document(source_id, document_path)
+		registry.review_document(
+			document_id, status="approved", reviewer="synthetic-reviewer",
+			reviewed_at="2026-01-02", evidence_ref=str(evidence_path),
+			evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+			details=approved_review_details(),
+		)
+		document_ids.append(document_id)
 	record_three_authority_approvals(
 		registry, source_id, document_ids, purpose="tokenizer_fitting",
 		decision="APPROVED_WITH_CONDITIONS",
@@ -464,6 +507,8 @@ def test_noncommercial_training_can_be_conditionally_approved_without_commercial
 def test_three_authorities_can_record_conditional_tokenizer_approval(tmp_path, monkeypatch):
 	monkeypatch.setenv("PAMHA_TEST_SET_KEY", base64.urlsafe_b64encode(b"k" * 32).decode("ascii"))
 	monkeypatch.setenv("PAMHA_TEST_SET_KEY_ID", "three-authority-workflow-test")
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY", base64.urlsafe_b64encode(b"m" * 32).decode("ascii"))
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY_ID", "three-authority-manifest-test")
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(registry)
 	texts = [
@@ -472,10 +517,19 @@ def test_three_authorities_can_record_conditional_tokenizer_approval(tmp_path, m
 		"Synthetic English passage three describes precise language, organized ideas, and respectful discussion.",
 	]
 	document_ids = []
+	evidence_path = tmp_path / "three-authority-evidence.txt"
+	evidence_path.write_text("Synthetic test evidence.", encoding="utf-8")
 	for index, text in enumerate(texts):
 		path = tmp_path / f"source-{index}.txt"
 		path.write_text(text, encoding="utf-8")
-		document_ids.append(registry.register_document(source_id, path))
+		document_id = registry.register_document(source_id, path)
+		registry.review_document(
+			document_id, status="approved", reviewer="synthetic-reviewer",
+			reviewed_at="2026-01-02", evidence_ref=str(evidence_path),
+			evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+			details=approved_review_details(),
+		)
+		document_ids.append(document_id)
 	record_three_authority_approvals(
 		registry, source_id, document_ids, decision="APPROVED_WITH_CONDITIONS",
 		conditions=["Synthetic test condition: tokenizer experimentation only."],

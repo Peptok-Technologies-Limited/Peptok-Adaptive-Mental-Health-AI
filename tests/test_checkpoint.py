@@ -57,7 +57,7 @@ def test_checkpoint_restores_state_and_rejects_identity_mismatch(tmp_path):
 	assert optimizer.state
 	assert verify_checkpoint(path) == _sha256(path)
 	checkpoint = load_checkpoint_payload(path)
-	assert checkpoint["format_version"] == 2
+	assert checkpoint["format_version"] == 3
 	assert checkpoint["tokens_processed"] == 64
 	assert checkpoint["training_state"]["tokens_processed"] == 64
 
@@ -79,6 +79,47 @@ def test_checkpoint_rejects_corruption_and_incompatible_architecture(tmp_path):
 	path.write_bytes(path.read_bytes() + b"corruption")
 	with pytest.raises(ValueError, match="SHA-256 mismatch"):
 		load_checkpoint(path, "identity", model, optimizer, scaler, torch.device("cpu"))
+
+
+def test_checkpoint_signature_detects_rewritten_checksum_sidecar(tmp_path):
+	config = ModelConfig(vocab_size=32, context_length=4, width=8, layers=1, heads=2)
+	model = PAMHACore(config)
+	path = tmp_path / "signed-checkpoint.pt"
+	save_checkpoint(path, model, _make_optimizer(model), create_grad_scaler(enabled=False), 1, "id", {}, 7)
+	path.write_bytes(path.read_bytes() + b"attacker-rewrite")
+	path.with_name(path.name + ".sha256").write_text(
+		f"{_sha256(path)}  {path.name}\n", encoding="ascii",
+	)
+	with pytest.raises(ValueError, match="authentication signature mismatch"):
+		load_checkpoint_payload(path)
+
+
+def test_checkpoint_save_requires_external_signing_key(tmp_path, monkeypatch):
+	config = ModelConfig(vocab_size=32, context_length=4, width=8, layers=1, heads=2)
+	model = PAMHACore(config)
+	path = tmp_path / "unsigned-checkpoint.pt"
+	monkeypatch.delenv("PAMHA_CHECKPOINT_SIGNING_KEY")
+	with pytest.raises(ValueError, match="external secret store"):
+		save_checkpoint(path, model, _make_optimizer(model), create_grad_scaler(enabled=False), 1, "id", {}, 7)
+	assert not path.exists()
+
+
+def test_v3_checkpoint_requires_signature_and_v2_requires_checksum(tmp_path):
+	config = ModelConfig(vocab_size=32, context_length=4, width=8, layers=1, heads=2)
+	model = PAMHACore(config)
+	path = tmp_path / "checkpoint.pt"
+	save_checkpoint(path, model, _make_optimizer(model), create_grad_scaler(enabled=False), 1, "id", {}, 7)
+	path.with_name(path.name + ".sig").unlink()
+	with pytest.raises(ValueError, match="authentication signature"):
+		load_checkpoint_payload(path)
+
+	legacy_path = tmp_path / "legacy-v2.pt"
+	torch.save({
+		"format_version": 2,
+		"software_versions": {"pytorch": str(torch.__version__)},
+	}, legacy_path)
+	with pytest.raises(ValueError, match="integrity sidecar"):
+		load_checkpoint_payload(legacy_path)
 
 
 def test_checkpoint_manager_tracks_roles_without_duplicate_final_file(tmp_path):

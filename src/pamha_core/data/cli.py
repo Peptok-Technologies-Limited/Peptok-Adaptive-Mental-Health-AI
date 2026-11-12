@@ -22,6 +22,13 @@ def _json_object(path: Path) -> dict:
 	return value
 
 
+def _json_array(path: Path) -> list:
+	value = json.loads(path.read_text(encoding="utf-8"))
+	if not isinstance(value, list):
+		raise ValueError(f"Expected a JSON array in {path}")
+	return value
+
+
 def main() -> None:
 	parser = argparse.ArgumentParser(description="Register, review, prepare, and verify PAMHA-Core datasets")
 	commands = parser.add_subparsers(dest="command", required=True)
@@ -36,6 +43,95 @@ def main() -> None:
 	command.add_argument("--metadata-json", type=Path, required=True,
 					 help="JSON source metadata; see configs/registry-demonstration.json")
 
+	command = commands.add_parser(
+		"record-privacy-activity",
+		help="Record a reviewed privacy-processing activity and jurisdictional assessment",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+	command.add_argument("--record-json", type=Path, required=True)
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--reviewed-at", required=True, help="ISO date")
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTP(S) source")
+	command.add_argument("--evidence-sha256", required=True)
+
+	command = commands.add_parser(
+		"revoke-privacy-activity", help="Suspend a processing activity and block linked training data",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--reviewed-at", required=True, help="ISO date")
+	command.add_argument("--reason", required=True)
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTP(S) source")
+	command.add_argument("--evidence-sha256", required=True)
+
+	command = commands.add_parser(
+		"show-privacy-activity-history", help="Show append-only privacy activity revisions",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+
+	command = commands.add_parser(
+		"show-privacy-activity", help="Show the current approved privacy activity record",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+
+	command = commands.add_parser("record-consent", help="Append a subject consent or withdrawal record")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+	command.add_argument("--subject-token", required=True, help="Opaque random token; never a direct identifier")
+	command.add_argument("--purpose", required=True)
+	command.add_argument("--status", choices=("granted", "withdrawn", "revoked"), required=True)
+	command.add_argument("--recorded-at", required=True, help="ISO date")
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTP(S) source")
+	command.add_argument("--evidence-sha256", required=True)
+
+	command = commands.add_parser(
+		"open-subject-request", help="Open a rights request using an opaque subject token",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--activity-id", required=True)
+	command.add_argument("--subject-token", required=True, help="Opaque random token; never a direct identifier")
+	command.add_argument(
+		"--request-type",
+		choices=("access", "rectification", "erasure", "restriction", "objection", "portability", "withdraw_consent"),
+		required=True,
+	)
+	command.add_argument("--updated-at", required=True, help="ISO date")
+	command.add_argument("--updated-by", required=True)
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTP(S) source")
+	command.add_argument("--evidence-sha256", required=True)
+
+	command = commands.add_parser(
+		"update-subject-request", help="Advance a rights request and append an audit event",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--request-id", required=True)
+	command.add_argument(
+		"--status", choices=("identity_verified", "in_progress", "completed", "rejected"), required=True,
+	)
+	command.add_argument("--updated-at", required=True, help="ISO date")
+	command.add_argument("--updated-by", required=True)
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTP(S) source")
+	command.add_argument("--evidence-sha256", required=True)
+
+	command = commands.add_parser(
+		"show-subject-request", help="Show append-only status history for a rights request",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--request-id", required=True)
+
 	command = commands.add_parser("register-document", help="Register and checksum a local source document")
 	command.add_argument("--registry", type=Path, required=True)
 	command.add_argument("--tenant-id", required=True)
@@ -47,6 +143,11 @@ def main() -> None:
 	command.add_argument(
 		"--split-group-id",
 		help="Optional opaque document/conversation/person group ID; do not use identifying personal data",
+	)
+	command.add_argument(
+		"--subject-tokens-json",
+		type=Path,
+		help="Optional JSON array of opaque random subject tokens; never include direct identifiers",
 	)
 
 	command = commands.add_parser(
@@ -180,15 +281,59 @@ def main() -> None:
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
+			"privacy_activity_id",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:
 			parser.error(f"Unknown source metadata fields: {', '.join(sorted(unknown))}")
 		source_id = registry.register_source(**metadata)
 		print(source_id)
+	elif args.command == "record-privacy-activity":
+		revision = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_privacy_activity(
+			args.activity_id, _json_object(args.record_json), reviewer=args.reviewer,
+			reviewed_at=args.reviewed_at, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256)
+		print(f"Recorded privacy activity {args.activity_id} revision {revision}")
+	elif args.command == "revoke-privacy-activity":
+		revision = DatasetRegistry(args.registry, tenant_id=args.tenant_id).revoke_privacy_activity(
+			args.activity_id, reviewer=args.reviewer, reviewed_at=args.reviewed_at,
+			reason=args.reason, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256)
+		print(f"Revoked privacy activity {args.activity_id} at revision {revision}")
+	elif args.command == "show-privacy-activity-history":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).privacy_activity_history(
+			args.activity_id)
+		print(json.dumps(history, indent=2, default=str))
+	elif args.command == "show-privacy-activity":
+		result = DatasetRegistry(args.registry, tenant_id=args.tenant_id).privacy_activity_snapshot(
+			args.activity_id)
+		print(json.dumps(result, indent=2, default=str))
+	elif args.command == "record-consent":
+		consent_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_data_subject_consent(
+			args.activity_id, args.subject_token, purpose=args.purpose, status=args.status,
+			recorded_at=args.recorded_at, reviewer=args.reviewer, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256)
+		print(consent_id)
+	elif args.command == "open-subject-request":
+		request_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_data_subject_request(
+			args.activity_id, args.subject_token, args.request_type, status="received",
+			updated_at=args.updated_at, updated_by=args.updated_by, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256)
+		print(request_id)
+	elif args.command == "update-subject-request":
+		DatasetRegistry(args.registry, tenant_id=args.tenant_id).update_data_subject_request(
+			args.request_id, status=args.status, updated_at=args.updated_at,
+			updated_by=args.updated_by, evidence_ref=args.evidence_ref,
+			evidence_sha256=args.evidence_sha256)
+		print(f"Updated subject request {args.request_id} to {args.status}")
+	elif args.command == "show-subject-request":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).data_subject_request_history(
+			args.request_id)
+		print(json.dumps(history, indent=2, default=str))
 	elif args.command == "register-document":
 		document_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).register_document(
-			args.source_id, args.path, args.name, args.text_field, args.name_field, args.split_group_id)
+			args.source_id, args.path, args.name, args.text_field, args.name_field, args.split_group_id,
+			subject_tokens=_json_array(args.subject_tokens_json) if args.subject_tokens_json else None)
 		print(document_id)
 	elif args.command == "review-document":
 		DatasetRegistry(args.registry, tenant_id=args.tenant_id).review_document(

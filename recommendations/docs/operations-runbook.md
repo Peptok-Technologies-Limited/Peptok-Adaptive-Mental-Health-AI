@@ -2,6 +2,9 @@
 
 This is an operator procedure template, not proof that production infrastructure or on-call operations exist. Assign named human owners and adapt the steps to the selected hosting, database, identity, Safety, Verify, consent, logging and backup providers before launch.
 
+For event categories, immutable audit requirements, incident roles, and exercise
+criteria, see [Security monitoring, audit, and incident response](../../docs/security-monitoring-and-incident-response.md).
+
 ## Routine operations
 
 1. Monitor the gateway, application, database, PAMHA-Safety and PAMHA-Verify independently. `/v1/health` is liveness only; it is not dependency readiness.

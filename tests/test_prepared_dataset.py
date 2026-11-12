@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from jsonschema import validate
+from privacy_fixtures import register_synthetic_privacy_activity
 
 from pamha_core.data import DatasetRegistry, load_prepared_split
 from pamha_core.data.cleaning import document_digest
 from pamha_core.data.preparation import (
 	_load_test_split_records,
+	_sign_dataset_manifest,
 	verify_prepared_approvals,
 	verify_prepared_dataset,
 )
@@ -49,11 +51,27 @@ def _sha256(data: bytes) -> str:
 	return hashlib.sha256(data).hexdigest()
 
 
+@pytest.fixture(autouse=True)
+def _set_manifest_signing_key(monkeypatch):
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY", base64.urlsafe_b64encode(b"m" * 32).decode("ascii"))
+	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY_ID", "synthetic-manifest-test-v1")
+
+
+def _resign_manifest(manifest):
+	manifest.pop("integrity_signature", None)
+	manifest.pop("manifest_sha256", None)
+	manifest["manifest_sha256"] = _sha256(json.dumps(
+		manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	manifest["integrity_signature"] = _sign_dataset_manifest(manifest)
+
+
 def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	root.mkdir()
 	registry_path = root.parent / "registry.sqlite"
 	registry = DatasetRegistry(registry_path, tenant_id="synthetic-prepared-test")
-	source_id = registry.register_source(**SOURCE_METADATA)
+	privacy_activity_id = register_synthetic_privacy_activity(registry)
+	source_metadata = SOURCE_METADATA | {"privacy_activity_id": privacy_activity_id}
+	source_id = registry.register_source(**source_metadata)
 	evidence_path = root.parent / "review-evidence.txt"
 	evidence_path.write_text("Synthetic test evidence; not a legal clearance.", encoding="utf-8")
 	evidence_hash = _sha256(evidence_path.read_bytes())
@@ -77,7 +95,18 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 			reviewed_at="2026-01-02",
 			evidence_ref=str(evidence_path),
 			evidence_sha256=evidence_hash,
-			details=LEGAL_CHECKS | {"review_notes": "Synthetic test only."},
+			details=LEGAL_CHECKS | {
+				"review_notes": "Synthetic test only.",
+				"governance_assessment": {
+					"provenance": "verified",
+					"license_and_permitted_use": "reviewed",
+					"privacy": "reviewed",
+					"deidentification": "assessed",
+					"poisoning": "reviewed",
+					"access_control": "restricted",
+					"notes": "Synthetic fixture governance assessment only.",
+				},
+			},
 		)
 		for role in (
 			"Data Compliance Officer",
@@ -139,11 +168,11 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 			(root / f"{split}.jsonl").write_bytes(content)
 			file_hashes[f"{split}.jsonl"] = _sha256(content)
 	source_record = {
-		key: SOURCE_METADATA.get(key) for key in (
+		key: source_metadata.get(key) for key in (
 			"dataset_name", "original_source", "publisher", "license_name", "license_version",
 			"commercial_ml_training_permission", "ai_training_permission", "acquisition_method",
 			"source_type", "modification_restrictions", "redistribution_restrictions",
-			"attribution_requirements", "date_acquired", "category",
+			"attribution_requirements", "date_acquired", "category", "privacy_activity_id",
 		)
 	}
 	source_record["source_id"] = source_id
@@ -156,7 +185,7 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 6, "tenant_scope": "c" * 32,
+		"schema_version": 7, "tenant_scope": "c" * 32,
 		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
 		"source_inventory": [source_record],
@@ -171,7 +200,8 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 		"file_sha256": file_hashes,
 	}
 	manifest["manifest_sha256"] = _sha256(json.dumps(
-		manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+		manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	manifest["integrity_signature"] = _sign_dataset_manifest(manifest)
 	(root / "dataset_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 	return manifest
 
@@ -191,6 +221,26 @@ def test_prepared_dataset_verifies_checksums_and_splits(tmp_path):
 	(root / "validation.jsonl").write_bytes(validation_content)
 	(root / "test.jsonl.enc").write_bytes(b"tampered encrypted test")
 	with pytest.raises(ValueError, match="Dataset checksum mismatch: test.jsonl.enc"):
+		verify_prepared_dataset(root)
+
+
+def test_prepared_dataset_rejects_modified_manifest_signature(tmp_path):
+	root = tmp_path / "dataset"
+	create_fixture_dataset(root)
+	manifest_path = root / "dataset_manifest.json"
+	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+	manifest["dataset_name"] = "modified"
+	manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+	with pytest.raises(ValueError, match="manifest signature mismatch"):
+		verify_prepared_dataset(root)
+
+
+def test_prepared_dataset_requires_external_manifest_signing_key(tmp_path, monkeypatch):
+	root = tmp_path / "dataset"
+	create_fixture_dataset(root)
+	monkeypatch.delenv("PAMHA_DATASET_MANIFEST_KEY", raising=False)
+	monkeypatch.delenv("PAMHA_DATASET_MANIFEST_KEY_ID", raising=False)
+	with pytest.raises(RuntimeError, match="PAMHA_DATASET_MANIFEST_KEY"):
 		verify_prepared_dataset(root)
 
 
@@ -323,9 +373,7 @@ def test_prepared_dataset_requires_every_split_record_in_registry(tmp_path):
 	tokenizer_path.write_bytes(tokenizer_content)
 	manifest["file_sha256"]["tokenizer/tokenizer.json"] = _sha256(tokenizer_content)
 	manifest["tokenizer"]["training_corpus_sha256"] = _sha256(content)
-	manifest.pop("manifest_sha256")
-	manifest["manifest_sha256"] = _sha256(json.dumps(
-		manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	_resign_manifest(manifest)
 	manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 	with pytest.raises(ValueError, match="approved source-document mapping"):
 		verify_prepared_dataset(root)
@@ -344,9 +392,7 @@ def test_prepared_dataset_rejects_exact_duplicate_across_splits(tmp_path):
 	manifest_path = root / "dataset_manifest.json"
 	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 	manifest["file_sha256"]["validation.jsonl"] = _sha256(content)
-	manifest.pop("manifest_sha256")
-	manifest["manifest_sha256"] = _sha256(json.dumps(
-		manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	_resign_manifest(manifest)
 	manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 	with pytest.raises(ValueError, match="Exact duplicate appears in prepared splits"):
 		verify_prepared_dataset(root)
@@ -356,9 +402,7 @@ def test_prepared_dataset_requires_tenant_scope(tmp_path):
 	root = tmp_path / "dataset"
 	manifest = create_fixture_dataset(root)
 	manifest.pop("tenant_scope")
-	manifest.pop("manifest_sha256")
-	manifest["manifest_sha256"] = _sha256(json.dumps(
-		manifest, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+	_resign_manifest(manifest)
 	(root / "dataset_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 	with pytest.raises(ValueError, match="tenant scope is missing or invalid"):
 		verify_prepared_dataset(root)

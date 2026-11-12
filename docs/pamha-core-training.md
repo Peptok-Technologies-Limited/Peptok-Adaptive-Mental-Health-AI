@@ -97,20 +97,24 @@ silently overwritten. Outputs include:
   or gradient norm stops training with an explicit error.
 - `validation_report.json`: latest validation result and whether it is the
   final optimizer step; validation perplexity is `exp(validation_loss)`.
-- `checkpoint.pt`: atomically replaced latest resume checkpoint. Format v2
+- `checkpoint.pt`: atomically replaced latest resume checkpoint. Format v3
   stores model/config, optimizer, learning-rate scheduler, precision scaler,
   step, epoch, tokens, RNG state, tokenizer identity and file hashes, dataset
   version, full training configuration, run identity, and software versions.
-- `checkpoint.pt.sha256`: SHA-256 integrity sidecar verified before a v2
-  checkpoint is loaded. It detects corruption but is not a digital signature;
-  obtain checkpoints from a trusted source.
+- `checkpoint.pt.sha256`: SHA-256 integrity sidecar for accidental corruption
+  detection.
+- `checkpoint.pt.sig`: HMAC-SHA256 authentication signature bound to the
+  configured signing-key ID. Format-v3 checkpoints are not loaded unless both
+  the checksum and signature verify.
 - `checkpoint_index.json`: role references for latest, best validation,
   periodic, and final checkpoints. The final role points at latest rather than
   making another full-size copy. Periodic and best snapshots use same-volume
-  hard links where available, with a copy fallback.
+  hard links where available, with a copy fallback; snapshot signatures are
+  preserved alongside checksums.
 - `periodic/checkpoint-step-*.pt`: interval snapshots, each with a matching
-  checksum sidecar.
-- `checkpoint-best.pt`: best observed validation-loss snapshot and checksum.
+  checksum and signature sidecars.
+- `checkpoint-best.pt`: best observed validation-loss snapshot, checksum, and
+  signature.
 - `checkpoint_history.jsonl`: each latest-checkpoint step and path, save
   duration, file size, and available memory measurements.
 - `recovery_history.jsonl`: durable run-start/resume events, including the
@@ -118,7 +122,7 @@ silently overwritten. Outputs include:
 - Copies of the verified dataset manifest and tokenizer assets used.
 
 The inference loader reconstructs the model from the recorded architecture,
-verifies the checkpoint checksum, tokenizer vocabulary/special-token IDs, and
+verifies the format-v3 checkpoint checksum and HMAC signature, tokenizer vocabulary/special-token IDs, and
 the saved tokenizer asset hashes before returning the model and tokenizer. It
 can load `"latest"`, `"best"`, `"final"`, or a selected `"periodic"` step:
 
@@ -133,9 +137,20 @@ model, tokenizer = load_model_for_inference(
 )
 ```
 
-Legacy format-v1 checkpoints remain readable with PyTorch's restricted
-weights-only loader, but do not have v2 sidecar integrity verification or the
-complete scheduler/provenance metadata.
+Before training, checkpoint saving requires `PAMHA_CHECKPOINT_SIGNING_KEY_ID`
+and `PAMHA_CHECKPOINT_SIGNING_KEY`. Generate a unique random 32-byte key,
+URL-safe-base64 encode it, and inject it from an external secret store into
+both the training and authorized checkpoint-verification environments. Keep
+the raw key out of source control, command histories, logs, manifests, and
+training artifacts. This checkpoint key is separate from the dataset
+manifest-signing key. Protect the external key and checkpoint storage with
+independent access controls; HMAC does not protect against a process or
+operator that can read the signing key.
+
+Legacy format-v1 and format-v2 checkpoints remain readable with PyTorch's
+restricted weights-only loader, but do not have the format-v3 authenticated
+integrity guarantee. Treat them as trusted only after out-of-band provenance
+verification; re-save trusted resumable runs in format v3 before production use.
 
 These run records are instrumentation, not hardware qualification. No target
 GPU benchmark has established end-to-end input throughput, validation cadence,
@@ -150,7 +165,8 @@ does not update gradients. It runs initially and at `validation_every` steps
 reserved for a separately invoked final evaluation and is not included in the
 training run.
 
-Resume requires the original run manifest, valid checkpoint checksum, and
+Resume requires the original run manifest, valid checkpoint checksum and
+format-v3 signature, and
 exact matching configuration/dataset/tokenizer identity. Optimizer, scheduler,
 precision scaler, RNG, token count, epoch, best validation loss, and elapsed
 time are restored; changing the run identity or scheduler configuration is

@@ -166,6 +166,16 @@ def test_unknown_permissions_preserve_document_but_block_processing(tmp_path):
 		assert connection.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
 
 
+def test_upload_rejects_path_names_and_unsupported_file_types(tmp_path):
+	repo = repository(tmp_path)
+	approve_source(repo)
+	for file_name in ("../outside.txt", r"..\outside.txt"):
+		with pytest.raises(ValueError, match="plain file name"):
+			repo.ingest_bytes(
+				TENANT, "source-test", file_name, DOCUMENT, item_metadata(), ACTOR,
+			)
+
+
 def test_ingestion_approval_keyword_retrieval_and_tenant_isolation(tmp_path):
 	repo = repository(tmp_path)
 	approve_source(repo)

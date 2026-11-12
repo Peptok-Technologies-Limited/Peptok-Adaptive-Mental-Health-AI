@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from http import HTTPStatus
-import json
 from typing import Any, Callable
 
-from .integration import AssessmentRequest, AssessmentResponse, AssessmentService, TenantPrincipal
+from .api_security import strict_json_loads
+from .integration import (
+	AssessmentRequest,
+	AssessmentResponse,
+	AssessmentService,
+	TenantPrincipal,
+)
+from .rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 
 Authenticator = Callable[[str], TenantPrincipal]
 StartResponse = Callable[..., Any]
@@ -20,6 +27,8 @@ def _response(start_response: StartResponse, status: HTTPStatus, body: dict[str,
 		("Content-Length", str(len(encoded))),
 		("Cache-Control", "no-store"),
 		("X-Content-Type-Options", "nosniff"),
+		("X-Frame-Options", "DENY"),
+		("Referrer-Policy", "no-referrer"),
 	]
 	if extra_headers:
 		headers.extend(extra_headers)
@@ -49,10 +58,12 @@ def _serialize_response(response: AssessmentResponse) -> dict[str, Any]:
 
 
 def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
-					max_request_bytes: int = 1_048_576) -> Callable[..., list[bytes]]:
+					max_request_bytes: int = 1_048_576,
+					rate_limiter: TenantRateLimiter | None = None) -> Callable[..., list[bytes]]:
 	"""Create a REST adapter; authenticate must verify credentials and return a trusted principal."""
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		if environ.get("PATH_INFO") != "/v1/assessments":
@@ -74,6 +85,10 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 		if not isinstance(principal, TenantPrincipal):
 			return _error(start_response, HTTPStatus.UNAUTHORIZED, "unauthorized",
 					  "Valid bearer credentials are required", [("WWW-Authenticate", "Bearer")])
+		decision = limiter.check(principal.tenant_id)
+		if not decision.allowed:
+			return _error(start_response, HTTPStatus.TOO_MANY_REQUESTS, "rate_limited",
+					  "Request limit exceeded", [("Retry-After", str(decision.retry_after_seconds))])
 		try:
 			content_length = int(environ.get("CONTENT_LENGTH", ""))
 		except ValueError:
@@ -83,7 +98,7 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 			return _error(start_response, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "request_too_large",
 					  "Request exceeds the configured size limit")
 		try:
-			payload = json.loads(environ["wsgi.input"].read(content_length))
+			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
 			if not isinstance(payload, dict) or set(payload) != _REQUEST_FIELDS:
 				raise ValueError("Request fields do not match assessment contract v1")
 			observed_at = payload["observed_at"]

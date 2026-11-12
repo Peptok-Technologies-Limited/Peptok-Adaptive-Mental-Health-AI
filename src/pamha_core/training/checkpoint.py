@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
+import hmac
 import json
 import os
 import pickle
@@ -14,8 +17,9 @@ from typing import Any
 
 import torch
 
-CHECKPOINT_FORMAT_VERSION = 2
+CHECKPOINT_FORMAT_VERSION = 3
 CHECKPOINT_INDEX_VERSION = 1
+_CHECKPOINT_SIGNATURE_VERSION = "hmac-sha256-v1"
 
 
 def _sha256_file(path: Path) -> str:
@@ -43,8 +47,68 @@ def _write_checksum(path: Path) -> str:
 	return checksum
 
 
+def _checkpoint_signing_key() -> tuple[str, bytes]:
+	key_id = os.environ.get("PAMHA_CHECKPOINT_SIGNING_KEY_ID", "")
+	encoded = os.environ.get("PAMHA_CHECKPOINT_SIGNING_KEY", "")
+	if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", key_id):
+		raise ValueError("PAMHA_CHECKPOINT_SIGNING_KEY_ID must be a non-empty identifier")
+	if not encoded:
+		raise ValueError("PAMHA_CHECKPOINT_SIGNING_KEY must be supplied by an external secret store")
+	try:
+		key = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+	except (ValueError, binascii.Error) as exc:
+		raise ValueError("PAMHA_CHECKPOINT_SIGNING_KEY must be URL-safe base64") from exc
+	if len(key) != 32:
+		raise ValueError("PAMHA_CHECKPOINT_SIGNING_KEY must decode to exactly 32 bytes")
+	return key_id, key
+
+
+def _checkpoint_hmac(path: Path, key: bytes) -> str:
+	digest = hmac.new(key, b"pamha-checkpoint:v1:", hashlib.sha256)
+	with path.open("rb") as stream:
+		for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+			digest.update(chunk)
+	return digest.hexdigest()
+
+
+def _write_signature(path: Path, key_id: str, key: bytes) -> None:
+	signature = {
+		"algorithm": _CHECKPOINT_SIGNATURE_VERSION,
+		"key_id": key_id,
+		"signature": _checkpoint_hmac(path, key),
+	}
+	_atomic_write_text(
+		path.with_name(path.name + ".sig"),
+		json.dumps(signature, sort_keys=True, separators=(",", ":")) + "\n",
+	)
+
+
+def _verify_signature(path: Path) -> None:
+	sidecar = path.with_name(path.name + ".sig")
+	if not sidecar.is_file():
+		raise ValueError(f"Checkpoint authentication signature is missing: {sidecar}")
+	try:
+		signature = json.loads(sidecar.read_text(encoding="utf-8"))
+	except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+		raise ValueError("Checkpoint authentication signature is invalid") from exc
+	if (
+		not isinstance(signature, dict)
+		or set(signature) != {"algorithm", "key_id", "signature"}
+		or signature.get("algorithm") != _CHECKPOINT_SIGNATURE_VERSION
+		or not isinstance(signature.get("key_id"), str)
+		or not isinstance(signature.get("signature"), str)
+		or not re.fullmatch(r"[0-9a-f]{64}", signature["signature"])
+	):
+		raise ValueError("Checkpoint authentication signature is malformed")
+	key_id, key = _checkpoint_signing_key()
+	if not hmac.compare_digest(signature["key_id"], key_id):
+		raise ValueError("Checkpoint signing key ID does not match the configured key")
+	if not hmac.compare_digest(signature["signature"], _checkpoint_hmac(path, key)):
+		raise ValueError(f"Checkpoint authentication signature mismatch: {path}")
+
+
 def _validate_torch_compatibility(checkpoint: dict[str, Any]) -> None:
-	if checkpoint.get("format_version") != CHECKPOINT_FORMAT_VERSION:
+	if checkpoint.get("format_version") not in (2, CHECKPOINT_FORMAT_VERSION):
 		return
 	versions = checkpoint.get("software_versions")
 	if not isinstance(versions, dict) or not isinstance(versions.get("pytorch"), str):
@@ -72,6 +136,8 @@ def verify_checkpoint(path: Path) -> str:
 	actual = _sha256_file(path)
 	if actual != contents[0].lower():
 		raise ValueError(f"Checkpoint SHA-256 mismatch: {path}")
+	if path.with_name(path.name + ".sig").is_file():
+		_verify_signature(path)
 	return actual
 
 
@@ -111,6 +177,7 @@ def save_checkpoint(
 ) -> None:
 	if step < 0:
 		raise ValueError("Checkpoint step must be non-negative")
+	key_id, signing_key = _checkpoint_signing_key()
 	path.parent.mkdir(parents=True, exist_ok=True)
 	checkpoint = {
 		"format_version": CHECKPOINT_FORMAT_VERSION,
@@ -141,6 +208,7 @@ def save_checkpoint(
 		torch.save(checkpoint, temp_name)
 		os.replace(temp_name, path)
 		_write_checksum(path)
+		_write_signature(path, key_id, signing_key)
 	finally:
 		if os.path.exists(temp_name):
 			os.unlink(temp_name)
@@ -158,6 +226,8 @@ def load_checkpoint_payload(
 	if verify_integrity:
 		if sidecar_exists:
 			verify_checkpoint(path)
+		elif path.with_name(path.name + ".sig").is_file():
+			_verify_signature(path)
 	try:
 		checkpoint = torch.load(path, map_location=map_location, weights_only=True)
 	except (OSError, RuntimeError, ValueError, EOFError, TypeError, pickle.UnpicklingError) as exc:
@@ -165,10 +235,12 @@ def load_checkpoint_payload(
 	if not isinstance(checkpoint, dict):
 		raise TypeError("Checkpoint root must be a mapping")
 	version = checkpoint.get("format_version")
-	if version not in (1, CHECKPOINT_FORMAT_VERSION):
+	if version not in (1, 2, CHECKPOINT_FORMAT_VERSION):
 		raise ValueError(f"Unsupported checkpoint format version: {version}")
-	if version == CHECKPOINT_FORMAT_VERSION and not sidecar_exists:
-		raise ValueError(f"Version {CHECKPOINT_FORMAT_VERSION} checkpoint has no integrity sidecar")
+	if version in (2, CHECKPOINT_FORMAT_VERSION) and not sidecar_exists:
+		raise ValueError(f"Version {version} checkpoint has no integrity sidecar")
+	if version == CHECKPOINT_FORMAT_VERSION and not path.with_name(path.name + ".sig").is_file():
+		raise ValueError(f"Version {CHECKPOINT_FORMAT_VERSION} checkpoint has no authentication signature")
 	_validate_torch_compatibility(checkpoint)
 	return checkpoint
 
@@ -404,6 +476,12 @@ class CheckpointManager:
 				shutil.copyfile(source, temporary_name)
 			os.replace(temporary_name, target)
 			_write_checksum(target)
+			signature_path = source.with_name(source.name + ".sig")
+			if signature_path.is_file():
+				_atomic_write_text(
+					target.with_name(target.name + ".sig"),
+					signature_path.read_text(encoding="utf-8"),
+				)
 		finally:
 			if os.path.exists(temporary_name):
 				os.unlink(temporary_name)
