@@ -33,4 +33,6 @@ Engagement, completion, and user-reported usefulness may be tracked with consent
 
 This repository includes a tenant-scoped SQLite reference repository, four pillar service surfaces, candidate generation, explainable heuristic PAMHA-Adapt ranking, feedback, audit/privacy operations, a WSGI API and Python SDK. It does not include a UI, clinical scoring, live Safety/Verify/consent/module/provider connections, encrypted storage, or a production approval authority. The Stage 2 approval workflow is in-memory and does not authenticate actor claims. Production use requires the security, privacy, integration, and operational work described in the linked specifications; these tests do not establish clinical validation or production readiness.
 
+The [PAMHA Proprietary Assets Evaluation Framework](PAMHA_PROPRIETARY_ASSETS_EVALUATION_FRAMEWORK.md) defines proposed measurable gates for support matching, feedback adaptation, Safety, and longitudinal state. It is an acceptance specification, not evidence that these capabilities are clinically validated or production ready.
+
 See the [framework README](../recommendations/README.md) and [governance policy](../recommendations/governance/recommendation_policy.md).

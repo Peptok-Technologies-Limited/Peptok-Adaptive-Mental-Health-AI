@@ -52,6 +52,9 @@ jobs:
           tests/test_checkpoint.py
           tests/test_model_evaluation.py
           tests/test_unseen_evaluation.py
+          tests/test_safety.py
+          tests/test_longitudinal_state.py
+          tests/test_recommendation_intelligence.py::test_pamha_safety_provider_withholds_missing_assessment_before_recommendation
           tests/test_inference_generate.py
           tests/test_inference_api.py
           tests/test_inference_evaluation.py

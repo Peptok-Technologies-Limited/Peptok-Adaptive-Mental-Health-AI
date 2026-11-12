@@ -94,7 +94,9 @@ infrastructure; runtime and integration interfaces consume approved artifacts
 but do not own model training. The repository has no approved training corpus,
 distinct DAPT or post-training pipeline, qualified long-context/FlashAttention
 configuration, distributed training, or integrated mental-health safety
-system.
+assessment and escalation service. A fail-closed adapter accepts externally
+issued decisions; it does not detect risk, perform clinical triage, or deliver
+human escalation.
 
 ## Current implementation and status
 
@@ -112,8 +114,10 @@ system.
 | 3 — Post-training and Alignment | Professional handoff behavior and safety-specific training | Planned | No dedicated alignment pipeline or supported handoff behavior is demonstrated. |
 | 4 — Safety and Evaluation | General-language and domain model evaluation | Partially implemented | [`src/pamha_core/evaluation/`](../../src/pamha_core/evaluation/) provides held-out LM evaluation and an independent mental-health expert-review intake across knowledge, empathy, safety, reliability, boundaries, reasoning, fairness, and multilingualism. No benchmark or actual-model result is established. |
 | 4 — Safety and Evaluation | Safety, reliability, boundaries and independent expert review | Partially implemented | The review workflow requires blinded, per-case dual review including a mental-health professional, pre-registered criteria, critical-safety hard stops, and a separate release decision. It does not authenticate reviewers, supply a validated benchmark, or constitute clinical certification or a deployment safety system. |
+| 4 — Safety and Evaluation | Five proposed proprietary assets and acceptance framework | Partially implemented | [`PAMHA_PROPRIETARY_ASSETS_EVALUATION_FRAMEWORK.md`](../PAMHA_PROPRIETARY_ASSETS_EVALUATION_FRAMEWORK.md) defines proposed evaluation gates. Initial external-decision Safety adapter and in-memory State Model prototypes have synthetic tests; the thresholds require independent ratification and no clinical or production validation is claimed. |
 | 5 — Data and Knowledge Infrastructure | Corpus registry, approval, preparation and versioning | Partially implemented | [`src/pamha_core/data/`](../../src/pamha_core/data/) has governance and preparation controls; candidate datasets remain unapproved and no eligible training corpus is present. |
 | 5 — Data and Knowledge Infrastructure | Domain knowledge store and retrieval | Experimental | [`src/pamha_core/knowledge/`](../../src/pamha_core/knowledge/) supplies local repository/retrieval foundations; no populated, clinically reviewed knowledge release or training connection is established. |
+| 5 — Data and Knowledge Infrastructure | Longitudinal State Model | Prototype | [`src/pamha_core/state/`](../../src/pamha_core/state/) provides tenant/consent-checked in-memory observations, retractions, and time-bounded projections with separate evidence classes. It is not durable production storage or a validated psychometric model. |
 | 5 — Data and Knowledge Infrastructure | Purpose-specific data classes and releases | Partially implemented | [`src/pamha_core/data/registry/`](../../src/pamha_core/data/registry/) now separates training and `model_evaluation` approvals; evaluation-only data cannot enter training. Reproducible preparation binds class, source-quality review and document dispositions. Acquisition, independent legal review and production release operations remain external requirements. |
 | 6 — Research and Compute Infrastructure | Single-machine training, benchmark and checkpoint recovery | Partially implemented | [`src/pamha_core/training/`](../../src/pamha_core/training/) includes CPU/GPU-aware controls and synthetic benchmarking; GPU/500M-scale behavior is unverified. |
 | 6 — Research and Compute Infrastructure | Experiment tracking, orchestration and GPU resource management | Planned | Manifests and local logs provide a baseline; experiment platform, automated orchestration and managed GPU scheduling are absent. |
