@@ -24,3 +24,17 @@ def precision_settings(precision: str, device: torch.device) -> tuple[torch.dtyp
 			raise ValueError("bf16 training requires a CUDA device with bfloat16 support")
 		return torch.bfloat16, True, False
 	return torch.float16, True, True
+
+
+def resolve_precision_settings(
+	precision: str, device: torch.device, fallback: str = "fp32",
+) -> tuple[torch.dtype, bool, bool, str]:
+	if fallback not in ("fp32", "error"):
+		raise ValueError("precision fallback must be 'fp32' or 'error'")
+	try:
+		dtype, autocast_enabled, scaler_enabled = precision_settings(precision, device)
+		return dtype, autocast_enabled, scaler_enabled, precision
+	except ValueError:
+		if precision not in ("fp16", "bf16") or fallback == "error":
+			raise
+		return torch.float32, False, False, "fp32"

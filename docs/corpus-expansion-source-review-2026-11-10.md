@@ -30,7 +30,7 @@ each source. It is not a source-registration or approval record.
 The worktree was clean at `e91cdde3afa627f5611e33cc8ba2fd36fc1380f9` on
 `feature/pamha-knowledge-system` before this review.
 
-- [`src/pamha_core/data/acquisition.py`](../src/pamha_core/data/acquisition.py)
+- [`src/pamha_core/data/acquisition/`](../src/pamha_core/data/acquisition/)
   has an atomic acquisition manifest, SHA-256 verification, resumable bounded
   downloads, source-specific size limits, PMC OAI and PubMed search controls,
   explicit PMC article filtering, MeSH and MedlinePlus candidate acquisition,
@@ -57,10 +57,10 @@ The worktree was clean at `e91cdde3afa627f5611e33cc8ba2fd36fc1380f9` on
 - Existing MentalChat16K and Kaggle source material is present in local raw
   and quarantine storage and is already discussed in the rights register and
   training-state reports. No copy of it was downloaded in this review.
-- [`src/pamha_core/data/registry.py`](../src/pamha_core/data/registry.py) and
-  [`src/pamha_core/data/preparation.py`](../src/pamha_core/data/preparation.py)
+- [`src/pamha_core/data/registry/`](../src/pamha_core/data/registry/) and
+  [`src/pamha_core/data/preparation/`](../src/pamha_core/data/preparation/)
   keep source/document approval, evidence references, hashes, expiry,
-  processing, and preparation checks separate. [`--all-approved`](../src/pamha_core/data/acquisition.py)
+  processing, and preparation checks separate. [`--all-approved`](../src/pamha_core/data/acquisition/)
   does not download anything when no source is explicitly approved. The
   training path verifies prepared approval snapshots.
 - Generic extraction supports TXT/Markdown, JSON/JSONL, CSV, HTML, PDF, and

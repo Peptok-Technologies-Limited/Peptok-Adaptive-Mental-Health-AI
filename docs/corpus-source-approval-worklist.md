@@ -1,10 +1,13 @@
 # PAMHA corpus source approval worklist
 
-**Status:** Historical source decision and candidate-acquisition record. It is
-not itself an approval or a rejection; current decisions must be recorded
+**Status:** Historical source decision and candidate-acquisition record. Its
+2026-11-10 general-language-only objective was superseded on 2026-11-12 by the
+mental-health-aware foundation objective recorded in the
+[corpus governance document](corpus-acquisition-governance.md). This record
+is not itself an approval or a rejection; current decisions must be recorded
 under the [three-authority workflow](data-governance/three-authority-dataset-approval.md).
-**Scope:** English-only, from-scratch general-language foundation pretraining.
-**Decision date:** 2026-11-10.
+**Historical scope:** English-only, from-scratch general-language foundation pretraining.
+**Decision date:** 2026-11-10; strategic objective superseded 2026-11-12.
 
 Use this worklist with the [corpus acquisition governance policy](corpus-acquisition-governance.md).
 Keep sensitive raw material and decision records in access-controlled
@@ -17,7 +20,7 @@ an officer's decision.
 
 | Requirement | Current state | Owner / action |
 |---|---|---|
-| Objective | From-scratch general-language foundation pretraining | Recorded scope decision; not a training authorization |
+| Objective | From-scratch Stage A broad-language pretraining with a measured mental-health share, followed by higher-concentration Stage B DAPT | Strategic direction updated 2026-11-12; not a training authorization |
 | Language | English only | Recorded scope decision; tokenize/measure only from a future approved corpus |
 | Target age range | 14–68 inclusive | Project scope stated; includes minors aged 14–17, requiring explicit legal/privacy/ethical review and source suitability decisions |
 | Jurisdictions | UK, US, EU, plus unspecified “major English-speaking countries” | Data Compliance Officer to identify relevant jurisdictions; seek specialist advice when a specific issue warrants it |

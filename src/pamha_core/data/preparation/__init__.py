@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
-from ..tokenizer import make_tokenizer
-from .cleaning import (
+from ... import __version__
+from ...tokenizer import make_tokenizer
+from ..cleaning import (
 	POISONING_SCREENING_VERSION,
 	clean_text,
 	document_digest,
@@ -30,9 +30,9 @@ from .cleaning import (
 	redact_pii,
 	sensitive_data_findings,
 )
-from .extractors import extract_documents
-from .registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
-from .splitting import split_document_groups
+from ..extractors import extract_documents
+from ..registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
+from ..splitting import split_document_groups
 
 PREPARED_SCHEMA_VERSION = 7
 

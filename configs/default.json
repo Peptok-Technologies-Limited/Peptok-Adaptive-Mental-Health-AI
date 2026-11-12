@@ -24,5 +24,13 @@
   "validation_every": null,
   "save_every": 500,
   "seed": 42,
-  "precision": "fp32"
+  "precision": "fp32",
+  "precision_fallback": "fp32",
+  "dataloader_workers": 0,
+  "pin_memory": null,
+  "prefetch_factor": 2,
+  "activation_checkpointing": false,
+  "oom_retries": 2,
+  "checkpoint_retention": 3,
+  "allow_subminimum_for_testing": false
 }

@@ -2,7 +2,7 @@
 
 **Initial review date:** 2026-11-09
 **State reconciled:** 2026-11-10
-**Decision scope:** Readiness of the supplied Kaggle bundle and MentalChat16K for PAMHA's existing from-scratch model lifecycle.
+**Decision scope:** Readiness of the supplied Kaggle bundle and MentalChat16K for PAMHA's from-scratch model lifecycle. The 2026-11-10 general-language-only scope was superseded on 2026-11-12 by the mental-health-aware foundation-model objective recorded in [the corpus governance document](docs/corpus-acquisition-governance.md).
 
 > **Current-state clarification (2026-11-10):** Since the initial review, both dataset bundles are present in local, Git-ignored `data/raw` storage. Kaggle archive members have been extracted there, and specialized-parser candidate outputs are present under `data/quarantine`. Both sources are registered, but all 11 registered documents remain pending and unprocessed; there are no approval-history or processing-event records. The quarantine manifest explicitly sets `training_eligible` and `foundation_pretraining_eligible` to `false`. These are parsed/quarantined candidates—not approved data or prepared training examples. See [PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md](PAMHA_TRAINING_STATE_INVENTORY_2026-11-10.md) for the hash-based snapshot.
 
@@ -35,7 +35,7 @@ Neither dataset has been successfully integrated into PAMHA's train/validation/t
 2. **MentalChat16K:** Ask the publisher/clinical-trial data controller for documentation of participant consent, IRB/ethics scope, ownership and permission for paraphrasing, redistribution, commercial model training, retention, and withdrawal. Resolve the meaning/scope of the MIT dataset-card declaration for each source subset. Until then, do not acquire the CSV assets into PAMHA.
 3. Build and test parsers using synthetic fixtures only. The adapters must produce structured candidate records, preserve provenance and turns, and write reason-coded quarantine/exclusion reports before any approved preparation.
 4. Implement a separate conversation supervised-training format/runner if the project approves supervised tuning. The current causal next-token pipeline can train on approved text, but does not provide instruction-response masking, conversation metrics, or safety supervision.
-5. If any subset passes review, create a separate immutable manifest and storage version for it; do not combine it with the base pretraining corpus by default.
+5. If any subset passes review, create a separate immutable manifest and storage version for it. Inclusion in the broad-language and mental-health foundation mixture requires separate source-purpose approval, quality review, and explicit sampling policy; approval for one stage does not imply eligibility for another.
 
 ## Prohibited conclusions from current evidence
 

@@ -1,10 +1,18 @@
 # PAMHA Platform Architecture
 
+> This document describes existing service and deployment boundaries. For the
+> six-layer PAMHA model-development architecture—Foundation Model,
+> Mental-health Specialisation, Post-training and Alignment, Safety and
+> Evaluation, Data and Knowledge Infrastructure, and Research and Compute
+> Infrastructure—see the
+> [system architecture](architecture/PAMHA_SYSTEM_ARCHITECTURE.md) and its
+> [package map](architecture/PAMHA_PACKAGE_ARCHITECTURE.md).
+
 ## Product boundary
 
-PAMHA (Peptok Adaptive Mental Health AI) is proprietary backend intelligence infrastructure developed and owned by Peptok Technologies Limited. It is designed to provide reusable mental-wellness capabilities to multiple independent applications, digital-wellness platforms, healthcare organizations, and other authorized integrations. PAMHA is not a chatbot or end-user mental-health application.
+PAMHA (Peptok Adaptive Mental Health AI) is proprietary backend intelligence infrastructure developed and owned by Peptok Technologies Limited. Its long-term technical objective is a proprietary language model whose foundation is deliberately developed for mental-health understanding alongside broad language capability; the [foundation-model roadmap](../PAMHA_FOUNDATION_MODEL_ROADMAP.md) defines this direction and its evidence gates. It is designed to provide reusable mental-wellness capabilities to multiple independent applications, digital-wellness platforms, healthcare organizations, and other authorized integrations. PAMHA is not a chatbot or end-user mental-health application.
 
-Peptok is the first customer-facing integration and reference implementation. It does not define PAMHA's tenant model, APIs, data model, authentication, user experience, or business rules. Integrators retain control of their users, permissions, consent, data lifecycle, and presentation of outputs.
+Peptok is the first customer-facing integration and reference implementation. It does not define PAMHA's tenant model, APIs, data model, authentication, user experience, or business rules. Integrators retain control of their users, permissions, consent, data lifecycle, and presentation of outputs. These service contracts consume model and data capabilities from the six layers; they do not substitute for model training or independent evaluation.
 
 ## Capability boundaries
 

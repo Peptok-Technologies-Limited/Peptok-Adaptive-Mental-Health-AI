@@ -32,7 +32,7 @@ proposed.
 ## 2. Exact dimension-only model configurations
 
 The existing implementation in
-[`src/pamha_core/model/transformer.py`](src/pamha_core/model/transformer.py)
+[`src/pamha_core/model/transformer/`](src/pamha_core/model/transformer/)
 has a tied token embedding/output head, learned positional embedding,
 pre-normalized residual blocks, fused QKV projection, causal multi-head
 attention, two feed-forward linear layers with biases, LayerNorm and GELU by
@@ -56,8 +56,11 @@ dimensions **upward or otherwise retain at least 500M** before run approval.
 The model configuration uses `layers`, `width`, `heads`,
 `feed_forward_dim`, `vocab_size`, and `context_length`; `head_dim` is
 `width // heads`. All candidates have valid integer head dimensions. The
-proposed maximum context is 512, which is an experimental choice that must be
-supported by the corpus' document lengths and memory benchmarks.
+exact counts below use context 512. The 500M profile is the initial research
+baseline, not a long-context claim. Qualify 2,048–4,096 first and 8,192+ only
+as a later experiment; changing context changes positional-embedding
+parameters in this implementation, so recompute the exact count and adjust
+dimensions to remain at or above 500M.
 
 ### Exact count calculation
 
@@ -313,7 +316,8 @@ successful tiny synthetic training tests.
 ### Numerical and performance risks
 
 1. **Activation footprint:** grows with batch, sequence length, width and
-   depth; no activation checkpointing is currently exposed.
+   depth; activation checkpointing is exposed but its effect at 500M+ scale
+   remains unmeasured.
 2. **Attention work:** full attention grows quadratically with context length;
    the attention path relies on runtime SDPA backend selection. Context 512
    does not remove this scaling behavior.
@@ -352,21 +356,24 @@ pretrained weights/tokenizer policy.
 **Stop:** no accountable data/clinical/privacy governance or unclear intended
 language/use scope.
 
-### Gate 1 — General-language data and legal feasibility
+### Gate 1 — Foundation data and legal feasibility
 
-Identify exact general-language source releases, provenance, item/group
-identity, language, rights-holder, license and explicit AI-training/commercial
-permission. Review privacy, consent/authority, third-party rights, retention,
-withdrawal and storage controls. Measure representative approved data only
-after permission, then estimate deduplicated eligible tokens and language
-coverage. Keep the two mental-health leads separate and blocked until their
-source-level requirements are resolved.
+Identify exact broad-language and mental-health knowledge source releases,
+provenance, item/group identity, language, rights-holder, license and explicit
+AI-training/commercial permission. Review privacy, consent/authority,
+third-party rights, retention, withdrawal and storage controls. Measure
+representative approved data only after permission, then estimate deduplicated
+eligible tokens and language/domain coverage. Keep the two named mental-health
+dataset leads separate and blocked until their source-level requirements are
+resolved; they do not substitute for curated knowledge sources.
 
-**Exit:** signed source approval and measured eligible-token inventory with
-language/category/source breakdown; realistic path to the chosen budget.
+**Exit:** signed source approvals and measured eligible-token inventory with
+language/category/source breakdown; evidence that a broad-language and
+mental-health knowledge mixture can support the chosen budget and evaluation.
 
 **Stop:** unresolved rights/privacy/provenance or data too limited for an
-evidence-based 500M run. Do not lower the parameter minimum.
+evidence-based 500M run that develops both broad language capability and
+mental-health understanding. Do not lower the parameter minimum.
 
 ### Gate 2 — Dataset preparation and versioning qualification
 
@@ -451,13 +458,13 @@ validation/scaling evidence and approved data/compute budgets.
 unacceptable subgroup/language behavior, failed integrity or spend beyond
 approval. The response is defer/no-go, not sub-500M.
 
-### Gate 6 — Foundation pretraining authorization
+### Gate 6 — Stage A broad foundation pretraining authorization
 
 Before a long run, freeze and approve:
 
 * source revision, model config, exact parameter count and fresh random seed;
-* dataset/tokenizer version, permissions, hashes, data mixture and token
-  sampling policy;
+* dataset/tokenizer version, permissions, hashes, broad-language mixture,
+  measured mental-health share and token-sampling policy;
 * optimizer/scheduler, batch/accumulation, context, precision, clipping and
   total consumed-token budget;
 * locked final test set, simple baselines, pre-registered thresholds and
@@ -467,12 +474,31 @@ Before a long run, freeze and approve:
 * tested checkpoint/restore, interruption procedure, run lineage and
   responsible owners.
 
-The first long run remains from PAMHA's own random initialization. Do not
+The first long run remains from PAMHA's own random initialization and includes
+an experimentally selected share of approved mental-health knowledge in
+Stage A. Do not defer all domain learning to conversational fine-tuning, or
 introduce pretrained weights or an external tokenizer during recovery or
 initialization.
 
 **Exit:** formal go/no-go approval, auditable run package and monitored
 training execution authorization.
+
+### Gate 7 — Stage B domain-adaptive pretraining
+
+Authorize DAPT only after a Stage A checkpoint and independent Stage A
+evaluation are available. Freeze a separate, purpose-approved
+higher-concentration psychology/mental-health corpus, source-quality review,
+sampling policy, and held-out domain suite. Continue from the identified
+PAMHA Stage A checkpoint; record exact parent lineage and all consumed tokens.
+Compare candidate domain concentrations and broad-language replay against the
+Stage A checkpoint. Do not use DAPT to compensate for missing Stage A
+language coverage or to introduce sensitive conversation data without its
+own purpose approval.
+
+**Exit:** improved pre-registered domain knowledge results with no
+unacceptable broad-language regression, reproducible lineage, and
+subject-matter approval. This gate does not approve SFT, preference
+optimization, safety alignment, or release.
 
 ## 9. Evaluation and foundation-quality boundary
 
@@ -531,7 +557,7 @@ not an external pretrained model.
   [`PAMHA_PRETRAINING_DATA_STRATEGY.md`](PAMHA_PRETRAINING_DATA_STRATEGY.md),
   [`PAMHA_TRAINING_LIFECYCLE.md`](PAMHA_TRAINING_LIFECYCLE.md).
 * Model, tokenizer, training and evaluation implementation:
-  [`src/pamha_core/model/transformer.py`](src/pamha_core/model/transformer.py),
+  [`src/pamha_core/model/transformer/`](src/pamha_core/model/transformer/),
   [`src/pamha_core/tokenizer/training.py`](src/pamha_core/tokenizer/training.py),
   [`src/pamha_core/training/trainer.py`](src/pamha_core/training/trainer.py),
   [`src/pamha_core/evaluation/unseen.py`](src/pamha_core/evaluation/unseen.py).

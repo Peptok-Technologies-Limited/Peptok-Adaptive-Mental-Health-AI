@@ -1,0 +1,155 @@
+# PAMHA System Architecture
+
+## Purpose and boundary
+
+PAMHA's long-term technical objective is a proprietary language model whose
+foundational knowledge and learned representations are deliberately developed
+for mental-health understanding, alongside broad language capability.
+Conversation is one downstream capability, not the model's defining
+objective. PAMHA is organized into six distinct architectural layers with
+dedicated package boundaries. Some layer packages remain extension points;
+their presence does not imply an implemented capability.
+
+The diagrams describe the checked-in implementation and its declared
+boundaries. They do not imply that planned or experimental capabilities are
+available in production.
+
+## The six architectural layers
+
+```mermaid
+flowchart TB
+    subgraph L1["Layer 1 — Foundation Model"]
+        L1A["Decoder-only Transformer, configuration, scaling"]
+        L1B["Tokenizer, token/position embeddings, attention, normalization, feed-forward"]
+        L1C["Causal language-model objective and initialization"]
+        L1D["Base weights and checkpoint lineage"]
+        L1A --> L1D
+        L1B --> L1D
+        L1C --> L1D
+    end
+
+    subgraph L2["Layer 2 — Mental-health Specialisation"]
+        L2A["Stage A: broad pretraining with measured domain share"]
+        L2B["Stage B: domain-adaptive continued pretraining"]
+        L2A --> L2B
+    end
+
+    subgraph L3["Layer 3 — Post-training and Alignment"]
+        L3A["Supervised instruction fine-tuning"]
+        L3B["Expert-reviewed mental-health conversations"]
+        L3C["Qualified preference optimization"]
+        L3D["Safety-specific training and human handoff behavior"]
+    end
+
+    subgraph L4["Layer 4 — Safety and Evaluation"]
+        L4A["Independent mental-health evaluation"]
+        L4B["Safety, fairness, reliability and boundary suites"]
+        L4C["Expert review, release gates and monitoring"]
+    end
+
+    subgraph L5["Layer 5 — Data and Knowledge Infrastructure"]
+        L5A["Purpose-specific corpus registry and governance"]
+        L5B["Domain knowledge and evidence resources"]
+        L5C["Versioned datasets, quality, provenance and releases"]
+    end
+
+    subgraph L6["Layer 6 — Research and Compute Infrastructure"]
+        L6A["Experiment tracking and reproducibility manifests"]
+        L6B["GPU, training orchestration and benchmarking"]
+        L6C["Checkpoint storage/recovery and model registry"]
+        L6D["Inference/runtime and integration infrastructure"]
+    end
+
+    L5A --> L5C
+    L5B --> L5C
+    L5C -->|"approved general + measured domain mixture"| L1C
+    L1D -->|"versioned PAMHA base checkpoint"| L2A
+    L5C -->|"approved higher-concentration domain corpus"| L2B
+    L2B --> L3A
+    L3A --> L3B
+    L3B --> L3C
+    L3C --> L3D
+    L1D --> L4A
+    L2B --> L4A
+    L3D --> L4B
+    L4A --> L4C
+    L4B --> L4C
+    L6A --> L1D
+    L6B --> L1C
+    L6B --> L2B
+    L6C --> L1D
+    L4C -->|"promotion evidence"| L6C
+    L6C --> L6D
+```
+
+The arrows describe intended data, artifact, and evidence flow, not current
+production capabilities. Layer 2 uses two stages: broad foundation training
+includes a measured share of approved mental-health and psychology material;
+domain-adaptive pretraining then increases the concentration and depth.
+Mixture proportions must be selected experimentally. Layer 3 changes
+instruction-following and behavior; it is not a substitute for domain
+knowledge. Layer 4 evaluates independently and can block promotion. Layer 5
+owns governed data and knowledge assets. Layer 6 supplies research and compute
+infrastructure; runtime and integration interfaces consume approved artifacts
+but do not own model training. The repository has no approved training corpus,
+distinct DAPT or post-training pipeline, qualified long-context/FlashAttention
+configuration, distributed training, or integrated mental-health safety
+system.
+
+## Current implementation and status
+
+| Layer | Component | Status | Evidence and boundary |
+| --- | --- | --- | --- |
+| 1 — Foundation Model | Decoder Transformer and 500M baseline configuration | Implemented | [`src/pamha_core/model/`](../../src/pamha_core/model/) and [`configs/default.json`](../../configs/default.json) define the initial decoder-only architecture and baseline; the count/config do not establish trained capability. |
+| 1 — Foundation Model | Configuration, embeddings, attention, normalization and feed-forward blocks | Implemented | [`src/pamha_core/configs/__init__.py`](../../src/pamha_core/configs/__init__.py), [`src/pamha_core/model/embeddings/`](../../src/pamha_core/model/embeddings/), and [`src/pamha_core/model/transformer/`](../../src/pamha_core/model/transformer/). No MoE or multimodal architecture is proposed for the baseline. |
+| 1 — Foundation Model | Tokenizer and language-model initialization | Implemented | [`src/pamha_core/tokenizer/`](../../src/pamha_core/tokenizer/) and model initialization provide train/load and random-init paths; no approved production tokenizer artifact exists. |
+| 1 — Foundation Model | Context 2,048–4,096 initial target; 8,192+ exploratory | Planned | Current default is 512. Longer contexts require benchmarked memory, throughput, data-length and quality support; the targets are not current performance claims. |
+| 1 — Foundation Model | Efficient attention | Partially implemented | Model uses PyTorch SDPA; runtime backend selection is not evidence that FlashAttention is installed, selected, or qualified on target hardware. |
+| 1 — Foundation Model | Base weights and checkpoint lineage | Partially implemented | [`src/pamha_core/training/checkpoint/`](../../src/pamha_core/training/checkpoint/) supports local checkpoint roles/resume; no trained PAMHA weights are established. |
+| 2 — Mental-health Specialisation | Stage A broad-language pretraining with a measured mental-health share | Planned | Generic causal training exists. No approved broad/domain mixture, source-scale corpus, or measured ratio is available. |
+| 2 — Mental-health Specialisation | Stage B domain-adaptive continued pretraining (DAPT) | Planned | Generic trainer is reusable; distinct stage configuration, parent-artifact lineage, domain corpus release and promotion gates are not implemented. |
+| 3 — Post-training and Alignment | SFT, expert-reviewed conversation and preference optimization | Planned | No instruction-response training, preference dataset, DPO/RL pipeline, or behavioral release gate exists. RL is not a baseline prerequisite. |
+| 3 — Post-training and Alignment | Professional handoff behavior and safety-specific training | Planned | No dedicated alignment pipeline or supported handoff behavior is demonstrated. |
+| 4 — Safety and Evaluation | General-language and domain model evaluation | Partially implemented | [`src/pamha_core/evaluation/`](../../src/pamha_core/evaluation/) provides held-out LM evaluation; it does not yet demonstrate mental-health knowledge, empathy, reasoning, multilingual or fairness performance. |
+| 4 — Safety and Evaluation | Safety, reliability, boundaries and independent expert review | Planned | Security tests and a narrow RAG `SafetyGate` interface are not a mental-health safety evaluation program, independent clinical review, or deployment safety system. |
+| 5 — Data and Knowledge Infrastructure | Corpus registry, approval, preparation and versioning | Partially implemented | [`src/pamha_core/data/`](../../src/pamha_core/data/) has governance and preparation controls; candidate datasets remain unapproved and no eligible training corpus is present. |
+| 5 — Data and Knowledge Infrastructure | Domain knowledge store and retrieval | Experimental | [`src/pamha_core/knowledge/`](../../src/pamha_core/knowledge/) supplies local repository/retrieval foundations; no populated, clinically reviewed knowledge release or training connection is established. |
+| 5 — Data and Knowledge Infrastructure | Purpose-specific data classes and releases | Planned | Distinct policies/manifests are needed for general, academic, educational, guidance, conversation, synthetic, instruction and evaluation-only data. Sensitive records are not ordinary training material. |
+| 6 — Research and Compute Infrastructure | Single-machine training, benchmark and checkpoint recovery | Partially implemented | [`src/pamha_core/training/`](../../src/pamha_core/training/) includes CPU/GPU-aware controls and synthetic benchmarking; GPU/500M-scale behavior is unverified. |
+| 6 — Research and Compute Infrastructure | Experiment tracking, orchestration and GPU resource management | Planned | Manifests and local logs provide a baseline; experiment platform, automated orchestration and managed GPU scheduling are absent. |
+| 6 — Research and Compute Infrastructure | Distributed training | Not implemented | Deliberately deferred until a 500M single-machine baseline and measured need are established. |
+| 6 — Research and Compute Infrastructure | Model registry, inference and integration runtime | Partially implemented | [`src/pamha_core/inference/`](../../src/pamha_core/inference/), [`src/pamha_core/api.py`](../../src/pamha_core/api.py), and [`src/pamha_core/client.py`](../../src/pamha_core/client.py) provide local/reference surfaces; no trained release or production deployment is verified. |
+
+Statuses are evidence labels, not quality ratings:
+
+- **Implemented** — a local code path exists for the described responsibility.
+- **Partially implemented** — a useful subset exists, while named prerequisites
+  or production capabilities remain absent.
+- **Experimental** — a local reference or prototype exists without a validated
+  or production-ready claim.
+- **Planned** — intent is documented, but no dedicated implementation exists.
+- **Unverified** — repository evidence does not establish that the capability
+  or artifact exists; do not infer availability from configuration or code.
+
+## Cross-layer concerns
+
+Data rights, privacy, provenance, independent evaluation, safety governance,
+reproducibility, tenant isolation, observability, and deployment controls
+connect the six layers. Shared controls do not make the responsibilities
+interchangeable:
+
+- Layer 1 owns architecture, model configuration, tokenizer/embedding
+  interface, base objectives, initialization and base artifacts.
+- Layer 2 owns the staged general-to-domain training mixture and DAPT lineage.
+- Layer 3 owns instruction following, conversational behavior and preference
+  alignment, with qualified human handoff as an explicit behavior target.
+- Layer 4 owns independent evaluation, safety evidence and promotion gates.
+- Layer 5 owns data rights, governance, corpus releases and knowledge assets.
+- Layer 6 owns experiment/compute systems, artifact storage/registry and
+  runtime integration infrastructure. Its registry does not replace Layer 5's
+  dataset registry or Layer 4's independent release decision.
+
+The existing [platform architecture](../pamha-architecture.md) describes
+service and deployment contracts that consume these layers; it is not an
+additional model-development layer. The [package map](PAMHA_PACKAGE_ARCHITECTURE.md)
+shows where the current shared packages sit without moving or renaming them.

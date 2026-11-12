@@ -18,10 +18,10 @@ Neither dataset is suitable for general foundation-model pretraining. The Kaggle
 
 The current pipeline already supplies useful controls:
 
-- [`DatasetRegistry`](src/pamha_core/data/registry.py) records source/document identifiers, original paths and SHA-256, source URL/rightsholder, licence, explicit commercial-ML and AI-training permission, acquisition method, approval history, and processing events.
+- [`DatasetRegistry`](src/pamha_core/data/registry/) records source/document identifiers, original paths and SHA-256, source URL/rightsholder, licence, explicit commercial-ML and AI-training permission, acquisition method, approval history, and processing events.
 - [`extract_documents`](src/pamha_core/data/extractors.py) reads CSV/JSON when a declared `text_field` is provided. It returns a single text string per record, not a rich multi-turn supervised example with labels and item-level source metadata.
-- [`prepare_corpus`](src/pamha_core/data/preparation.py) rejects unapproved records, requires documented approval evidence, screens quality/PII/sensitive content, records hashes, splits by document, and writes versioned manifests.
-- [`train.py`](src/pamha_core/training/trainer.py) consumes prepared text for next-token language modeling; it does not implement conversation-specific supervised fine-tuning with turn masks, instruction/response loss masks, safety labels, or preference optimization.
+- [`prepare_corpus`](src/pamha_core/data/preparation/) rejects unapproved records, requires documented approval evidence, screens quality/PII/sensitive content, records hashes, splits by document, and writes versioned manifests.
+- [`train.py`](src/pamha_core/training/pretraining/trainer.py) consumes prepared text for next-token language modeling; it does not implement conversation-specific supervised fine-tuning with turn masks, instruction/response loss masks, safety labels, or preference optimization.
 
 Thus, existing corpus extraction can help inspect simple text after approval, but it is **not** a sufficient ingestion/training adapter for these heterogeneous CSVs. No production pathway should flatten all fields into text or convert every row into a dialogue.
 

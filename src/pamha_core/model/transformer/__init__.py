@@ -5,8 +5,10 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 
-from ..configs import ModelConfig
+from ...configs import ModelConfig
+from ..embeddings import create_position_embedding, create_token_embedding
 
 
 class RMSNorm(nn.Module):
@@ -95,9 +97,10 @@ class PAMHACore(nn.Module):
 	def __init__(self, config: ModelConfig):
 		super().__init__()
 		self.config = config
-		self.token_embedding = nn.Embedding(config.vocab_size, config.width)
+		self.activation_checkpointing = False
+		self.token_embedding = create_token_embedding(config.vocab_size, config.width)
 		self.position_embedding = (
-			nn.Embedding(config.context_length, config.width)
+			create_position_embedding(config.context_length, config.width)
 			if config.positional_encoding == "learned" else None
 		)
 		self.dropout = nn.Dropout(config.dropout)
@@ -133,7 +136,10 @@ class PAMHACore(nn.Module):
 			x = x + self.position_embedding(positions)
 		x = self.dropout(x)
 		for block in self.blocks:
-			x = block(x)
+			if self.activation_checkpointing and self.training and x.requires_grad:
+				x = checkpoint(block, x, use_reentrant=False)
+			else:
+				x = block(x)
 		logits = self.lm_head(self.norm(x))
 		loss = None
 		if targets is not None:

@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .mesh import (
+from ..mesh import (
 	MESH_DESCRIPTOR_EXPECTED_BYTES,
 	MESH_DESCRIPTOR_URL,
 	build_mesh_term_candidate,
