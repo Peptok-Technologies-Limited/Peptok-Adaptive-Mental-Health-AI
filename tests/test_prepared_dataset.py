@@ -33,8 +33,13 @@ SOURCE_METADATA = {
 	"dataset_name": "Synthetic approval test source",
 	"original_source": "Generated synthetic fixture",
 	"publisher": "PAMHA test suite",
-	"license_name": "Synthetic test-only terms",
-	"license_version": "1",
+	"source_url": "https://example.test/synthetic-dataset",
+	"license_name": "Apache License 2.0",
+	"license_version": "2.0",
+	"license_url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+	"license_identifier": "Apache-2.0",
+	"license_text_path": "",
+	"license_text_sha256": "",
 	"commercial_ml_training_permission": True,
 	"ai_training_permission": True,
 	"acquisition_method": "generated_in_test",
@@ -44,6 +49,7 @@ SOURCE_METADATA = {
 	"attribution_requirements": "Test fixture",
 	"date_acquired": "2026-01-01",
 	"category": "general_language",
+	"dataset_class": "general_language_pretraining",
 }
 
 
@@ -70,8 +76,25 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	registry_path = root.parent / "registry.sqlite"
 	registry = DatasetRegistry(registry_path, tenant_id="synthetic-prepared-test")
 	privacy_activity_id = register_synthetic_privacy_activity(registry)
-	source_metadata = SOURCE_METADATA | {"privacy_activity_id": privacy_activity_id}
+	source_metadata = SOURCE_METADATA | {
+		"privacy_activity_id": privacy_activity_id,
+		"commercial_use_permission": True,
+		"modification_permission": True,
+		"redistribution_permission": True,
+	}
 	source_id = registry.register_source(**source_metadata)
+	registry.record_license_review(
+		source_id, status="verified", reviewer="synthetic-test-reviewer",
+		reviewed_at="2026-01-02", rationale="Synthetic unit-test licensing fixture.",
+		evidence_ref=source_metadata["license_url"],
+	)
+	registry.record_source_quality_assessment(
+		source_id,
+		dimensions={dimension: 4 for dimension in (
+			"provenance", "content_quality", "representativeness", "contamination", "safety")},
+		reviewer="synthetic-test-reviewer", assessed_at="2026-01-02",
+		rationale="Synthetic unit-test source-quality assessment.",
+	)
 	evidence_path = root.parent / "review-evidence.txt"
 	evidence_path.write_text("Synthetic test evidence; not a legal clearance.", encoding="utf-8")
 	evidence_hash = _sha256(evidence_path.read_bytes())
@@ -84,6 +107,8 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	split_group_assignments = {}
 	source_document_ids = []
 	file_hashes = {}
+	run_id = "synthetic-preparation-run"
+	disposition_snapshot = []
 	for split, text in zip(("train", "validation", "test"), texts):
 		raw_path = root.parent / f"{split}-source.txt"
 		raw_path.write_text(text, encoding="utf-8")
@@ -137,6 +162,40 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 			"authority_approvals": approval["authority_decisions"],
 			"approval_conditions": approval["conditions"],
 			"approval_restrictions": approval["restrictions"],
+			"license_name": registered["license_name"],
+			"license_version": registered["license_version"],
+			"license_identifier": registered["license_identifier"],
+			"license_url": registered["license_url"],
+			"license_text_path": registered["license_text_path"],
+			"license_text_sha256": registered["license_text_sha256"],
+			"license_verification_status": registered["license_verification_status"],
+			"license_review_id": registered["license_review_id"],
+			"dataset_class": registered["dataset_class"],
+			"source_quality_score": registered["source_quality_score"],
+			"source_quality_review_id": registered["source_quality_review_id"],
+			"commercial_use_permission": registered["commercial_use_permission"],
+			"modification_permission": registered["modification_permission"],
+			"redistribution_permission": registered["redistribution_permission"],
+			"commercial_ml_training_permission": registered["commercial_ml_training_permission"],
+			"ai_training_permission": registered["ai_training_permission"],
+		})
+		disposition_id = registry.record_document_disposition(
+			source_document_id,
+			item_id=source_document_id,
+			run_id=run_id,
+			status="accepted",
+			reason="synthetic fixture",
+			source_file_sha256=registered["document_sha256"],
+		)
+		documents[-1]["disposition_id"] = disposition_id
+		disposition_snapshot.append({
+			"disposition_id": disposition_id,
+			"document_id": source_document_id,
+			"item_id": source_document_id,
+			"status": "accepted",
+			"reason": "synthetic fixture",
+			"source_file_sha256": registered["document_sha256"],
+			"processed_sha256": "",
 		})
 		record = {
 			"document_id": f"{source_document_id}:1",
@@ -148,6 +207,22 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 			"approval_status": approval_status,
 			"authority_approvals": approval["authority_decisions"],
 			"source_file_sha256": registered["document_sha256"],
+			"license_name": registered["license_name"],
+			"license_version": registered["license_version"],
+			"license_identifier": registered["license_identifier"],
+			"license_url": registered["license_url"],
+			"license_text_path": registered["license_text_path"],
+			"license_text_sha256": registered["license_text_sha256"],
+			"license_verification_status": registered["license_verification_status"],
+			"license_review_id": registered["license_review_id"],
+			"dataset_class": registered["dataset_class"],
+			"source_quality_score": registered["source_quality_score"],
+			"source_quality_review_id": registered["source_quality_review_id"],
+			"commercial_use_permission": registered["commercial_use_permission"],
+			"modification_permission": registered["modification_permission"],
+			"redistribution_permission": registered["redistribution_permission"],
+			"commercial_ml_training_permission": registered["commercial_ml_training_permission"],
+			"ai_training_permission": registered["ai_training_permission"],
 		}
 		content = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
 		if split == "test":
@@ -170,12 +245,21 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	source_record = {
 		key: source_metadata.get(key) for key in (
 			"dataset_name", "original_source", "publisher", "license_name", "license_version",
+			"source_url",
+			"license_identifier", "license_url", "license_text_path", "license_text_sha256",
+			"commercial_use_permission", "modification_permission", "redistribution_permission",
 			"commercial_ml_training_permission", "ai_training_permission", "acquisition_method",
 			"source_type", "modification_restrictions", "redistribution_restrictions",
 			"attribution_requirements", "date_acquired", "category", "privacy_activity_id",
+			"dataset_class",
 		)
 	}
 	source_record["source_id"] = source_id
+	registered_source = registry.get_document(source_document_ids[0])
+	source_record["license_verification_status"] = "verified"
+	source_record["license_review_id"] = registered_source["license_review_id"]
+	source_record["source_quality_score"] = registered_source["source_quality_score"]
+	source_record["source_quality_review_id"] = registered_source["source_quality_review_id"]
 	tokenizer_dir = root / "tokenizer"
 	tokenizer_dir.mkdir()
 	tokenizer_json = json.dumps({"type": "sentencepiece", "vocabulary_size": 16, "dataset_version": "v1-synthetic",
@@ -185,11 +269,13 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 7, "tenant_scope": "c" * 32,
+		"schema_version": 9, "tenant_scope": "c" * 32,
 		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
 		"source_inventory": [source_record],
 		"documents": documents,
+		"processing_run_id": run_id,
+		"document_dispositions": disposition_snapshot,
 		"approval_snapshot": registry.authority_approval_snapshot(
 			source_document_ids, purpose="tokenizer_fitting"),
 		"split_group_assignments": split_group_assignments,

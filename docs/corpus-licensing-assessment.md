@@ -169,11 +169,16 @@ existing PMC article license reviews are preserved separately at
 their article-specific terms remain controlling.
 
 The Synthetic Mental Health SFT repository's pinned file listing and direct
-`LICENSE` request did not provide a separate license file; its Apache-2.0
-metadata declaration is recorded as a declaration, not a substitute license.
+`LICENSE` request did not provide a separate licence file. PAMHA's tokenizer
+pipeline does not require that conventional filename: a reviewer can register
+the official licence URL or actual locally preserved licence text and record
+its checksum. The repository's Apache-2.0 metadata declaration alone is still
+not licence evidence and must not be treated as verification.
 The pinned Common Corpus card describes document-level `license` and
 `identifier`/source fields, but its technical-report link is a literal
 `[link]` placeholder and the row-level Parquet data was not acquired for this
 documentation task. Those report and document-level records therefore remain
-outstanding rather than being represented as preserved or cleared. This
-evidence capture does not change any source or document approval status.
+outstanding rather than being represented as preserved or cleared. Each
+source-level licence review is distinct from approval: tokenizer fitting and
+foundation-model pretraining require separate, current authority decisions.
+This evidence capture does not change any source or document approval status.

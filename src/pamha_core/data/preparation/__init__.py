@@ -34,7 +34,7 @@ from ..extractors import extract_documents
 from ..registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
 from ..splitting import split_document_groups
 
-PREPARED_SCHEMA_VERSION = 7
+PREPARED_SCHEMA_VERSION = 9
 
 
 def _sha256_file(path: Path) -> str:
@@ -226,11 +226,19 @@ def _write_report(path: Path, report: dict[str, Any]) -> None:
 
 
 def _check_approval(document: dict[str, Any], *, purpose: str = "tokenizer_fitting") -> str | None:
+	if document.get("license_verification_status") != "verified":
+		return f"license_{document.get('license_verification_status', 'unverified')}"
 	status = document.get("governance_status")
 	if status not in ("APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"):
 		return f"approval_status_{status or 'PENDING_COMPLIANCE_REVIEW'}"
 	if document.get("ai_training_permission") == 0:
 		return "ai_training_not_permitted"
+	if document.get("ai_training_permission") is None:
+		return "ai_training_permission_unknown"
+	if (
+		document.get("commercial_ml_training_permission") is None
+	):
+		return "commercial_training_permission_unknown"
 	decisions = document.get("authority_decisions")
 	if not isinstance(decisions, list) or len(decisions) != 3:
 		return "three_authority_decisions_missing"
@@ -398,6 +406,21 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"original_source": registered["original_source"], "publisher": registered["publisher"],
 			"source_url": registered["source_url"], "author_rightsholder": registered["author_rightsholder"],
 			"license_name": registered["license_name"], "license_version": registered["license_version"],
+			"license_identifier": registered["license_identifier"],
+			"license_url": registered["license_url"],
+			"license_text_path": registered["license_text_path"],
+			"license_text_sha256": registered["license_text_sha256"],
+			"license_verification_status": registered["license_verification_status"],
+			"license_review_id": registered["license_review_id"],
+			"dataset_class": registered["dataset_class"],
+			"source_quality_score": registered["source_quality_score"],
+			"source_quality_review_id": registered["source_quality_review_id"],
+			"commercial_use_permission": _permission_value(
+				registered["commercial_use_permission"]),
+			"modification_permission": _permission_value(
+				registered["modification_permission"]),
+			"redistribution_permission": _permission_value(
+				registered["redistribution_permission"]),
 			"commercial_ml_training_permission": _permission_value(registered["commercial_ml_training_permission"]),
 			"ai_training_permission": _permission_value(registered["ai_training_permission"]),
 			"acquisition_method": registered["acquisition_method"], "source_type": registered["source_type"],
@@ -544,6 +567,18 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"source_file_sha256": registered["document_sha256"],
 					"source_type": registered["source_type"], "acquisition_method": registered["acquisition_method"],
 					"license_name": registered["license_name"], "license_version": registered["license_version"],
+					"license_identifier": registered["license_identifier"],
+					"license_url": registered["license_url"],
+					"license_text_path": registered["license_text_path"],
+					"license_text_sha256": registered["license_text_sha256"],
+					"license_verification_status": registered["license_verification_status"],
+					"license_review_id": registered["license_review_id"],
+					"commercial_use_permission": _permission_value(
+						registered["commercial_use_permission"]),
+					"modification_permission": _permission_value(
+						registered["modification_permission"]),
+					"redistribution_permission": _permission_value(
+						registered["redistribution_permission"]),
 					"commercial_ml_training_permission": _permission_value(
 						registered["commercial_ml_training_permission"]),
 					"ai_training_permission": _permission_value(registered["ai_training_permission"]),
@@ -553,6 +588,9 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"redistribution_restrictions": registered["redistribution_restrictions"],
 					"attribution_requirements": registered["attribution_requirements"],
 					"category": registered["category"],
+					"dataset_class": registered["dataset_class"],
+					"source_quality_score": registered["source_quality_score"],
+					"source_quality_review_id": registered["source_quality_review_id"],
 					"tokenizer_category": registered["tokenizer_category"],
 					"language": language, "text": text,
 					"processed_sha256": processed_hash, "pii_redacted_types": redacted_types,
@@ -570,6 +608,12 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"publisher": registered["publisher"], "author_rightsholder": registered["author_rightsholder"],
 					"date_acquired": registered["date_acquired"],
 					"license_name": registered["license_name"], "license_version": registered["license_version"],
+					"license_identifier": registered["license_identifier"],
+					"license_url": registered["license_url"],
+					"license_text_path": registered["license_text_path"],
+					"license_text_sha256": registered["license_text_sha256"],
+					"license_verification_status": registered["license_verification_status"],
+					"license_review_id": registered["license_review_id"],
 					"public_domain_jurisdiction": registered["public_domain_jurisdiction"],
 					"public_domain_verification": registered["public_domain_verification"],
 					"modification_restrictions": registered["modification_restrictions"],
@@ -577,6 +621,12 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 					"attribution_requirements": registered["attribution_requirements"],
 					"commercial_ml_training_permission": _permission_value(
 						registered["commercial_ml_training_permission"]),
+					"commercial_use_permission": _permission_value(
+						registered["commercial_use_permission"]),
+					"modification_permission": _permission_value(
+						registered["modification_permission"]),
+					"redistribution_permission": _permission_value(
+						registered["redistribution_permission"]),
 					"ai_training_permission": _permission_value(registered["ai_training_permission"]),
 				}
 			if doc_quarantined or doc_rejected or doc_duplicates:
@@ -642,11 +692,85 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 	accepted = [record for index, record in enumerate(row_records) if index not in near_duplicate_indices]
 	for item in row_records:
 		item.update(_approval_fields(authority_approvals[item["source_document_id"]]))
+
+	def record_document_dispositions() -> list[dict[str, Any]]:
+		disposition_snapshot = []
+		for outcome in outcomes.values():
+			item_id = outcome.get("document_id")
+			if not isinstance(item_id, str) or not item_id:
+				raise ValueError("Preparation outcome has no document/item identifier")
+			source_document_id = outcome.get("source_document_id", item_id.split(":", 1)[0])
+			if source_document_id not in registered_by_id:
+				raise ValueError(
+					f"Preparation outcome references an unknown document: {source_document_id}")
+			registered = registered_by_id[source_document_id]
+			outcome.update({
+				"source_file_sha256": registered["document_sha256"],
+				"source_id": registered["source_id"],
+				"dataset_name": registered["dataset_name"],
+				"original_source": registered["original_source"],
+				"source_url": registered["source_url"],
+				"publisher": registered["publisher"],
+				"author_rightsholder": registered["author_rightsholder"],
+				"date_acquired": registered["date_acquired"],
+				"source_type": registered["source_type"],
+				"acquisition_method": registered["acquisition_method"],
+				"license_name": registered["license_name"],
+				"license_version": registered["license_version"],
+				"license_identifier": registered["license_identifier"],
+				"license_url": registered["license_url"],
+				"license_text_path": registered["license_text_path"],
+				"license_text_sha256": registered["license_text_sha256"],
+				"license_verification_status": registered["license_verification_status"],
+				"license_review_id": registered["license_review_id"],
+				"commercial_use_permission": _permission_value(
+					registered["commercial_use_permission"]),
+				"modification_permission": _permission_value(
+					registered["modification_permission"]),
+				"redistribution_permission": _permission_value(
+					registered["redistribution_permission"]),
+				"commercial_ml_training_permission": _permission_value(
+					registered["commercial_ml_training_permission"]),
+				"ai_training_permission": _permission_value(
+					registered["ai_training_permission"]),
+				"public_domain_jurisdiction": registered["public_domain_jurisdiction"],
+				"public_domain_verification": registered["public_domain_verification"],
+				"modification_restrictions": registered["modification_restrictions"],
+				"redistribution_restrictions": registered["redistribution_restrictions"],
+				"attribution_requirements": registered["attribution_requirements"],
+				"category": registered["category"],
+				"dataset_class": registered["dataset_class"],
+				"source_quality_score": registered["source_quality_score"],
+				"source_quality_review_id": registered["source_quality_review_id"],
+			})
+			outcome.update(_approval_fields(authority_approvals[source_document_id]))
+			disposition_id = registry.record_document_disposition(
+				source_document_id,
+				item_id=item_id,
+				run_id=run_id,
+				status=outcome["status"],
+				reason=outcome.get("reason", outcome["status"]),
+				source_file_sha256=outcome["source_file_sha256"],
+				processed_sha256=outcome.get("processed_sha256", ""),
+			)
+			outcome["disposition_id"] = disposition_id
+			disposition_snapshot.append({
+				"disposition_id": disposition_id,
+				"document_id": source_document_id,
+				"item_id": item_id,
+				"status": outcome["status"],
+				"reason": outcome.get("reason", outcome["status"]),
+				"source_file_sha256": outcome["source_file_sha256"],
+				"processed_sha256": outcome.get("processed_sha256", ""),
+			})
+		return disposition_snapshot
+
 	assignments: dict[str, str] = {}
 	try:
 		assignments = split_document_groups(
 			[item["split_group_id"] for item in accepted], validation_fraction, test_fraction, seed)
 	except ValueError as exc:
+		disposition_snapshot = record_document_dispositions()
 		failure = {"run_id": run_id, "status": "failed", "counts": {
 			"registered_documents": len(documents), "accepted_documents": len(accepted),
 			"rejected_documents": rejected_count, "quarantined_documents": quarantined_count,
@@ -674,34 +798,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 				"status": "quarantined",
 				"reason": "all extracted records were duplicates or near duplicates",
 			})
-	for outcome in outcomes.values():
-		parent_id = outcome.get("source_document_id", outcome["document_id"].split(":", 1)[0])
-		if parent_id in registered_by_id:
-			registered = registered_by_id[parent_id]
-			outcome.update({
-				"source_file_sha256": registered["document_sha256"],
-				"source_id": registered["source_id"],
-				"dataset_name": registered["dataset_name"],
-				"original_source": registered["original_source"],
-				"source_url": registered["source_url"],
-				"publisher": registered["publisher"],
-				"author_rightsholder": registered["author_rightsholder"],
-				"date_acquired": registered["date_acquired"],
-				"source_type": registered["source_type"],
-				"acquisition_method": registered["acquisition_method"],
-				"license_name": registered["license_name"],
-				"license_version": registered["license_version"],
-				"commercial_ml_training_permission": _permission_value(
-					registered["commercial_ml_training_permission"]),
-				"ai_training_permission": _permission_value(registered["ai_training_permission"]),
-				"public_domain_jurisdiction": registered["public_domain_jurisdiction"],
-				"public_domain_verification": registered["public_domain_verification"],
-				"modification_restrictions": registered["modification_restrictions"],
-				"redistribution_restrictions": registered["redistribution_restrictions"],
-				"attribution_requirements": registered["attribution_requirements"],
-				"category": registered["category"],
-			})
-			outcome.update(_approval_fields(authority_approvals[registered["document_id"]]))
+	disposition_snapshot = record_document_dispositions()
 
 	approval_snapshot = registry.authority_approval_snapshot(
 		{item["source_document_id"] for item in accepted}, purpose="tokenizer_fitting"
@@ -722,10 +819,14 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			field: item.get(field) for field in (
 				"document_id", "source_id", "document_sha256", "dataset_name", "original_source",
 				"source_url", "publisher", "author_rightsholder", "license_name", "license_version",
+				"license_identifier", "license_url", "license_text_path", "license_text_sha256",
+				"license_verification_status", "license_review_id", "commercial_use_permission",
+				"modification_permission", "redistribution_permission",
 				"commercial_ml_training_permission", "ai_training_permission", "acquisition_method",
 				"source_type", "public_domain_jurisdiction", "public_domain_verification",
 				"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 				"date_acquired", "category",
+				"dataset_class", "source_quality_score", "source_quality_review_id",
 			)
 		}) for item in documents),
 		"authority_approvals": sorted(_canonical_digest({
@@ -734,11 +835,21 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		}) for item in documents),
 		"accepted": sorted((item["document_id"], item["processed_sha256"], item["assigned_split"])
 						   for item in accepted),
+		"document_dispositions": sorted(
+			(
+				item.get("document_id"),
+				item.get("status"),
+				item.get("reason"),
+				item.get("source_file_sha256"),
+				item.get("processed_sha256"),
+			)
+			for item in outcomes.values()
+		),
 		"software": {"python": platform.python_version(), "pamha_core": __version__,
 					 "datasets": _package_version("datasets"), "sentencepiece": _package_version("sentencepiece")},
 	}
 	version_digest = _canonical_digest(version_payload)
-	resolved_version = dataset_version or f"v7-{version_digest[:16]}"
+	resolved_version = dataset_version or f"v9-{version_digest[:16]}"
 	if not re.fullmatch(r"[A-Za-z0-9._-]+", resolved_version):
 		raise ValueError("dataset_version may only contain letters, numbers, dot, underscore, and hyphen")
 	final_dir = tenant_output / resolved_version
@@ -808,6 +919,8 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"status": "complete", "training_eligible": True,
 			"created_at": datetime.now(timezone.utc).isoformat(), "seed": seed,
 			"source_inventory": list(source_inventory.values()), "documents": document_inventory,
+			"processing_run_id": run_id,
+			"document_dispositions": disposition_snapshot,
 			"approval_snapshot": approval_snapshot,
 			"split_group_assignments": assignments,
 			"test_set_encryption": test_set_encryption,
@@ -962,6 +1075,56 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 	registry_path = Path(str(approval_snapshot.get("registry_path", "")))
 	if not registry_path.is_absolute() or not registry_path.is_file():
 		raise ValueError("Prepared dataset approval registry is missing or invalid")
+	run_id = manifest.get("processing_run_id")
+	dispositions = manifest.get("document_dispositions")
+	if not isinstance(run_id, str) or not run_id.strip() or not isinstance(dispositions, list):
+		raise ValueError("Prepared dataset is missing its processing run or disposition snapshot")
+	manifest_documents = {
+		item["document_id"]: item for item in manifest.get("documents", [])
+		if isinstance(item, dict) and isinstance(item.get("document_id"), str)
+	}
+	dispositions_by_item = {}
+	for item in dispositions:
+		if not isinstance(item, dict):
+			raise ValueError("Prepared dataset contains an invalid document disposition")
+		item_id = item.get("item_id")
+		if not isinstance(item_id, str) or not item_id or item_id in dispositions_by_item:
+			raise ValueError("Prepared dataset contains missing or duplicate disposition item IDs")
+		document = manifest_documents.get(item_id)
+		if (
+			document is None
+			or item.get("document_id") != document.get("source_document_id", item_id.split(":", 1)[0])
+			or item.get("status") != document.get("status")
+			or item.get("source_file_sha256") != document.get("source_file_sha256", "")
+			or item.get("processed_sha256") != document.get("processed_sha256", "")
+		):
+			raise ValueError("Prepared dataset disposition snapshot does not match document outcomes")
+		dispositions_by_item[item_id] = item
+	if set(dispositions_by_item) != set(manifest_documents):
+		raise ValueError("Prepared dataset disposition snapshot is incomplete")
+	registry = DatasetRegistry(
+		registry_path,
+		tenant_id=str(approval_snapshot.get("tenant_id", "")),
+		initialize=False,
+	)
+	ledger_records = registry.document_disposition_history(run_id=run_id)
+	ledger_by_item = {item["item_id"]: item for item in ledger_records}
+	if set(ledger_by_item) != set(dispositions_by_item):
+		raise ValueError("Prepared dataset dispositions do not match the registry ledger")
+	for item_id, item in dispositions_by_item.items():
+		ledger = ledger_by_item[item_id]
+		if any(
+			item.get(field) != ledger.get(ledger_field)
+			for field, ledger_field in (
+				("disposition_id", "disposition_id"),
+				("document_id", "document_id"),
+				("status", "status"),
+				("reason", "reason"),
+				("source_file_sha256", "source_file_sha256"),
+				("processed_sha256", "processed_sha256"),
+			)
+		):
+			raise ValueError("Prepared dataset disposition does not match the registry ledger")
 	approved_docs = [item for item in manifest.get("documents", []) if item.get("status") == "accepted"]
 	if not approved_docs:
 		raise ValueError("Prepared dataset has no accepted documents")
@@ -1024,8 +1187,27 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 			!= _permission_value(live_source["ai_training_permission"])
 			or source.get("license_name") != live_source["license_name"]
 			or source.get("license_version") != live_source["license_version"]
+			or source.get("license_identifier") != live_source["license_identifier"]
+			or source.get("license_url") != live_source["license_url"]
+			or source.get("license_text_path") != live_source["license_text_path"]
+			or source.get("license_text_sha256") != live_source["license_text_sha256"]
+			or source.get("license_verification_status") != "verified"
+			or source.get("license_verification_status")
+			!= live_source["license_verification_status"]
+			or source.get("license_review_id") != live_source["license_review_id"]
+			or source.get("dataset_name") != live_source["dataset_name"]
+			or source.get("source_url") != live_source["source_url"]
+			or source.get("commercial_use_permission")
+			!= _permission_value(live_source["commercial_use_permission"])
+			or source.get("modification_permission")
+			!= _permission_value(live_source["modification_permission"])
+			or source.get("redistribution_permission")
+			!= _permission_value(live_source["redistribution_permission"])
 			or source.get("source_type") != live_source["source_type"]
 			or source.get("privacy_activity_id") != live_source["privacy_activity_id"]
+			or source.get("dataset_class") != live_source["dataset_class"]
+			or source.get("source_quality_score") != live_source["source_quality_score"]
+			or source.get("source_quality_review_id") != live_source["source_quality_review_id"]
 		):
 			raise ValueError("Prepared source inventory differs from its approval snapshot")
 	approved_source_document_ids = {
@@ -1037,6 +1219,19 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 		source_document_id = item.get("source_document_id", item["document_id"])
 		current_entry = snapshot_documents[source_document_id]
 		current = current_entry["document"]
+		source = sources.get(item.get("source_id"))
+		if source is None or any(
+			item.get(field) != source.get(field)
+			for field in (
+				"license_name", "license_version", "license_identifier", "license_url",
+				"license_text_path", "license_text_sha256", "license_verification_status",
+				"license_review_id", "commercial_use_permission", "modification_permission",
+				"redistribution_permission", "commercial_ml_training_permission",
+				"ai_training_permission",
+				"dataset_class", "source_quality_score", "source_quality_review_id",
+			)
+		):
+			raise ValueError("Prepared document licence metadata differs from its source inventory")
 		if (
 			item.get("source_id") != current["source_id"]
 			or item.get("source_file_sha256") != current["document_sha256"]

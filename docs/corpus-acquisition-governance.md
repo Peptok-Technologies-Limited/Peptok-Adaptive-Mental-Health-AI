@@ -181,8 +181,13 @@ Use the existing [source schema](../configs/corpus-source.schema.json) and
 
 - exact source/release name, publisher/rightsholder, origin URL, and acquisition
   method/date;
-- licence name/version and evidence at the dataset level and, where rights
-  vary, the individual-work level;
+- licence name/version and identifier, the official licence URL or the path
+  and SHA-256 of locally preserved licence text, and a source-level verification
+  status/review record; a conventional `LICENSE` file per dataset is not
+  required;
+- source-level commercial-use, modification, redistribution, and attribution
+  terms, plus commercial-ML and AI-training permissions; retain separate source
+  records where licences differ rather than applying a corpus-wide licence;
 - known commercial-use and AI-training permissions (unknown is permitted as
   an unresolved value), restrictions, attribution obligations, and
   jurisdictional information where applicable;
@@ -191,10 +196,15 @@ Use the existing [source schema](../configs/corpus-source.schema.json) and
 - original-file checksum, stable item identifiers, privacy/PII screening
   decision, health-content review status, and any exclusions.
 
-The prepared dataset manifest records its version, source inventory, document
-outcomes, processing configuration, split and output hashes. A successful
-integrity verification proves consistency with recorded data; it is not legal
-advice or a substitute for source review.
+Licence verification is independent of tokenizer-fitting and
+foundation-model-pretraining approvals. Each purpose needs its own current
+three-authority decisions, bound to the source's current licence review. A
+verified licence is not an approval, and decisions made against an earlier
+licence review do not carry forward to a new review. The prepared dataset
+manifest records its version, source inventory, document outcomes, processing
+configuration, split and output hashes. A successful integrity verification
+proves consistency with recorded data; it is not legal advice or a substitute
+for source review.
 
 ## Next actions
 

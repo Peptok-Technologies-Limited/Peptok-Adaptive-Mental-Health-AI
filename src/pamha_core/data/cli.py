@@ -10,6 +10,8 @@ from .registry import (
 	AUTHORITY_DECISIONS,
 	AUTHORITY_ROLES,
 	DATASET_APPROVAL_PURPOSES,
+	DATASET_CLASSES,
+	LICENSE_VERIFICATION_STATUSES,
 	DatasetRegistry,
 )
 from .specialized import discover_specialized_datasets, prepare_specialized_datasets
@@ -42,6 +44,50 @@ def main() -> None:
 	command.add_argument("--tenant-id", required=True)
 	command.add_argument("--metadata-json", type=Path, required=True,
 					 help="JSON source metadata; see configs/registry-demonstration.json")
+
+	command = commands.add_parser(
+		"record-license-review",
+		help="Record source-level licence verification; this does not authorize training",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--status", choices=LICENSE_VERIFICATION_STATUSES, required=True)
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--reviewed-at", required=True, help="ISO date")
+	command.add_argument("--rationale", required=True)
+	command.add_argument("--evidence-ref", required=True, help="Local evidence file or HTTPS URL")
+	command.add_argument(
+		"--evidence-sha256",
+		help="Required for a local evidence file; omit for the registered HTTPS licence URL",
+	)
+
+	command = commands.add_parser(
+		"show-license-review-history",
+		help="Show append-only source-level licence review history",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+
+	command = commands.add_parser(
+		"record-source-quality",
+		help="Append a scored source-quality assessment; this does not approve data",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
+	command.add_argument("--dimensions-json", type=Path, required=True,
+					 help="JSON object of the five source-quality dimensions, each scored 0-5")
+	command.add_argument("--reviewer", required=True)
+	command.add_argument("--assessed-at", required=True, help="ISO date")
+	command.add_argument("--rationale", required=True)
+	command.add_argument("--evidence-references-json", type=Path)
+
+	command = commands.add_parser("show-source-quality", help="Show source-quality assessment history")
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--source-id", required=True)
 
 	command = commands.add_parser(
 		"record-privacy-activity",
@@ -265,6 +311,15 @@ def main() -> None:
 	command.add_argument("--tenant-id", required=True)
 	command.add_argument("--document-id", required=True)
 
+	command = commands.add_parser(
+		"show-document-dispositions",
+		help="Show append-only preparation dispositions for source documents or runs",
+	)
+	command.add_argument("--registry", type=Path, required=True)
+	command.add_argument("--tenant-id", required=True)
+	command.add_argument("--document-id")
+	command.add_argument("--run-id")
+
 	args = parser.parse_args()
 	if args.command == "init":
 		DatasetRegistry(args.registry, tenant_id=args.tenant_id)
@@ -276,18 +331,49 @@ def main() -> None:
 			parser.error("Demonstration metadata cannot be registered; create a real source record after review")
 		allowed = {
 			"dataset_name", "original_source", "publisher", "source_url", "author_rightsholder",
-			"license_name", "license_version", "commercial_ml_training_permission",
+			"license_name", "license_version", "license_identifier", "license_url",
+			"license_text_path", "license_text_sha256", "commercial_use_permission",
+			"modification_permission", "redistribution_permission",
+			"commercial_ml_training_permission",
 			"ai_training_permission", "acquisition_method", "source_type",
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
-			"privacy_activity_id",
+			"privacy_activity_id", "dataset_class",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:
 			parser.error(f"Unknown source metadata fields: {', '.join(sorted(unknown))}")
 		source_id = registry.register_source(**metadata)
 		print(source_id)
+	elif args.command == "record-license-review":
+		review_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_license_review(
+			args.source_id, status=args.status, reviewer=args.reviewer,
+			reviewed_at=args.reviewed_at, rationale=args.rationale,
+			evidence_ref=args.evidence_ref, evidence_sha256=args.evidence_sha256,
+		)
+		print(review_id)
+	elif args.command == "show-license-review-history":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).license_review_history(
+			args.source_id)
+		print(json.dumps(history, indent=2, default=str))
+	elif args.command == "record-source-quality":
+		evidence_references = (
+			_json_array(args.evidence_references_json)
+			if args.evidence_references_json else []
+		)
+		review_id = DatasetRegistry(
+			args.registry, tenant_id=args.tenant_id
+		).record_source_quality_assessment(
+			args.source_id, dimensions=_json_object(args.dimensions_json),
+			reviewer=args.reviewer, assessed_at=args.assessed_at,
+			rationale=args.rationale, evidence_references=evidence_references,
+		)
+		print(review_id)
+	elif args.command == "show-source-quality":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).source_quality_history(
+			args.source_id)
+		print(json.dumps(history, indent=2, default=str))
 	elif args.command == "record-privacy-activity":
 		revision = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_privacy_activity(
 			args.activity_id, _json_object(args.record_json), reviewer=args.reviewer,
@@ -416,6 +502,10 @@ def main() -> None:
 			parser.error(f"Unknown document_id: {args.document_id}")
 			return
 		print(json.dumps(result, indent=2, default=str))
+	elif args.command == "show-document-dispositions":
+		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).document_disposition_history(
+			args.document_id, run_id=args.run_id)
+		print(json.dumps(history, indent=2, default=str))
 
 
 if __name__ == "__main__":
