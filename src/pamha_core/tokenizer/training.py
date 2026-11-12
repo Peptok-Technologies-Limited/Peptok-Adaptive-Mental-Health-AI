@@ -80,6 +80,9 @@ def _load_split_records(
 				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
 			):
 				raise ValueError(f"Non-approved document found in {split_name} split at line {line_number}")
+			if record.get("license_verification_status") != "verified":
+				raise ValueError(
+					f"Unverified licence found in {split_name} split at line {line_number}")
 			approvals = record.get("authority_approvals")
 			if not isinstance(approvals, list) or {
 				item.get("authority_role") for item in approvals if isinstance(item, dict)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:pamha:schemas:prepared-dataset:v7",
+  "$id": "urn:pamha:schemas:prepared-dataset:v9",
   "title": "PAMHA-Core Prepared Dataset Manifest",
   "type": "object",
   "required": [
@@ -13,6 +13,8 @@
     "training_eligible",
     "source_inventory",
     "documents",
+    "processing_run_id",
+    "document_dispositions",
     "approval_snapshot",
     "split_group_assignments",
     "test_set_encryption",
@@ -26,7 +28,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 7
+      "const": 9
     },
     "tenant_scope": {
       "type": "string",
@@ -42,7 +44,7 @@
     },
     "dataset_identity": {
       "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
+      "pattern": "^([0-9a-f]{64})?$"
     },
     "status": {
       "enum": [
@@ -67,10 +69,20 @@
         "required": [
           "source_id",
           "dataset_name",
+          "source_url",
           "original_source",
           "publisher",
           "license_name",
           "license_version",
+          "license_identifier",
+          "license_url",
+          "license_text_path",
+          "license_text_sha256",
+          "license_verification_status",
+          "license_review_id",
+          "commercial_use_permission",
+          "modification_permission",
+          "redistribution_permission",
           "commercial_ml_training_permission",
           "ai_training_permission",
           "acquisition_method",
@@ -80,7 +92,10 @@
           "attribution_requirements",
           "date_acquired",
           "category",
-          "privacy_activity_id"
+          "privacy_activity_id",
+          "dataset_class",
+          "source_quality_score",
+          "source_quality_review_id"
         ],
         "properties": {
           "source_id": {
@@ -116,6 +131,26 @@
             "type": "string",
             "minLength": 1
           },
+          "license_identifier": {"type": "string"},
+          "license_url": {"type": "string"},
+          "license_text_path": {"type": "string"},
+          "license_text_sha256": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{64})?$"
+          },
+          "license_verification_status": {
+            "enum": ["verified"]
+          },
+          "license_review_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commercial_use_permission": {"type": ["boolean", "null"]},
+          "modification_permission": {"type": ["boolean", "null"]},
+          "redistribution_permission": {"type": ["boolean", "null"]},
+          "modification_restrictions": {"type": "string"},
+          "redistribution_restrictions": {"type": "string"},
+          "attribution_requirements": {"type": "string"},
           "acquisition_method": {
             "type": "string",
             "minLength": 1
@@ -129,6 +164,27 @@
           "privacy_activity_id": {
             "type": "string",
             "minLength": 1
+          },
+          "dataset_class": {
+            "enum": [
+              "general_language_pretraining",
+              "psychology_academic_research",
+              "mental_health_education",
+              "clinical_guidance_reference",
+              "governed_conversational_data",
+              "synthetic_training_examples",
+              "human_reviewed_instruction",
+              "evaluation_only",
+              "unclassified"
+            ]
+          },
+          "source_quality_score": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "source_quality_review_id": {
+            "type": "string"
           }
         }
       }
@@ -139,7 +195,10 @@
         "type": "object",
         "required": [
           "document_id",
-          "status"
+          "status",
+          "dataset_class",
+          "source_quality_score",
+          "source_quality_review_id"
         ],
         "properties": {
           "document_id": {
@@ -160,7 +219,7 @@
           },
           "source_file_sha256": {
             "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
+            "pattern": "^([0-9a-f]{64})?$"
           },
           "status": {
             "enum": [
@@ -170,6 +229,27 @@
               "duplicate",
               "failed"
             ]
+          },
+          "dataset_class": {
+            "enum": [
+              "general_language_pretraining",
+              "psychology_academic_research",
+              "mental_health_education",
+              "clinical_guidance_reference",
+              "governed_conversational_data",
+              "synthetic_training_examples",
+              "human_reviewed_instruction",
+              "evaluation_only",
+              "unclassified"
+            ]
+          },
+          "source_quality_score": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "source_quality_review_id": {
+            "type": "string"
           },
           "reason": {
             "type": "string"
@@ -222,6 +302,43 @@
               }
             }
           },
+          "processing_run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "document_dispositions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "disposition_id",
+                "document_id",
+                "item_id",
+                "status",
+                "reason",
+                "source_file_sha256",
+                "processed_sha256"
+              ],
+              "properties": {
+                "disposition_id": {"type": "string", "minLength": 1},
+                "document_id": {"type": "string", "minLength": 1},
+                "item_id": {"type": "string", "minLength": 1},
+                "status": {
+                  "enum": ["accepted", "quarantined", "rejected", "duplicate", "failed"]
+                },
+                "reason": {"type": "string", "minLength": 1},
+                "source_file_sha256": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})?$"
+                },
+                "processed_sha256": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{64})?$"
+                }
+              }
+            }
+          },
           "approval_conditions": {"type": "array", "items": {"type": "string"}},
           "approval_restrictions": {"type": "array", "items": {"type": "string"}},
           "assigned_split": {
@@ -246,7 +363,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": 2
+          "const": 3
         },
         "registry_path": {
           "type": "string",

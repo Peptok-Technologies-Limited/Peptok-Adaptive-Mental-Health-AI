@@ -7,6 +7,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..governance.privacy import validate_privacy_activity, validate_subject_token
 
@@ -18,6 +19,7 @@ AUTHORITY_ROLES = (
 )
 AUTHORITY_DECISIONS = (
 	"APPROVED_FOR_TRAINING",
+	"APPROVED_FOR_EVALUATION",
 	"APPROVED_WITH_CONDITIONS",
 	"DEFERRED",
 	"REJECTED",
@@ -28,6 +30,7 @@ GOVERNANCE_STATUSES = (
 	"PENDING_CLINICAL_REVIEW",
 	"PENDING_CEO_APPROVAL",
 	"APPROVED_FOR_TRAINING",
+	"APPROVED_FOR_EVALUATION",
 	"APPROVED_WITH_CONDITIONS",
 	"DEFERRED",
 	"REJECTED",
@@ -49,11 +52,49 @@ TOKENIZER_CATEGORIES = (
 	"mental_health_psychology", "biomedical_neuroscience", "general_english",
 	"conversational_everyday", "medical_terminology",
 )
+DATASET_CLASSES = (
+	"general_language_pretraining",
+	"psychology_academic_research",
+	"mental_health_education",
+	"clinical_guidance_reference",
+	"governed_conversational_data",
+	"synthetic_training_examples",
+	"human_reviewed_instruction",
+	"evaluation_only",
+	"unclassified",
+)
+DATASET_CLASS_PURPOSES = {
+	"general_language_pretraining": ("tokenizer_fitting", "foundation_model_pretraining"),
+	"psychology_academic_research": ("tokenizer_fitting", "foundation_model_pretraining"),
+	"mental_health_education": ("tokenizer_fitting", "foundation_model_pretraining"),
+	"clinical_guidance_reference": ("tokenizer_fitting", "foundation_model_pretraining"),
+	"governed_conversational_data": ("supervised_finetuning",),
+	"synthetic_training_examples": ("supervised_finetuning",),
+	"human_reviewed_instruction": ("supervised_finetuning",),
+	"evaluation_only": ("model_evaluation",),
+	"unclassified": (),
+}
+CLINICAL_DATASET_CLASSES = {
+	"psychology_academic_research",
+	"mental_health_education",
+	"clinical_guidance_reference",
+}
+SOURCE_QUALITY_DIMENSIONS = (
+	"provenance",
+	"content_quality",
+	"representativeness",
+	"contamination",
+	"safety",
+)
 TRAINING_PURPOSES = (
 	"internal_research", "tokenizer_fitting", "foundation_model_pretraining",
 	"supervised_finetuning",
 )
-DATASET_APPROVAL_PURPOSES = (*TRAINING_PURPOSES, "commercial_deployment")
+MODEL_TRAINING_PURPOSES = (
+	"tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning",
+)
+DATASET_APPROVAL_PURPOSES = (*TRAINING_PURPOSES, "model_evaluation", "commercial_deployment")
+LICENSE_VERIFICATION_STATUSES = ("unverified", "verified", "ambiguous", "rejected")
 COMMERCIAL_SCOPE_CONDITION = (
 	"Source record does not grant commercial ML training permission; "
 	"this approval does not authorize commercial use."
@@ -102,6 +143,11 @@ def _validate_training_governance_review(document: dict[str, Any]) -> dict[str, 
 	}
 
 
+def _is_https_url(value: str) -> bool:
+	parsed = urlsplit(value)
+	return parsed.scheme == "https" and bool(parsed.netloc)
+
+
 class DatasetRegistry:
 	"""SQLite source, document, legal-review, and processing audit registry."""
 
@@ -135,6 +181,15 @@ class DatasetRegistry:
 				author_rightsholder TEXT NOT NULL DEFAULT 'unknown',
 				license_name TEXT NOT NULL,
 				license_version TEXT NOT NULL,
+				license_identifier TEXT NOT NULL DEFAULT '',
+				license_url TEXT NOT NULL DEFAULT '',
+				license_text_path TEXT NOT NULL DEFAULT '',
+				license_text_sha256 TEXT NOT NULL DEFAULT '',
+				license_verification_status TEXT NOT NULL DEFAULT 'unverified',
+				license_review_id TEXT NOT NULL DEFAULT '',
+				commercial_use_permission INTEGER,
+				modification_permission INTEGER,
+				redistribution_permission INTEGER,
 				commercial_ml_training_permission INTEGER,
 				ai_training_permission INTEGER,
 				acquisition_method TEXT NOT NULL DEFAULT 'unknown',
@@ -149,7 +204,22 @@ class DatasetRegistry:
 				tokenizer_category TEXT,
 				health_content_review_status TEXT NOT NULL DEFAULT 'not_applicable',
 				privacy_activity_id TEXT NOT NULL DEFAULT '',
+				dataset_class TEXT NOT NULL DEFAULT 'unclassified',
+				source_quality_score REAL,
+				source_quality_review_id TEXT NOT NULL DEFAULT '',
 				registered_at TEXT NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS source_quality_history (
+				tenant_id TEXT NOT NULL,
+				quality_review_id TEXT PRIMARY KEY,
+				source_id TEXT NOT NULL REFERENCES sources(source_id),
+				score REAL NOT NULL,
+				dimensions_json TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				assessed_at TEXT NOT NULL,
+				rationale TEXT NOT NULL,
+				evidence_references_json TEXT NOT NULL,
+				created_at TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS privacy_activities (
 				tenant_id TEXT NOT NULL,
@@ -272,7 +342,21 @@ class DatasetRegistry:
 				rationale TEXT NOT NULL,
 				conditions_json TEXT NOT NULL,
 				evidence_references_json TEXT NOT NULL,
+				license_review_id TEXT NOT NULL DEFAULT '',
+				quality_review_id TEXT NOT NULL DEFAULT '',
 				expires_at TEXT
+			);
+			CREATE TABLE IF NOT EXISTS license_review_history (
+				tenant_id TEXT NOT NULL,
+				license_review_id TEXT PRIMARY KEY,
+				source_id TEXT NOT NULL REFERENCES sources(source_id),
+				status TEXT NOT NULL,
+				reviewer TEXT NOT NULL,
+				reviewed_at TEXT NOT NULL,
+				rationale TEXT NOT NULL,
+				evidence_ref TEXT NOT NULL,
+				evidence_sha256 TEXT NOT NULL,
+				license_metadata_json TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS authority_decision_documents (
 				decision_id TEXT NOT NULL REFERENCES authority_decisions(decision_id),
@@ -292,6 +376,19 @@ class DatasetRegistry:
 				assigned_split TEXT NOT NULL DEFAULT '',
 				created_at TEXT NOT NULL
 			);
+			CREATE TABLE IF NOT EXISTS document_dispositions (
+				tenant_id TEXT NOT NULL,
+				disposition_id TEXT PRIMARY KEY,
+				document_id TEXT NOT NULL REFERENCES documents(document_id),
+				item_id TEXT NOT NULL,
+				run_id TEXT NOT NULL,
+				status TEXT NOT NULL,
+				reason TEXT NOT NULL,
+				source_file_sha256 TEXT NOT NULL DEFAULT '',
+				processed_sha256 TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL,
+				UNIQUE(tenant_id, run_id, item_id)
+			);
 			""")
 			for table in ("sources", "documents", "approval_history", "processing_events"):
 				columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
@@ -301,16 +398,46 @@ class DatasetRegistry:
 			source_columns = {row[1] for row in connection.execute("PRAGMA table_info(sources)")}
 			migrations = {
 				"ai_training_permission": "INTEGER",
+				"license_identifier": "TEXT NOT NULL DEFAULT ''",
+				"license_url": "TEXT NOT NULL DEFAULT ''",
+				"license_text_path": "TEXT NOT NULL DEFAULT ''",
+				"license_text_sha256": "TEXT NOT NULL DEFAULT ''",
+				"license_verification_status": "TEXT NOT NULL DEFAULT 'unverified'",
+				"license_review_id": "TEXT NOT NULL DEFAULT ''",
+				"commercial_use_permission": "INTEGER",
+				"modification_permission": "INTEGER",
+				"redistribution_permission": "INTEGER",
 				"acquisition_method": "TEXT NOT NULL DEFAULT 'unknown'",
 				"source_type": "TEXT NOT NULL DEFAULT 'other_approved'",
 				"public_domain_jurisdiction": "TEXT NOT NULL DEFAULT ''",
 				"public_domain_verification": "TEXT NOT NULL DEFAULT ''",
 				"tokenizer_category": "TEXT",
 				"privacy_activity_id": "TEXT NOT NULL DEFAULT ''",
+				"dataset_class": "TEXT NOT NULL DEFAULT 'unclassified'",
+				"source_quality_score": "REAL",
+				"source_quality_review_id": "TEXT NOT NULL DEFAULT ''",
 			}
 			for name, definition in migrations.items():
 				if name not in source_columns:
 					connection.execute(f"ALTER TABLE sources ADD COLUMN {name} {definition}")
+			authority_columns = {
+				row[1] for row in connection.execute("PRAGMA table_info(authority_decisions)")
+			}
+			if "license_review_id" not in authority_columns:
+				connection.execute(
+					"ALTER TABLE authority_decisions ADD COLUMN license_review_id TEXT NOT NULL DEFAULT ''")
+			if "quality_review_id" not in authority_columns:
+				connection.execute(
+					"ALTER TABLE authority_decisions ADD COLUMN quality_review_id TEXT NOT NULL DEFAULT ''")
+			if "dataset_class" not in authority_columns:
+				connection.execute(
+					"ALTER TABLE authority_decisions ADD COLUMN dataset_class TEXT NOT NULL DEFAULT 'unclassified'")
+			disposition_columns = {
+				row[1] for row in connection.execute("PRAGMA table_info(document_dispositions)")
+			}
+			if "item_id" not in disposition_columns:
+				connection.execute(
+					"ALTER TABLE document_dispositions ADD COLUMN item_id TEXT NOT NULL DEFAULT ''")
 			for table in ("data_subject_requests", "data_subject_request_history"):
 				columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
 				if "evidence_sha256" not in columns:
@@ -334,6 +461,10 @@ class DatasetRegistry:
 				ON privacy_consents(tenant_id, activity_id, subject_token);
 			CREATE INDEX IF NOT EXISTS data_subject_requests_lookup_idx
 				ON data_subject_requests(tenant_id, activity_id, subject_token, request_type);
+			CREATE INDEX IF NOT EXISTS source_quality_history_lookup_idx
+				ON source_quality_history(tenant_id, source_id, assessed_at);
+			CREATE INDEX IF NOT EXISTS document_dispositions_lookup_idx
+				ON document_dispositions(tenant_id, document_id, run_id);
 			""")
 
 	@staticmethod
@@ -692,6 +823,11 @@ class DatasetRegistry:
 	def register_source(self, *, dataset_name: str, original_source: str, publisher: str,
 					source_url: str = "", author_rightsholder: str = "unknown",
 					license_name: str = "unknown", license_version: str = "unknown",
+					license_identifier: str = "", license_url: str = "",
+					license_text_path: str = "", license_text_sha256: str = "",
+					commercial_use_permission: bool | None = None,
+					modification_permission: bool | None = None,
+					redistribution_permission: bool | None = None,
 					commercial_ml_training_permission: bool | None = None,
 					ai_training_permission: bool | None = None,
 					acquisition_method: str, source_type: str,
@@ -701,17 +837,28 @@ class DatasetRegistry:
 					public_domain_jurisdiction: str = "",
 					public_domain_verification: str = "",
 					tokenizer_category: str | None = None,
-					privacy_activity_id: str = "") -> str:
+					privacy_activity_id: str = "",
+					dataset_class: str = "unclassified") -> str:
 		for name, value in (("dataset_name", dataset_name), ("original_source", original_source),
 						("publisher", publisher),
 						("modification_restrictions", modification_restrictions),
 						("redistribution_restrictions", redistribution_restrictions),
 						("attribution_requirements", attribution_requirements), ("date_acquired", date_acquired),
-						("acquisition_method", acquisition_method)):
+						("acquisition_method", acquisition_method),
+						("license_name", license_name), ("license_version", license_version)):
 			if not isinstance(value, str) or not value.strip():
 				raise ValueError(f"{name} must be documented")
+		for name, value in (
+			("source_url", source_url), ("license_identifier", license_identifier),
+			("license_url", license_url), ("license_text_path", license_text_path),
+			("license_text_sha256", license_text_sha256),
+		):
+			if not isinstance(value, str):
+				raise ValueError(f"{name} must be a string")
 		if source_type not in SOURCE_TYPES:
 			raise ValueError(f"source_type must be one of: {', '.join(SOURCE_TYPES)}")
+		if dataset_class not in DATASET_CLASSES:
+			raise ValueError(f"dataset_class must be one of: {', '.join(DATASET_CLASSES)}")
 		if category not in CATEGORIES:
 			raise ValueError(f"category must be one of: {', '.join(CATEGORIES)}")
 		if tokenizer_category is not None and tokenizer_category not in TOKENIZER_CATEGORIES:
@@ -727,29 +874,325 @@ class DatasetRegistry:
 			raise ValueError("commercial_ml_training_permission must be true, false, or unknown")
 		if ai_training_permission not in (True, False, None):
 			raise ValueError("ai_training_permission must be true, false, or unknown")
+		for name, value in (
+			("commercial_use_permission", commercial_use_permission),
+			("modification_permission", modification_permission),
+			("redistribution_permission", redistribution_permission),
+		):
+			if value not in (True, False, None):
+				raise ValueError(f"{name} must be true, false, or unknown")
+		if license_url and not _is_https_url(license_url):
+			raise ValueError("license_url must use HTTPS")
+		if license_text_sha256 and (
+			len(license_text_sha256) != 64
+			or any(char not in "0123456789abcdef" for char in license_text_sha256.casefold())
+		):
+			raise ValueError("license_text_sha256 must be a 64-character SHA-256 hex digest")
+		if license_text_path and not license_text_sha256:
+			raise ValueError("license_text_path requires its SHA-256 checksum")
 		if privacy_activity_id:
 			self.privacy_activity_snapshot(privacy_activity_id)
+		if dataset_class == "governed_conversational_data" and not privacy_activity_id:
+			raise ValueError(
+				"governed_conversational_data requires an approved privacy_activity_id")
 		source_id = str(uuid.uuid4())
 		with self._connect() as connection:
 			connection.execute("""INSERT INTO sources (
 				tenant_id, source_id, dataset_name, original_source, publisher, source_url, author_rightsholder,
-				license_name, license_version, commercial_ml_training_permission, ai_training_permission,
+				license_name, license_version, license_identifier, license_url, license_text_path,
+				license_text_sha256, commercial_use_permission, modification_permission,
+				redistribution_permission, commercial_ml_training_permission, ai_training_permission,
 				acquisition_method, source_type, public_domain_jurisdiction, public_domain_verification,
 				modification_restrictions, redistribution_restrictions, attribution_requirements,
 				date_acquired, category, tokenizer_category, health_content_review_status,
-				privacy_activity_id, registered_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+				privacy_activity_id, dataset_class, registered_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
 				self.tenant_id, source_id, dataset_name.strip(), original_source.strip(), publisher.strip(),
 				source_url.strip(), author_rightsholder.strip() or "unknown", license_name.strip() or "unknown",
-				license_version.strip() or "unknown",
+				license_version.strip() or "unknown", license_identifier.strip(), license_url.strip(),
+				license_text_path.strip(), license_text_sha256.casefold(),
+				None if commercial_use_permission is None else int(commercial_use_permission),
+				None if modification_permission is None else int(modification_permission),
+				None if redistribution_permission is None else int(redistribution_permission),
 				None if commercial_ml_training_permission is None else int(commercial_ml_training_permission),
 				None if ai_training_permission is None else int(ai_training_permission), acquisition_method.strip(),
 				source_type, public_domain_jurisdiction.strip(), public_domain_verification.strip(),
 				modification_restrictions.strip(), redistribution_restrictions.strip(),
 				attribution_requirements.strip(), date_acquired, category, tokenizer_category, health_content_review_status,
-				privacy_activity_id, datetime.now(timezone.utc).isoformat(),
+				privacy_activity_id, dataset_class, datetime.now(timezone.utc).isoformat(),
 			))
 		return source_id
+
+	def record_source_quality_assessment(
+		self,
+		source_id: str,
+		*,
+		dimensions: dict[str, int],
+		reviewer: str,
+		assessed_at: str,
+		rationale: str,
+		evidence_references: list[str] | None = None,
+	) -> str:
+		"""Append a transparent, source-level quality score; it is not an approval."""
+		if not isinstance(dimensions, dict) or set(dimensions) != set(SOURCE_QUALITY_DIMENSIONS):
+			raise ValueError(
+				"dimensions must score exactly: " + ", ".join(SOURCE_QUALITY_DIMENSIONS))
+		if any(
+			isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 5
+			for score in dimensions.values()
+		):
+			raise ValueError("Each source quality dimension must be an integer from 0 to 5")
+		if any(not isinstance(value, str) or not value.strip()
+			   for value in (reviewer, rationale)):
+			raise ValueError("reviewer and rationale must be non-empty strings")
+		try:
+			date.fromisoformat(assessed_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("assessed_at must use ISO date format YYYY-MM-DD") from exc
+		evidence_references = [] if evidence_references is None else evidence_references
+		if not isinstance(evidence_references, list) or any(
+			not isinstance(reference, str) or not reference.strip()
+			for reference in evidence_references
+		):
+			raise ValueError("evidence_references must be a list of non-empty strings")
+		score = round(20 * sum(dimensions.values()) / len(SOURCE_QUALITY_DIMENSIONS), 2)
+		review_id = str(uuid.uuid4())
+		with self._connect() as connection:
+			if connection.execute(
+				"SELECT 1 FROM sources WHERE source_id = ? AND tenant_id = ?",
+				(source_id, self.tenant_id),
+			).fetchone() is None:
+				raise ValueError(f"Unknown source_id: {source_id}")
+			connection.execute(
+				"""INSERT INTO source_quality_history (
+					tenant_id, quality_review_id, source_id, score, dimensions_json,
+					reviewer, assessed_at, rationale, evidence_references_json, created_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(
+					self.tenant_id, review_id, source_id, score,
+					json.dumps(dimensions, sort_keys=True), reviewer.strip(), assessed_at,
+					rationale.strip(), json.dumps(evidence_references, ensure_ascii=False),
+					datetime.now(timezone.utc).isoformat(),
+				),
+			)
+			connection.execute(
+				"""UPDATE sources SET source_quality_score = ?, source_quality_review_id = ?
+				WHERE source_id = ? AND tenant_id = ?""",
+				(score, review_id, source_id, self.tenant_id),
+			)
+		return review_id
+
+	def source_quality_history(self, source_id: str) -> list[dict[str, Any]]:
+		with self._connect() as connection:
+			rows = connection.execute(
+				"""SELECT * FROM source_quality_history
+				WHERE tenant_id = ? AND source_id = ? ORDER BY rowid""",
+				(self.tenant_id, source_id),
+			).fetchall()
+		return [
+			{
+				**dict(row),
+				"dimensions": json.loads(row["dimensions_json"]),
+				"evidence_references": json.loads(row["evidence_references_json"]),
+			}
+			for row in rows
+		]
+
+	def record_document_disposition(
+		self,
+		document_id: str,
+		*,
+		item_id: str,
+		run_id: str,
+		status: str,
+		reason: str,
+		source_file_sha256: str = "",
+		processed_sha256: str = "",
+	) -> str:
+		"""Append one reason-coded document/item disposition without storing its text."""
+		if status not in ("accepted", "quarantined", "rejected", "duplicate", "failed"):
+			raise ValueError("invalid document disposition status")
+		for name, value in (("item_id", item_id), ("run_id", run_id), ("reason", reason)):
+			if not isinstance(value, str) or not value.strip():
+				raise ValueError(f"{name} must be a non-empty string")
+		for name, value in (
+			("source_file_sha256", source_file_sha256),
+			("processed_sha256", processed_sha256),
+		):
+			if value and (
+				not isinstance(value, str) or len(value) != 64
+				or any(char not in "0123456789abcdef" for char in value.casefold())
+			):
+				raise ValueError(f"{name} must be an empty string or a SHA-256 hex digest")
+		disposition_id = str(uuid.uuid4())
+		try:
+			with self._connect() as connection:
+				if connection.execute(
+					"SELECT 1 FROM documents WHERE document_id = ? AND tenant_id = ?",
+					(document_id, self.tenant_id),
+				).fetchone() is None:
+					raise ValueError(f"Unknown document_id: {document_id}")
+				connection.execute(
+					"""INSERT INTO document_dispositions (
+						tenant_id, disposition_id, document_id, item_id, run_id, status,
+						reason, source_file_sha256, processed_sha256, created_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+					(
+						self.tenant_id, disposition_id, document_id, item_id.strip(),
+						run_id.strip(), status, reason.strip(), source_file_sha256.casefold(),
+						processed_sha256.casefold(), datetime.now(timezone.utc).isoformat(),
+					),
+				)
+		except sqlite3.IntegrityError as exc:
+			raise ValueError(f"Disposition already recorded for {item_id} in run {run_id}") from exc
+		return disposition_id
+
+	def document_disposition_history(
+		self, document_id: str | None = None, *, run_id: str | None = None
+	) -> list[dict[str, Any]]:
+		query = "SELECT * FROM document_dispositions WHERE tenant_id = ?"
+		parameters: list[Any] = [self.tenant_id]
+		if document_id is not None:
+			query += " AND document_id = ?"
+			parameters.append(document_id)
+		if run_id is not None:
+			query += " AND run_id = ?"
+			parameters.append(run_id)
+		query += " ORDER BY created_at, disposition_id"
+		with self._connect() as connection:
+			rows = connection.execute(query, parameters).fetchall()
+		return [dict(row) for row in rows]
+
+	def record_license_review(
+		self,
+		source_id: str,
+		*,
+		status: str,
+		reviewer: str,
+		reviewed_at: str,
+		rationale: str,
+		evidence_ref: str,
+		evidence_sha256: str | None = None,
+	) -> str:
+		"""Record a source-level licence verification decision without granting training approval."""
+		if status not in LICENSE_VERIFICATION_STATUSES:
+			raise ValueError(
+				f"status must be one of: {', '.join(LICENSE_VERIFICATION_STATUSES)}")
+		if any(
+			not isinstance(value, str) or not value.strip()
+			for value in (reviewer, rationale)
+		):
+			raise ValueError("reviewer and rationale must be non-empty strings")
+		try:
+			date.fromisoformat(reviewed_at)
+		except (TypeError, ValueError) as exc:
+			raise ValueError("reviewed_at must use ISO date format YYYY-MM-DD") from exc
+		if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+			raise ValueError("evidence_ref must identify the reviewed licence evidence")
+		evidence_ref = evidence_ref.strip()
+		if _is_https_url(evidence_ref):
+			if evidence_sha256 not in (None, ""):
+				raise ValueError("Do not supply an unverified checksum for a remote licence URL")
+			evidence_sha256 = ""
+		else:
+			if not isinstance(evidence_sha256, str):
+				raise ValueError("A local licence-review evidence file requires its SHA-256 checksum")
+			evidence_ref = self._validate_evidence_reference(evidence_ref, evidence_sha256)
+		with self._connect() as connection:
+			source = connection.execute(
+				"SELECT * FROM sources WHERE source_id = ? AND tenant_id = ?",
+				(source_id, self.tenant_id),
+			).fetchone()
+			if source is None:
+				raise ValueError(f"Unknown source_id: {source_id}")
+			if status == "verified":
+				license_name = source["license_name"].strip().casefold()
+				if (
+					not license_name
+					or license_name in {"unknown", "unassessed", "not assessed", "none"}
+					or "not cleared" in license_name
+					or not source["license_identifier"].strip()
+				):
+					raise ValueError(
+						"A verified licence requires a specific licence name and identifier")
+				if not _is_https_url(source["source_url"]):
+					raise ValueError("A verified source requires an HTTPS dataset source URL")
+				has_official_url = _is_https_url(source["license_url"])
+				if _is_https_url(evidence_ref) and evidence_ref != source["license_url"]:
+					raise ValueError(
+						"Remote licence-review evidence must match the registered licence URL")
+				has_preserved_text = False
+				if source["license_text_path"]:
+					license_path = Path(source["license_text_path"])
+					if not license_path.is_absolute():
+						license_path = self.path.parent / license_path
+					if license_path.is_file():
+						has_preserved_text = (
+							self.sha256_file(license_path)
+							== source["license_text_sha256"].casefold()
+						)
+					if not has_preserved_text:
+						raise ValueError(
+							"Preserved licence text is missing or its checksum does not match")
+					if not has_official_url:
+						evidence_path = Path(evidence_ref)
+						if not evidence_path.is_absolute():
+							evidence_path = self.path.parent / evidence_path
+						if (
+							not evidence_path.is_file()
+							or evidence_path.resolve() != license_path.resolve()
+							or evidence_sha256.casefold() != source["license_text_sha256"].casefold()
+						):
+							raise ValueError(
+								"Local licence-review evidence must match the registered "
+								"preserved licence text and checksum")
+				if not has_official_url and not has_preserved_text:
+					raise ValueError(
+						"Licence verification requires an HTTPS licence URL or "
+						"locally preserved licence text with a matching checksum")
+			review_id = str(uuid.uuid4())
+			metadata = {
+				key: source[key] for key in (
+					"dataset_name", "source_url", "license_name", "license_version",
+					"license_identifier", "license_url", "license_text_path",
+					"license_text_sha256", "commercial_use_permission",
+					"commercial_ml_training_permission", "ai_training_permission",
+					"modification_permission", "redistribution_permission",
+					"modification_restrictions", "redistribution_restrictions",
+					"attribution_requirements", "source_type",
+					"public_domain_jurisdiction", "public_domain_verification",
+				)
+			}
+			connection.execute(
+				"""INSERT INTO license_review_history (
+					tenant_id, license_review_id, source_id, status, reviewer, reviewed_at,
+					rationale, evidence_ref, evidence_sha256, license_metadata_json
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+				(
+					self.tenant_id, review_id, source_id, status, reviewer.strip(),
+					reviewed_at, rationale.strip(), evidence_ref,
+					evidence_sha256.casefold(),
+					json.dumps(metadata, ensure_ascii=False, sort_keys=True),
+				),
+			)
+			connection.execute(
+				"""UPDATE sources SET license_verification_status = ?, license_review_id = ?
+				WHERE source_id = ? AND tenant_id = ?""",
+				(status, review_id, source_id, self.tenant_id),
+			)
+		return review_id
+
+	def license_review_history(self, source_id: str) -> list[dict[str, Any]]:
+		with self._connect() as connection:
+			rows = connection.execute(
+				"""SELECT * FROM license_review_history
+				WHERE tenant_id = ? AND source_id = ? ORDER BY rowid""",
+				(self.tenant_id, source_id),
+			).fetchall()
+		return [
+			{**dict(row), "license_metadata": json.loads(row["license_metadata_json"])}
+			for row in rows
+		]
 
 	def register_document(self, source_id: str, path: Path, document_name: str | None = None,
 					  text_field: str | None = None, name_field: str | None = None,
@@ -940,7 +1383,9 @@ class DatasetRegistry:
 				raise ValueError("A decision_rationale is required")
 		with self._connect() as connection:
 			source = connection.execute(
-				"SELECT source_id FROM sources WHERE source_id = ? AND tenant_id = ?",
+				"""SELECT source_id, license_review_id, license_verification_status,
+				source_quality_review_id
+				FROM sources WHERE source_id = ? AND tenant_id = ?""",
 				(source_id, self.tenant_id),
 			).fetchone()
 			if source is None:
@@ -1016,6 +1461,10 @@ class DatasetRegistry:
 		if purpose == "internal_research" and decision == "APPROVED_FOR_TRAINING":
 				raise ValueError(
 					"internal_research must use APPROVED_WITH_CONDITIONS with a human-only scope")
+		if purpose == "model_evaluation" and decision == "APPROVED_FOR_TRAINING":
+				raise ValueError("model_evaluation decisions must use APPROVED_FOR_EVALUATION")
+		if purpose != "model_evaluation" and decision == "APPROVED_FOR_EVALUATION":
+				raise ValueError("APPROVED_FOR_EVALUATION is only valid for model_evaluation")
 		for field, value in (("identity", identity), ("rationale", rationale)):
 				if not isinstance(value, str) or not value.strip():
 					raise ValueError(f"{field} must be a non-empty string")
@@ -1043,7 +1492,9 @@ class DatasetRegistry:
 
 		with self._connect() as connection:
 				source = connection.execute(
-					"SELECT source_id FROM sources WHERE source_id = ? AND tenant_id = ?",
+					"""SELECT source_id, license_review_id, license_verification_status,
+					source_quality_review_id, dataset_class
+					FROM sources WHERE source_id = ? AND tenant_id = ?""",
 					(source_id, self.tenant_id),
 				).fetchone()
 				if source is None:
@@ -1060,13 +1511,19 @@ class DatasetRegistry:
 				connection.execute(
 					"""INSERT INTO authority_decisions (
 						tenant_id, decision_id, source_id, authority_role, decision, identity,
-						decided_at, rationale, conditions_json, evidence_references_json, expires_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+						decided_at, rationale, conditions_json, evidence_references_json,
+						license_review_id, quality_review_id, dataset_class, expires_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
 					(
 						self.tenant_id, decision_id, source_id, authority_role, decision,
 						identity.strip(), decided_at, rationale.strip(),
 						json.dumps(conditions, ensure_ascii=False),
-						json.dumps(evidence_references, ensure_ascii=False), expires_at,
+						json.dumps(evidence_references, ensure_ascii=False),
+						source["license_review_id"]
+						if source["license_verification_status"] == "verified" else "",
+						source["source_quality_review_id"],
+						source["dataset_class"],
+						expires_at,
 					),
 				)
 				connection.executemany(
@@ -1107,7 +1564,11 @@ class DatasetRegistry:
 				raise ValueError(f"purpose must be one of: {', '.join(DATASET_APPROVAL_PURPOSES)}")
 		with self._connect() as connection:
 				source = connection.execute(
-					"""SELECT s.source_id, s.commercial_ml_training_permission, s.ai_training_permission
+					"""SELECT s.source_id, s.commercial_ml_training_permission,
+					s.commercial_use_permission, s.ai_training_permission,
+					s.license_verification_status, s.license_review_id,
+					s.source_quality_score, s.source_quality_review_id, s.dataset_class,
+					s.health_content_review_status
 					FROM documents d JOIN sources s
 					ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 					WHERE d.document_id = ? AND d.tenant_id = ?""",
@@ -1129,6 +1590,10 @@ class DatasetRegistry:
 				role = row["authority_role"]
 				if (
 					role not in latest
+					and source["license_verification_status"] == "verified"
+					and row["license_review_id"] == source["license_review_id"]
+					and row["quality_review_id"] == source["source_quality_review_id"]
+					and row["dataset_class"] == source["dataset_class"]
 					and (not row["expires_at"] or row["expires_at"] >= today)
 				):
 					latest[role] = {
@@ -1140,21 +1605,70 @@ class DatasetRegistry:
 						"rationale": row["rationale"],
 						"conditions": json.loads(row["conditions_json"]),
 						"evidence_references": json.loads(row["evidence_references_json"]),
+						"license_review_id": row["license_review_id"],
+						"quality_review_id": row["quality_review_id"],
 						"expires_at": row["expires_at"],
 					}
 		restrictions = []
+		allowed_purposes = DATASET_CLASS_PURPOSES.get(source["dataset_class"], ())
+		if purpose in MODEL_TRAINING_PURPOSES and purpose not in allowed_purposes:
+			restrictions.append("dataset_class_ineligible_for_purpose")
+		if purpose == "model_evaluation" and purpose not in allowed_purposes:
+			restrictions.append("dataset_class_ineligible_for_purpose")
+		if source["dataset_class"] in CLINICAL_DATASET_CLASSES and (
+			source["health_content_review_status"] != "approved"
+		):
+			restrictions.append("clinical_content_review_required")
+		if source["dataset_class"] in (
+			"governed_conversational_data", "synthetic_training_examples",
+			"human_reviewed_instruction",
+		) and purpose not in ("supervised_finetuning", "internal_research"):
+			restrictions.append("instructional_data_requires_finetuning_scope")
+		if not source["source_quality_review_id"] or source["source_quality_score"] is None:
+			restrictions.append("source_quality_assessment_missing")
 		commercial_scope_restricted = source["commercial_ml_training_permission"] == 0
-		if commercial_scope_restricted:
+		if commercial_scope_restricted and (
+			purpose in TRAINING_PURPOSES or purpose == "commercial_deployment"
+		):
 				restrictions.append("commercial_ml_training_not_permitted")
-		if purpose == "commercial_deployment" and commercial_scope_restricted:
+		if purpose == "commercial_deployment" and (
+			commercial_scope_restricted or source["commercial_use_permission"] == 0
+		):
 				restrictions.append("commercial_deployment_not_permitted")
-		if purpose != "internal_research" and source["ai_training_permission"] == 0:
+		if purpose in MODEL_TRAINING_PURPOSES and source["ai_training_permission"] == 0:
 				restrictions.append("ai_training_not_permitted")
+		if source["license_verification_status"] == "ambiguous":
+			restrictions.append("license_ambiguous")
+		elif source["license_verification_status"] == "unverified":
+			restrictions.append("license_unverified")
+		if purpose in TRAINING_PURPOSES and source["ai_training_permission"] is None:
+			restrictions.append("ai_training_permission_unknown")
+		if (
+			purpose in TRAINING_PURPOSES
+			and source["commercial_ml_training_permission"] is None
+		):
+			restrictions.append("commercial_training_permission_unknown")
 		if (
 			"commercial_deployment_not_permitted" in restrictions
 			or "ai_training_not_permitted" in restrictions
+			or source["license_verification_status"] == "rejected"
 		):
 				status = "RESTRICTED_BY_LAW_OR_LICENCE"
+		elif (
+			source["license_verification_status"] != "verified"
+			or purpose in MODEL_TRAINING_PURPOSES + ("model_evaluation",)
+			and purpose not in allowed_purposes
+			or source["dataset_class"] in CLINICAL_DATASET_CLASSES
+			and source["health_content_review_status"] != "approved"
+			or not source["source_quality_review_id"]
+			or source["source_quality_score"] is None
+			or (purpose in TRAINING_PURPOSES and source["ai_training_permission"] is None)
+			or (
+				purpose in TRAINING_PURPOSES
+				and source["commercial_ml_training_permission"] is None
+			)
+		):
+				status = "PENDING_COMPLIANCE_REVIEW"
 		else:
 				decisions = {item["decision"] for item in latest.values()}
 				if "RESTRICTED_BY_LAW_OR_LICENCE" in decisions:
@@ -1180,11 +1694,21 @@ class DatasetRegistry:
 						)
 					):
 						status = "APPROVED_WITH_CONDITIONS"
+					elif purpose == "model_evaluation":
+						status = "APPROVED_FOR_EVALUATION"
 					else:
 						status = "APPROVED_FOR_TRAINING"
 		return {
 				"status": status,
 				"purpose": purpose,
+				"dataset_class": source["dataset_class"],
+				"source_quality_score": source["source_quality_score"],
+				"source_quality_review_id": source["source_quality_review_id"],
+				"license_verification_status": source["license_verification_status"],
+				"license_review_id": source["license_review_id"],
+				"missing_authority_roles": [
+					role for role in AUTHORITY_ROLES if role not in latest
+				],
 				"authority_decisions": [latest[role] for role in AUTHORITY_ROLES if role in latest],
 				"restrictions": restrictions,
 				"conditions": list(dict.fromkeys(
@@ -1228,11 +1752,35 @@ class DatasetRegistry:
 					f"Non-personal activity has unexpected subject tokens: {document_id}")
 			approval = self.training_approval_status(document_id, purpose=purpose)
 			if approval["status"] not in (
-				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+				"APPROVED_FOR_TRAINING", "APPROVED_FOR_EVALUATION",
+				"APPROVED_WITH_CONDITIONS"
 			):
 				raise ValueError(
 					f"Document is not approved for {purpose}: {approval['status']} ({document_id})"
 				)
+			license_reviews = self.license_review_history(row["source_id"])
+			current_license_review = next(
+				(
+					review for review in reversed(license_reviews)
+					if review["license_review_id"] == row["license_review_id"]
+				),
+				None,
+			)
+			if current_license_review is None or current_license_review["status"] != "verified":
+				raise ValueError(f"Source licence review is missing or stale: {row['source_id']}")
+			quality_reviews = self.source_quality_history(row["source_id"])
+			current_quality_review = next(
+				(
+					review for review in reversed(quality_reviews)
+					if review["quality_review_id"] == row["source_quality_review_id"]
+				),
+				None,
+			)
+			if (
+				current_quality_review is None
+				or current_quality_review["score"] != row["source_quality_score"]
+			):
+				raise ValueError(f"Source quality assessment is missing or stale: {row['source_id']}")
 			documents[document_id] = {
 				"document": {
 					key: row[key] for key in (
@@ -1241,22 +1789,29 @@ class DatasetRegistry:
 				},
 				"governance_review": governance_review,
 				"privacy_activity": privacy_activity,
+				"license_review": current_license_review,
+				"source_quality_review": current_quality_review,
 				"source": {
 					key: row[key] for key in (
 						"source_id", "dataset_name", "original_source", "publisher", "source_url",
 						"author_rightsholder", "license_name", "license_version",
+						"license_identifier", "license_url", "license_text_path",
+						"license_text_sha256", "license_verification_status", "license_review_id",
+						"commercial_use_permission", "modification_permission",
+						"redistribution_permission",
 						"commercial_ml_training_permission", "ai_training_permission",
 						"acquisition_method", "source_type", "public_domain_jurisdiction",
 						"public_domain_verification", "modification_restrictions",
 						"redistribution_restrictions", "attribution_requirements",
 						"date_acquired", "category", "tokenizer_category",
-						"health_content_review_status", "privacy_activity_id",
+						"health_content_review_status", "privacy_activity_id", "dataset_class",
+						"source_quality_score", "source_quality_review_id",
 					)
 				},
 				"approval": approval,
 			}
 		snapshot: dict[str, Any] = {
-				"schema_version": 2,
+				"schema_version": 3,
 				"registry_path": str(self.path),
 				"tenant_id": self.tenant_id,
 				"purpose": purpose,
@@ -1284,12 +1839,16 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			row = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
 				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
+				s.license_identifier, s.license_url, s.license_text_path, s.license_text_sha256,
+				s.license_verification_status, s.license_review_id,
+				s.commercial_use_permission, s.modification_permission, s.redistribution_permission,
 				s.commercial_ml_training_permission, s.ai_training_permission, s.acquisition_method,
 				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.tokenizer_category, s.health_content_review_status
-				, s.privacy_activity_id
+				, s.privacy_activity_id, s.dataset_class, s.source_quality_score,
+				s.source_quality_review_id
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.document_id = ? AND d.tenant_id = ?""",
 				(document_id, self.tenant_id)).fetchone()
@@ -1299,12 +1858,16 @@ class DatasetRegistry:
 		with self._connect() as connection:
 			rows = connection.execute("""SELECT d.*, s.dataset_name, s.original_source, s.publisher,
 				s.source_url, s.author_rightsholder, s.license_name, s.license_version,
+				s.license_identifier, s.license_url, s.license_text_path, s.license_text_sha256,
+				s.license_verification_status, s.license_review_id,
+				s.commercial_use_permission, s.modification_permission, s.redistribution_permission,
 				s.commercial_ml_training_permission, s.ai_training_permission, s.acquisition_method,
 				s.source_type, s.public_domain_jurisdiction, s.public_domain_verification,
 				s.modification_restrictions,
 				s.redistribution_restrictions, s.attribution_requirements, s.date_acquired,
 				s.category, s.tokenizer_category, s.health_content_review_status
-				, s.privacy_activity_id
+				, s.privacy_activity_id, s.dataset_class, s.source_quality_score,
+				s.source_quality_review_id
 				FROM documents d JOIN sources s ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 				WHERE d.tenant_id = ? ORDER BY d.document_id""", (self.tenant_id,)).fetchall()
 			return [dict(row) for row in rows]
@@ -1320,13 +1883,18 @@ class DatasetRegistry:
 				for use in purposes
 			]
 			if not all(approval["status"] in (
-				"APPROVED_FOR_TRAINING", "APPROVED_WITH_CONDITIONS"
+				"APPROVED_FOR_TRAINING", "APPROVED_FOR_EVALUATION",
+				"APPROVED_WITH_CONDITIONS"
 			) for approval in approvals):
 				continue
 			item["approval_status"] = (
 				"APPROVED_WITH_CONDITIONS"
 				if any(a["status"] == "APPROVED_WITH_CONDITIONS" for a in approvals)
-				else "APPROVED_FOR_TRAINING"
+				else (
+					"APPROVED_FOR_EVALUATION"
+					if purposes == ("model_evaluation",)
+					else "APPROVED_FOR_TRAINING"
+				)
 			)
 			item["authority_decisions"] = approvals[0]["authority_decisions"]
 			item["approval_conditions"] = approvals[0]["conditions"]
@@ -1341,13 +1909,17 @@ class DatasetRegistry:
 		placeholders = ",".join("?" for _ in ids)
 		source_fields = (
 			"source_id", "dataset_name", "original_source", "publisher", "source_url",
-			"author_rightsholder", "license_name", "license_version",
+			"author_rightsholder", "license_name", "license_version", "license_identifier",
+			"license_url", "license_text_path", "license_text_sha256",
+			"license_verification_status", "license_review_id", "commercial_use_permission",
+			"modification_permission", "redistribution_permission",
 			"commercial_ml_training_permission", "ai_training_permission",
 			"acquisition_method", "source_type", "public_domain_jurisdiction",
 			"public_domain_verification", "modification_restrictions",
 			"redistribution_restrictions", "attribution_requirements", "date_acquired",
 			"category", "tokenizer_category", "health_content_review_status",
-			"privacy_activity_id",
+			"privacy_activity_id", "dataset_class", "source_quality_score",
+			"source_quality_review_id",
 		)
 		document_fields = (
 			"document_id", "source_id", "document_name", "document_sha256", "metadata_json",
@@ -1358,12 +1930,17 @@ class DatasetRegistry:
 			rows = connection.execute(
 				f"""SELECT d.*, s.dataset_name, s.original_source, s.publisher, s.source_url,
 					s.author_rightsholder, s.license_name, s.license_version,
+					s.license_identifier, s.license_url, s.license_text_path, s.license_text_sha256,
+					s.license_verification_status, s.license_review_id,
+					s.commercial_use_permission, s.modification_permission,
+					s.redistribution_permission,
 					s.commercial_ml_training_permission, s.ai_training_permission,
 					s.acquisition_method, s.source_type, s.public_domain_jurisdiction,
 					s.public_domain_verification, s.modification_restrictions,
 					s.redistribution_restrictions, s.attribution_requirements,
 					s.date_acquired, s.category, s.tokenizer_category, s.health_content_review_status,
-					s.privacy_activity_id
+					s.privacy_activity_id, s.dataset_class, s.source_quality_score,
+					s.source_quality_review_id
 					FROM documents d JOIN sources s
 					ON d.source_id = s.source_id AND d.tenant_id = s.tenant_id
 					WHERE d.tenant_id = ? AND d.document_id IN ({placeholders})""",
@@ -1393,6 +1970,14 @@ class DatasetRegistry:
 					raise ValueError(f"Document approval has expired: {row['document_id']}")
 				if row["commercial_ml_training_permission"] != 1 or row["ai_training_permission"] != 1:
 					raise ValueError(f"Source training permission is no longer explicit: {row['source_id']}")
+				if row["license_verification_status"] != "verified":
+					raise ValueError(f"Source licence is not verified: {row['source_id']}")
+				if not any(
+					review["license_review_id"] == row["license_review_id"]
+					and review["status"] == "verified"
+					for review in self.license_review_history(row["source_id"])
+				):
+					raise ValueError(f"Source licence review is missing or stale: {row['source_id']}")
 				history = connection.execute(
 					"""SELECT status, reviewer, reviewed_at, evidence_ref, evidence_sha256, details_json
 					FROM approval_history WHERE tenant_id = ? AND document_id = ?
@@ -1432,7 +2017,7 @@ class DatasetRegistry:
 		"""Fail if the current recorded approval state differs from a prepared snapshot."""
 		if not isinstance(snapshot, dict):
 			raise TypeError("Prepared dataset approval snapshot must be a JSON object")
-		if snapshot.get("schema_version") == 2:
+		if snapshot.get("schema_version") in (2, 3):
 			claimed_hash = snapshot.get("snapshot_sha256")
 			unsigned = {key: value for key, value in snapshot.items() if key != "snapshot_sha256"}
 			canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

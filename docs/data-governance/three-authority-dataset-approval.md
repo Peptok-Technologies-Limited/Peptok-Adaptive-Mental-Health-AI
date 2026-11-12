@@ -31,17 +31,62 @@ dataset.
 
 Record one decision for a source, an exact set of registered documents, one
 purpose, and one authority. Supported purposes are `internal_research`,
-`tokenizer_fitting`, `foundation_model_pretraining`, and
-`supervised_finetuning`, plus `commercial_deployment`; approval of one does
-not authorize another. Internal research is limited to human review and
-analysis and does not authorize model or tokenizer training; its decisions
-must be conditional and state the human-only scope explicitly.
+`tokenizer_fitting`, `foundation_model_pretraining`,
+`supervised_finetuning`, `model_evaluation`, and `commercial_deployment`;
+approval of one does not authorize another. `model_evaluation` is reserved for
+`evaluation_only` datasets and uses the distinct `APPROVED_FOR_EVALUATION`
+decision. It does not permit training, tokenizer fitting, or deployment.
+Internal research is limited to human review and analysis and does not
+authorize model or tokenizer training; its decisions must be conditional and
+state the human-only scope explicitly.
 
 Each decision records the officer role, identity, date, decision, rationale,
 conditions, optional evidence references, and optional expiry. A conditional
 approval must identify its conditions. Evidence references are helpful but
 not mandatory, and the workflow does not require an uploaded licence document,
 external legal opinion, or fabricated clearance.
+
+## Dataset roles and quality review
+
+The source `dataset_class` is distinct from its topical `category` and does
+not itself approve a use. Classes map conservatively to model-training
+purposes:
+
+| Dataset class | Permitted purpose for consideration |
+|---|---|
+| `general_language_pretraining` | `tokenizer_fitting`, `foundation_model_pretraining` |
+| `psychology_academic_research`, `mental_health_education`, `clinical_guidance_reference` | `tokenizer_fitting`, `foundation_model_pretraining`, with approved health-content review |
+| `governed_conversational_data`, `synthetic_training_examples`, `human_reviewed_instruction` | `supervised_finetuning` only |
+| `evaluation_only` | `model_evaluation` only; no training purpose |
+| `unclassified` | No model-training or evaluation purpose |
+
+These are eligibility limits, not approvals; every purpose still requires
+current decisions from all three authorities. For an evaluation set, the
+three decisions must explicitly authorize `model_evaluation`, and the
+approval snapshot must still be current when evaluation review is submitted.
+In particular, tokenizer
+approval does not authorize foundation pretraining or fine-tuning. Internal
+research remains human-only and does not authorize model or tokenizer
+training.
+
+A source-quality assessment is also required before model-training approval.
+It records 0–5 scores for provenance, content quality, representativeness,
+contamination, and safety, plus reviewer, date, rationale, and optional
+evidence references. The 0–100 aggregate is an auditable evidence aid, not a
+legal, privacy, safety, or clinical clearance and not a substitute for
+authority decisions. Assessments are historical; a new assessment invalidates
+decisions bound to the prior review. Dataset-class and quality-review changes
+are captured in approval snapshots and prepared-release identity.
+
+The preparation pipeline records each document/item outcome (accepted,
+quarantined, rejected, duplicate, or failed) with a reason and content hashes,
+without putting excluded text in the disposition ledger. Signed prepared
+manifests bind that ledger to a processing run, and verification checks it
+against the registry. See [corpus preparation operations](../corpus-preparation.md)
+for registration and CLI details. Clinical records, private conversations,
+and sensitive personal narratives require specific lawful authority, privacy
+safeguards, and approval; they must never be treated as ordinary training
+material.
 
 The current status is derived from the latest unexpired decisions for each
 authority, document, and purpose:
@@ -142,7 +187,7 @@ assessment.
 
 ## Training release integrity and access
 
-Prepared dataset manifests use schema v7 and require an HMAC-SHA256 signature.
+Prepared dataset manifests use schema v9 and require an HMAC-SHA256 signature.
 Set `PAMHA_DATASET_MANIFEST_KEY` to a URL-safe base64 key of at least 32 bytes
 and `PAMHA_DATASET_MANIFEST_KEY_ID` to its non-empty identifier from an
 external secret manager for both preparation and every later verification.

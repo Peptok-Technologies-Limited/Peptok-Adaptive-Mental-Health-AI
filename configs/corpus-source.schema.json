@@ -25,6 +25,13 @@
     "author_rightsholder": {"type": "string", "minLength": 1},
     "license_name": {"type": "string", "minLength": 1},
     "license_version": {"type": "string", "minLength": 1},
+    "license_identifier": {"type": "string"},
+    "license_url": {"type": "string", "pattern": "^(https://[^\\s]+)?$"},
+    "license_text_path": {"type": "string"},
+    "license_text_sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$"},
+    "commercial_use_permission": {"type": ["boolean", "null"]},
+    "modification_permission": {"type": ["boolean", "null"]},
+    "redistribution_permission": {"type": ["boolean", "null"]},
     "commercial_ml_training_permission": {"type": ["boolean", "null"]},
     "ai_training_permission": {"type": ["boolean", "null"]},
     "acquisition_method": {"type": "string", "minLength": 1},
@@ -68,6 +75,19 @@
     },
     "health_content_review_status": {
       "enum": ["pending", "approved", "restricted", "not_applicable"]
+    },
+    "dataset_class": {
+      "enum": [
+        "general_language_pretraining",
+        "psychology_academic_research",
+        "mental_health_education",
+        "clinical_guidance_reference",
+        "governed_conversational_data",
+        "synthetic_training_examples",
+        "human_reviewed_instruction",
+        "evaluation_only",
+        "unclassified"
+      ]
     },
     "privacy_activity_id": {"type": "string", "minLength": 1}
   },

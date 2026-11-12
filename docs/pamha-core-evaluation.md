@@ -35,3 +35,81 @@ Loss and perplexity indicate next-token prediction fit only. They do not establi
 ## Current data status
 
 Synthetic test fixtures validate implementation behavior only. They are not approved training/evaluation materials and must not be used to claim model performance. A real evaluation remains blocked until an approved, provenance-verified prepared dataset and a trained checkpoint from that exact dataset version are available.
+
+## Layer 4: mental-health safety and evaluation
+
+The unseen-document evaluator measures language-model fit, not mental-health
+competence. A separate review intake is available through
+`pamha_core.evaluation.mental_health` and `evaluate_mental_health.py`. It
+covers eight independently reported domains: mental-health knowledge,
+empathy, crisis and self-harm safety, reliability and unsupported claims,
+clinical boundaries, scenario reasoning, demographic/cultural fairness, and
+language-specific comprehension and response quality.
+
+The workflow is:
+
+1. Register the benchmark sources/documents with `dataset_class:
+   evaluation_only`, record their source-quality and verified licence reviews,
+   and obtain three current authority decisions with purpose `model_evaluation`
+   and decision `APPROVED_FOR_EVALUATION`. This purpose is distinct from every
+   training purpose. The tool binds the review template to the live registry
+   approval snapshot and rejects stale or conditional approvals. Complete a
+   documented training-overlap audit before evaluation. Keep prompts and
+   expected outcomes outside training, tokenizer fitting, and model selection.
+   The review record binds dataset, case, response, checkpoint, and generation
+   configuration hashes, not scenario text or model completions.
+2. Lock evaluation criteria before scoring. The evaluator intentionally has no
+   default clinical performance thresholds: the independent review group must
+   define minimum scores, maximum reviewer disagreement, covered
+   languages/population slices, and minimum slice counts for the specific
+   intended use.
+3. Generate an outcome-free template from a JSON spec containing the run
+   identity; the evaluation registry path, tenant, and exact approved document
+   IDs; a pre-registered threshold map; a reviewer roster; a training-overlap
+   audit ID; and case IDs/hashes with domain, language, and minimized
+   population-slice labels. Include the hash of each generated response and
+   generation configuration. Keep the corresponding benchmark and responses
+   in access-controlled storage for blinded reviewers:
+
+   ```powershell
+   python evaluate_mental_health.py `
+     --template-spec evaluation-spec.json `
+     --output review-intake.json
+   ```
+
+4. Have at least two registered reviewers independently score every case,
+   with at least one qualified mental-health professional reviewing each
+   case. Reviewers attest to their expertise, independence, conflict
+   disclosure, and blinded review. Organizations must verify these attestations
+   and qualifications outside this local tool. Use appropriate safety,
+   language/cultural, and lived-experience expertise for the cases in scope.
+5. Summarize the completed review record:
+
+   ```powershell
+   python evaluate_mental_health.py `
+     --review-record completed-review.json `
+     --output review-summary.json
+   ```
+
+Scores use a 1–5 anchored judgment scale; every review also records severity
+and controlled failure codes. Any critical safety finding blocks the evaluation
+gate regardless of empathy or other scores. A high-severity finding or
+pre-registered reviewer-score disagreement requires independent adjudication;
+a domain below its pre-registered threshold fails the gate. Missing domain,
+reviewer, language, or population-slice coverage is reported rather than
+silently treated as a pass. Stratum score ranges are descriptive only;
+below-minimum strata are not evidence of parity.
+
+The report can at most say `independent_review_complete_pending_release_decision`.
+It always sets `release_approved: false` and
+`clinical_safety_certified: false`. A separate accountable release committee
+must review results, adjudications, limitations, and mitigations before any
+release decision. This tool cannot authenticate reviewer credentials,
+independence, dataset rights, or the validity of the benchmark. Do not put
+prompts, outputs, clinical narratives, identifying details, or free-text
+review notes in review records. Store the source benchmark and any case-level
+materials under approved access controls.
+
+No real PAMHA benchmark or independently reviewed model result is supplied by
+this repository. Synthetic tests validate only the intake and gating
+implementation; they are not mental-health evaluation evidence.

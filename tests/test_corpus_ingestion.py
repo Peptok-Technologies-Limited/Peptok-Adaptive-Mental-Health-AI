@@ -55,33 +55,58 @@ def _set_test_key(monkeypatch):
 	monkeypatch.setenv("PAMHA_DATASET_MANIFEST_KEY_ID", "synthetic-manifest-v1")
 
 
-def _register_source(registry, *, category="general_language", tokenizer_category=None):
+def _register_source(
+	registry, *, category="general_language", tokenizer_category=None,
+	dataset_name="Synthetic test collection", license_name="Apache License 2.0",
+	license_identifier="Apache-2.0",
+	license_url="https://www.apache.org/licenses/LICENSE-2.0.txt",
+	source_type="other_approved",
+):
 	privacy_activity_id = register_synthetic_privacy_activity(registry)
 	metadata = {
-		"dataset_name": "Synthetic test collection",
+		"dataset_name": dataset_name,
 		"original_source": "Generated synthetic fixture",
 		"publisher": "PAMHA-Core test suite",
-		"source_url": "",
+		"source_url": "https://example.test/synthetic-dataset",
 		"author_rightsholder": "Test generator",
-		"license_name": "Synthetic test-only terms",
-		"license_version": "1",
+		"license_name": license_name,
+		"license_version": "1.0" if license_identifier == "CC0-1.0" else "2.0",
+		"license_identifier": license_identifier,
+		"license_url": license_url,
+		"commercial_use_permission": True,
+		"modification_permission": True,
+		"redistribution_permission": True,
 		"commercial_ml_training_permission": True,
 		"ai_training_permission": True,
 		"acquisition_method": "generated_in_test",
-		"source_type": "other_approved",
+		"source_type": source_type,
 		"modification_restrictions": "Test only",
 		"redistribution_restrictions": "Test only",
 		"attribution_requirements": "Synthetic test fixture",
 		"date_acquired": "2026-01-01",
 		"category": category,
 		"tokenizer_category": tokenizer_category,
+		"dataset_class": "general_language_pretraining",
 		"privacy_activity_id": privacy_activity_id,
 	}
 	source_schema = json.loads(
 		(Path(__file__).parents[1] / "configs" / "corpus-source.schema.json").read_text(encoding="utf-8")
 	)
 	validate(metadata, source_schema)
-	return registry.register_source(**metadata)
+	source_id = registry.register_source(**metadata)
+	registry.record_license_review(
+		source_id, status="verified", reviewer="synthetic-test-reviewer",
+		reviewed_at="2026-01-02", rationale="Synthetic unit-test licensing fixture.",
+		evidence_ref=metadata["license_url"],
+	)
+	registry.record_source_quality_assessment(
+		source_id,
+		dimensions={dimension: 4 for dimension in (
+			"provenance", "content_quality", "representativeness", "contamination", "safety")},
+		reviewer="synthetic-test-reviewer", assessed_at="2026-01-02",
+		rationale="Synthetic unit-test source-quality assessment.",
+	)
+	return source_id
 
 
 def _register_approved_documents(registry, source_id, tmp_path, documents, evidence_path):
@@ -116,6 +141,53 @@ def _register_approved_documents(registry, source_id, tmp_path, documents, evide
 				decided_at="2026-01-03", rationale=f"Synthetic {purpose} decision by {role}.",
 			)
 	return document_ids
+
+
+def test_preparation_preserves_mixed_source_licences_separately(tmp_path, monkeypatch):
+	_set_test_key(monkeypatch)
+	registry = DatasetRegistry(tmp_path / "mixed-registry.sqlite", tenant_id="mixed-licence-test")
+	sources = [
+		_register_source(
+			registry, dataset_name="Synthetic CC0 collection",
+			license_name="CC0 1.0 Universal", license_identifier="CC0-1.0",
+			license_url="https://creativecommons.org/publicdomain/zero/1.0/",
+			source_type="public_domain",
+		),
+		_register_source(
+			registry, dataset_name="Synthetic Apache collection",
+			license_name="Apache License 2.0", license_identifier="Apache-2.0",
+			license_url="https://www.apache.org/licenses/LICENSE-2.0.txt",
+		),
+	]
+	texts_by_source = [
+		[
+			"Coastal researchers measure tidal changes and publish observations for regional planning.",
+			"Local astronomers compare planetary motion with carefully recorded seasonal calendars.",
+		],
+		[
+			"Botanists catalogue native plants and document their growth across varied habitats.",
+			"Engineers evaluate bridge materials through repeated measurements and structural models.",
+		],
+	]
+	for index, (source_id, texts) in enumerate(zip(sources, texts_by_source)):
+		_register_approved_documents(
+			registry, source_id, tmp_path / f"mixed-source-{index}",
+			[(text, None) for text in texts],
+			tmp_path / f"mixed-source-{index}-evidence.txt",
+		)
+
+	prepared = prepare_corpus(
+		registry.path, tmp_path / "mixed-output", tenant_id="mixed-licence-test",
+		dataset_name="synthetic-mixed-licence", min_characters=40, vocab_size=64,
+	)
+	manifest = verify_prepared_dataset(prepared)
+	inventory = {item["source_id"]: item for item in manifest["source_inventory"]}
+
+	assert inventory[sources[0]]["license_identifier"] == "CC0-1.0"
+	assert inventory[sources[1]]["license_identifier"] == "Apache-2.0"
+	assert {item["license_identifier"] for item in manifest["documents"]} == {
+		"CC0-1.0", "Apache-2.0",
+	}
 
 
 def test_preparation_compares_prior_corpus_and_keeps_registered_groups_together(tmp_path, monkeypatch):
@@ -304,7 +376,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	)
 
 	manifest = verify_prepared_dataset(output)
-	assert manifest["schema_version"] == 7
+	assert manifest["schema_version"] == 9
 	prepared_schema = json.loads(
 		(Path(__file__).parents[1] / "configs" / "prepared-dataset.schema.json").read_text(encoding="utf-8")
 	)
@@ -335,6 +407,18 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 		validate(item, document_schema)
 	assert not list(output.rglob("contact.txt"))
 	assert registry.get_document(private_id)["processing_status"] == "quarantined"
+	disposition_ledger = registry.document_disposition_history(
+		run_id=manifest["processing_run_id"])
+	assert {
+		(item["disposition_id"], item["item_id"], item["status"], item["reason"])
+		for item in disposition_ledger
+	} == {
+		(item["disposition_id"], item["item_id"], item["status"], item["reason"])
+		for item in manifest["document_dispositions"]
+	}
+	dispositions_by_item = {item["item_id"]: item for item in disposition_ledger}
+	assert dispositions_by_item[private_id]["status"] == "quarantined"
+	assert dispositions_by_item[excluded_id]["status"] == "rejected"
 	poisoned = next(
 		item for item in manifest["documents"] if "training_data_poisoning_screening" in item.get("reason", "")
 	)
