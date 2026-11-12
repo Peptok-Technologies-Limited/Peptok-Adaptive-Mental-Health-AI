@@ -22,15 +22,17 @@ shifted next-token targets, cross-entropy, gradient backpropagation, AdamW,
 validation, and checkpoint/resume support.
 
 **PAMHA is not ready to conduct meaningful foundation pretraining.** The
-repository has no approved general-language corpus, no prepared corpus, no
-corpus-trained tokenizer, no trained model checkpoint, and no demonstrated
-GPU training environment. The available mental-health datasets are either
-small conversational resources or heterogeneous material with unresolved
-rights, provenance, privacy, and quality concerns; they are not a substitute
-for broad general-language pretraining data. The current training path is
-single-process, loads and tokenizes the full split in memory, samples windows
-with replacement, has no activation checkpointing or distributed training,
-and has not been profiled for large runs.
+repository has no approved broad-language or mental-health knowledge corpus,
+no prepared corpus, no corpus-trained tokenizer, no trained model checkpoint,
+and no demonstrated GPU training environment. The available mental-health
+datasets are either small conversational resources or heterogeneous material
+with unresolved rights, provenance, privacy, and quality concerns; they do
+not substitute for either broad-language coverage or a curated mental-health
+knowledge corpus. The current training path is single-process, loads and
+tokenizes the full split in memory, samples windows with replacement, and has
+not been profiled for large runs. Activation checkpointing is available in
+the current trainer, but has not been validated at target scale; distributed
+training is not implemented.
 
 The **500 million trainable-parameter minimum** is implemented as a firm
 constraint: the default profile has exactly 500,000,000 parameters, the
@@ -75,7 +77,7 @@ exact source revision before a future run.
 ## 1. Existing architecture suitability
 
 `PAMHACore` in
-[`src/pamha_core/model/transformer.py`](src/pamha_core/model/transformer.py)
+[`src/pamha_core/model/transformer/`](src/pamha_core/model/transformer/)
 is a randomly initialized decoder-only Transformer. It embeds token IDs,
 optionally adds learned positional embeddings or applies rotary positions in
 attention, runs pre-normalized residual blocks, and projects normalized
@@ -247,9 +249,10 @@ random initialization, configuration validation, and CPU FP32 path.
   CUDA support. The local configured runtime was PyTorch `2.15.0+cpu` with
   CUDA unavailable. No mixed-precision or GPU throughput test was possible
   from that environment.
-* The trainer has no activation-checkpointing control. The current model
-  computes dense causal attention; memory/throughput depend strongly on
-  context length, batch size, dtype, device and SDPA kernel selection.
+* Activation checkpointing is available in the trainer but has no target-scale
+  measurement. The current model computes dense causal attention;
+  memory/throughput depend strongly on context length, batch size, dtype,
+  device and SDPA kernel selection.
 
 No actual PAMHA training was run as part of this assessment.
 
@@ -473,18 +476,18 @@ acquired, and no model weights or checkpoints were created.
 
 Key source references:
 
-* Model/config: [`src/pamha_core/model/transformer.py`](src/pamha_core/model/transformer.py),
+* Model/config: [`src/pamha_core/model/transformer/`](src/pamha_core/model/transformer/),
   [`src/pamha_core/configs/__init__.py`](src/pamha_core/configs/__init__.py),
   [`configs/default.json`](configs/default.json).
 * Tokenizer: [`src/pamha_core/tokenizer/training.py`](src/pamha_core/tokenizer/training.py),
   [`src/pamha_core/tokenizer/tokenizer.py`](src/pamha_core/tokenizer/tokenizer.py),
   [`configs/tokenizer-training.json`](configs/tokenizer-training.json).
 * Data: [`src/pamha_core/data/cleaning.py`](src/pamha_core/data/cleaning.py),
-  [`src/pamha_core/data/preparation.py`](src/pamha_core/data/preparation.py),
-  [`src/pamha_core/data/registry.py`](src/pamha_core/data/registry.py).
+  [`src/pamha_core/data/preparation/`](src/pamha_core/data/preparation/),
+  [`src/pamha_core/data/registry/`](src/pamha_core/data/registry/).
 * Training/checkpoint: [`src/pamha_core/training/trainer.py`](src/pamha_core/training/trainer.py),
   [`src/pamha_core/training/data.py`](src/pamha_core/training/data.py),
-  [`src/pamha_core/training/checkpoint.py`](src/pamha_core/training/checkpoint.py),
+  [`src/pamha_core/training/checkpoint/`](src/pamha_core/training/checkpoint/),
   [`src/pamha_core/training/precision.py`](src/pamha_core/training/precision.py).
 * Evaluation: [`src/pamha_core/evaluation/unseen.py`](src/pamha_core/evaluation/unseen.py),
   [`docs/pamha-core-evaluation.md`](docs/pamha-core-evaluation.md).

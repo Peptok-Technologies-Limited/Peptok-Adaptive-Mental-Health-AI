@@ -95,6 +95,14 @@ class TrainingConfig:
 	save_every: int = 500
 	seed: int = 42
 	precision: str = "fp32"
+	precision_fallback: str = "fp32"
+	dataloader_workers: int = 0
+	pin_memory: bool | None = None
+	prefetch_factor: int = 2
+	activation_checkpointing: bool = False
+	oom_retries: int = 2
+	checkpoint_retention: int | None = 3
+	allow_subminimum_for_testing: bool = False
 	minimum_trainable_parameters: int = 500_000_000
 
 	def __post_init__(self) -> None:
@@ -127,14 +135,44 @@ class TrainingConfig:
 			raise ValueError("validation_fraction must be between 0 and 1")
 		if self.precision not in ("fp32", "fp16", "bf16"):
 			raise ValueError("precision must be one of: fp32, fp16, bf16")
+		if self.precision_fallback not in ("fp32", "error"):
+			raise ValueError("precision_fallback must be 'fp32' or 'error'")
+		if (
+			isinstance(self.dataloader_workers, bool)
+			or not isinstance(self.dataloader_workers, int)
+			or self.dataloader_workers < 0
+		):
+			raise ValueError("dataloader_workers must be a non-negative integer")
+		if self.pin_memory is not None and not isinstance(self.pin_memory, bool):
+			raise ValueError("pin_memory must be a boolean or None")
+		if (
+			isinstance(self.prefetch_factor, bool)
+			or not isinstance(self.prefetch_factor, int)
+			or self.prefetch_factor < 1
+		):
+			raise ValueError("prefetch_factor must be a positive integer")
+		if not isinstance(self.activation_checkpointing, bool):
+			raise ValueError("activation_checkpointing must be a boolean")
+		if isinstance(self.oom_retries, bool) or not isinstance(self.oom_retries, int) or self.oom_retries < 0:
+			raise ValueError("oom_retries must be a non-negative integer")
+		if self.checkpoint_retention is not None and (
+			isinstance(self.checkpoint_retention, bool)
+			or not isinstance(self.checkpoint_retention, int)
+			or self.checkpoint_retention < 1
+		):
+			raise ValueError("checkpoint_retention must be a positive integer or None")
+		if not isinstance(self.allow_subminimum_for_testing, bool):
+			raise ValueError("allow_subminimum_for_testing must be a boolean")
 		if (
 			isinstance(self.minimum_trainable_parameters, bool)
 			or not isinstance(self.minimum_trainable_parameters, int)
-			or self.minimum_trainable_parameters < 500_000_000
-		):
-			raise ValueError(
-				"minimum_trainable_parameters must be at least 500,000,000"
+			or self.minimum_trainable_parameters < (
+				1 if self.allow_subminimum_for_testing else 500_000_000
 			)
+		):
+			minimum = "1 when allow_subminimum_for_testing is enabled" \
+				if self.allow_subminimum_for_testing else "500,000,000"
+			raise ValueError(f"minimum_trainable_parameters must be at least {minimum}")
 
 	def validate_model_parameter_count(self) -> int:
 		parameter_count = self.model.trainable_parameter_count
@@ -153,3 +191,21 @@ class TrainingConfig:
 
 	def to_dict(self) -> dict[str, Any]:
 		return asdict(self)
+
+	def identity_dict(self) -> dict[str, Any]:
+		"""Keep default resource settings from invalidating legacy run identities."""
+		data = self.to_dict()
+		legacy_defaults = {
+			"precision_fallback": "fp32",
+			"dataloader_workers": 0,
+			"pin_memory": None,
+			"prefetch_factor": 2,
+			"activation_checkpointing": False,
+			"oom_retries": 2,
+			"checkpoint_retention": 3,
+			"allow_subminimum_for_testing": False,
+		}
+		for name, default in legacy_defaults.items():
+			if data[name] == default:
+				del data[name]
+		return data

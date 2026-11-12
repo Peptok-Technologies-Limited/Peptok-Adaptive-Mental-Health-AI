@@ -25,17 +25,21 @@
 
 The project owner confirmed the following initial training scope on
 2026-11-10; population and jurisdiction details were supplied later the same
-day:
+day. On 2026-11-12, the strategic objective was superseded: PAMHA is to be
+developed as a proprietary language model whose foundation deliberately
+develops mental-health understanding alongside broad language capability.
+This change does not approve data, alter downstream clinical boundaries, or
+authorize training.
 
 | Decision | Recorded scope |
 |---|---|
-| First objective | From-scratch, general-language foundation pretraining. The planned 500M parameter configuration is not authorized or committed until corpus sufficiency and target-hardware qualification are established. |
+| First objective | From-scratch, two-stage model development: Stage A broad-language pretraining with an experimentally selected mental-health share, then Stage B higher-concentration domain-adaptive pretraining (DAPT). The 500M baseline is not authorized for a run until source approvals, corpus sufficiency, and target-hardware qualification are established. |
 | Initial supported language | English only. This is a training-scope decision, not a claim that the model or PAMHA products are validated for English clinical use. |
-| Intended role | A general-language base model underlying future PAMHA products and integrations, not a standalone mental-health or clinical system. |
+| Intended role | A proprietary language model with foundational knowledge and learned representations deliberately developed for mental-health understanding, underlying future PAMHA products and integrations; not a standalone mental-health or clinical system. |
 | Target age range | Ages 14–68 inclusive. This includes minors aged 14–17 and therefore requires explicit consideration of minors' data. The range is a proposed intended-use boundary, not a model validation result. People under 14 or over 68 are outside the stated target scope; this does not establish that the model will reliably refuse or avoid serving them. |
 | Target jurisdictions | United Kingdom, United States, European Union, and additional “major English-speaking countries.” The additional countries are not enumerated, and the exact EU member-state / territorial and UK scope has not been specified. The Data Compliance Officer should identify relevant jurisdictions and seek specialist advice when a specific question warrants it. |
-| Intended role and deployment | A general-language base model underlying future PAMHA products and integrations. The intended platform types include social, therapist, employee wellbeing, healthcare/wellbeing, research/institution, and API deployments. These are not individually approved deployment contexts; each requires its own downstream assessment. |
-| Non-goals | No autonomous diagnosis, treatment, clinical decision-making, or crisis response; no clinical-readiness claim; no mental-health domain adaptation, conversational SFT, or safety tuning in this foundation-pretraining phase; no capability claim for languages other than English. Those later objectives require separate scope, data, and evaluation approvals. |
+| Intended role and deployment | A mental-health-aware foundation language model underlying future PAMHA products and integrations. The intended platform types include social, therapist, employee wellbeing, healthcare/wellbeing, research/institution, and API deployments. These are not individually approved deployment contexts; each requires its own downstream assessment. |
+| Non-goals | No autonomous diagnosis, treatment, clinical decision-making, or crisis response; no clinical-readiness claim; no SFT, preference optimization, or safety alignment in the pretraining stages; no capability claim for languages other than English. Stage A mental-health data and Stage B DAPT each require purpose-specific source approval and independent evaluation. Later behavior-training objectives require separate data and evaluation gates. |
 | Accountable reviews | Data Compliance Officer: provenance, rights, privacy, and restrictions. Approved Mental Health Professional: clinical relevance, safety, and quality. CEO: strategic and final executive decision. Their decision identities are recorded by the workflow but are not authenticated by the CLI. |
 | Evidence location | No shared evidence repository is established. Use access-controlled storage where needed; an uploaded evidence attachment is not a prerequisite for an officer's decision. Do not put confidential review documents or sensitive data in this Git repository. |
 

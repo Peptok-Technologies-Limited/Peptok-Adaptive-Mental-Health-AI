@@ -1,12 +1,12 @@
 # PAMHA from-scratch foundation-model roadmap
 
-**Decision requested:** Approve this as a staged research direction—not as approval to acquire data, spend on compute, deploy a model, or claim production readiness.
+**Strategic direction:** Develop PAMHA as a proprietary language model whose foundational knowledge and learned representations are deliberately developed for mental-health understanding, while retaining broad language capability. This is a staged research roadmap—not approval to acquire data, spend on compute, deploy a model, or claim production readiness.
 
 ## Product and model boundary
 
-PAMHA is the foundational AI platform. The PAMHA model is independently initialized and trained; the PAMHA API is the access and execution layer. Peptok is one first-party application/customer, not the platform itself. Third-party applications should receive versioned API capabilities without access to internal weights, training data, infrastructure, or checkpoint credentials.
+The proprietary PAMHA model is the core technical asset and objective. It is independently initialized and trained; the PAMHA platform and API provide access and execution capabilities around it. Peptok is one first-party application/customer, not the platform itself. Third-party applications should receive versioned API capabilities without access to internal weights, training data, infrastructure, or checkpoint credentials.
 
-The strategy explicitly does **not** use a pretrained external foundation model, embeddings, or tokenizer. PyTorch, tokenizer libraries, and accelerator kernels are software dependencies, not learned model parameters. Training PAMHA from scratch still requires substantial, rights-cleared general-language text; mental-health dialogue data alone is insufficient.
+PAMHA's foundation model—not a chatbot—is the long-term technical objective. Stage A trains from PAMHA's random initialization on broad, high-quality language with an experimentally selected share of approved mental-health and psychology material. Stage B continues that checkpoint with a higher concentration of governed mental-health material (domain-adaptive pretraining, or DAPT). Thus the domain is present in the foundation but gains depth in specialization; dialogue data alone is not the domain corpus. The strategy explicitly does **not** use a pretrained external foundation model, embeddings, or tokenizer. PyTorch, tokenizer libraries, and accelerator kernels are software dependencies, not learned model parameters. Training PAMHA from scratch requires substantial, rights-cleared broad-language text as well as curated mental-health material.
 
 ## Where the repository stands
 
@@ -14,12 +14,12 @@ The strategy explicitly does **not** use a pretrained external foundation model,
 |---|---|---|
 | Model | Randomly initialized configurable decoder Transformer; test coverage for causal behavior and serialization. | Retain family; improve and version before scaling. |
 | Tokenizer | BPE/Unigram/WordPiece experiment path, bound to approved corpus manifests. | Retain; make language/script evaluation more rigorous and fit only from PAMHA training text. |
-| Data | Approval-gated registry, cleaning, splitting, manifest/hash preparation. No external source approved; no prepared corpus in checkout. | Make rights-cleared general corpus the first major program gate. |
+| Data | Approval-gated registry, cleaning, splitting, manifest/hash preparation. No external source approved; no prepared corpus in checkout. | Make a joint, rights-cleared broad-language and mental-health knowledge corpus strategy the first major program gate; measure a deliberate foundation mixture rather than treating domain knowledge as a late add-on. |
 | Training | Causal next-token training, mixed precision options, accumulation, validation logs, checkpoints and resume. Local/single-process. | Retain for an at-least-500M qualification run; build streaming and distributed capacity only if measurements require it. |
 | Evaluation | Held-out document evaluator with loss, perplexity, accuracy, breakdowns, and leakage reporting. | Retain for LM evidence; add independent domain, conversational, safety, privacy, and clinical review. |
 | Registry | Versioned local manifest, artifact verification, lifecycle state, single-host SQLite and local storage. | Retain as development contract; add managed immutable storage, signatures/attestations, and deployment governance. |
 | API | Authenticated synchronous `POST /v1/generations`, authorization, request/token limits, health/metrics routes. | Retain as reference; evolve into secure production inference API with isolation, streaming/cancellation, capacity controls and operational SLOs. |
-| Safety/conversation | PAMHA-Safety, Memory, and Converse documented as unimplemented; inference is not a safety system or conversation service. | Build as independent platform capabilities; do not imply the base model alone supplies them. |
+| Safety/conversation | PAMHA-Safety, Memory, and Converse documented as unimplemented; inference is not a safety system or conversation service. | Develop independently governed capabilities as needed; conversation is downstream of the model objective, and the base model alone does not establish safety. |
 | Data/model evidence | `data/` and `checkpoints/` contain placeholders only. No trained PAMHA model, approved corpus, clinical/safety validation, or production deployment. | Make these explicit release blockers. |
 
 **Minimum model constraint:** All future proposed PAMHA pretraining
@@ -39,10 +39,10 @@ Evidence sources: [`docs/pamha-architecture.md`](docs/pamha-architecture.md), [`
 
 Proceed in this order:
 
-1. **Governance first:** Identify exact datasets, obtain rights/consent evidence and expert reviewers, and determine whether any realistic general-language corpus can be legally used at the scale required.
+1. **Governance and corpus design first:** Identify rights-cleared broad-language and mental-health knowledge sources, obtain rights/consent evidence and expert reviewers, and determine whether both have sufficient scale and quality for deliberate inclusion in foundation training. Keep sensitive conversational data separately governed.
 2. **Start at the required floor:** After governance, data and hardware gates pass, profile the configured 500M default from random initialization. Historical sub-500M shapes may be used only as unit-test fixtures, never as training profiles.
 3. **Use measured scaling evidence:** Compare the 500M, 600M and 750M PAMHA candidates on the same approved corpus and held-out protocol, at controlled token/compute budgets. The 30-token/parameter figures are planning scenarios, not promises of capability or universal data requirements.
-4. **Stage mental-health specialization:** Establish general language modeling first; then train PAMHA's own weights on approved domain data and separately on supervised conversational/safety data. Keep test sets isolated.
+4. **Use two-stage pretraining:** Stage A develops broad language capability with a carefully selected, experimentally measured proportion of mental-health knowledge. Stage B performs DAPT on a separately approved, higher-concentration corpus. Preserve broad capabilities with replay/mixture controls and report both general and domain outcomes. Keep supervised conversation and behavior alignment in Layer 3.
 5. **Build safety as a system:** Integrate policy, safe routing/escalation, expert review, monitoring, privacy controls, and adverse-event response. Do not make a clinical-safety claim based on instruction tuning alone.
 6. **Release through an API boundary:** Promote only immutable, evaluated versions. External clients select authorized version IDs and send bounded requests; model files and training internals remain private.
 
@@ -53,9 +53,9 @@ Proceed in this order:
 - Agree languages, intended users, intended/prohibited uses, safety posture, owners, and research budget.
 - Identify exact Kaggle dataset URL/version; the current prompt's “Kaggle Mental Health dataset” is not specific enough to assess.
 - Conduct legal/privacy/clinical review of all data leads before acquisition.
-- Decide whether there is a feasible, rights-cleared general corpus for a 500M+ qualification run and a credible path toward the selected multi-billion-token budget.
+- Decide whether there is a feasible, rights-cleared broad-language corpus and mental-health knowledge collection for a 500M+ qualification run, and a credible path toward the selected multi-billion-token budget without relying on dialogue data as a substitute.
 
-**No-go:** no legally usable, diverse general-language corpus or no accountable safety/clinical governance.
+**No-go:** no legally usable, diverse broad-language corpus, no viable rights-cleared mental-health knowledge corpus, or no accountable safety/clinical governance.
 
 ### Gate 1 — Infrastructure qualification
 
@@ -75,23 +75,31 @@ Proceed in this order:
 
 **No-go:** no measurable held-out improvement over baseline, inadequate corpus representation, unacceptable subgroup regressions, or cost/data requirements beyond approved budget.
 
-### Gate 3 — Base pretraining
+### Gate 3 — Stage A: broad foundation pretraining
 
-- Commit an immutable general-language corpus and model/token budget.
+- Commit immutable broad-language and mental-health knowledge corpora and a pre-registered, measured mixture/sampling policy; include an intentional domain share without allowing a narrow domain corpus to displace broad-language coverage.
 - Train the selected size from scratch with closed test data, versioned checkpoints, restart tests, and monitored compute.
-- Obtain independent reproduction of held-out results.
+- Evaluate broad-language learning and pre-registered mental-health knowledge tasks throughout; establish baselines for Stage B comparisons and independently reproduce held-out results.
 
 **No-go:** training integrity failure, unresolved data source/licensing issue, serious leakage, or results not reproducible.
 
-### Gate 4 — Domain and conversation capability
+### Gate 4 — Stage B: domain-adaptive pretraining
 
-- Continue training from the PAMHA base checkpoint on approved domain material.
-- Conduct supervised conversational and safety training using separate, reviewed sets.
-- Evaluate factuality, hallucination, safety, cultural context, privacy, and general-capability regressions independently.
+- Continue from the Stage A PAMHA checkpoint on separately approved, higher-concentration psychology and mental-health knowledge material.
+- Experimentally select the concentration and any broad-language replay; measure domain gains against the Stage A checkpoint and detect forgetting on general held-out tests.
+- Preserve source-aware lineage and lock all domain tests before adaptation.
+
+**No-go:** no domain improvement over Stage A, unacceptable broad-language regression, or unresolved source/leakage issue.
+
+### Gate 5 — Post-training, alignment, safety and release
+
+- Train SFT and expert-reviewed conversational behavior as distinct from pretraining. Evaluate preference optimization (for example DPO) only if qualified feedback and a measured need justify it; RL is not a first-release prerequisite.
+- Train and evaluate uncertainty, boundaries, and qualified-human handoff behavior. Maintain independent safety evaluation and runtime governance; weights alone do not ensure safety.
+- Evaluate factuality, hallucination, safety, cultural context, privacy, and general-capability regressions independently. Do not equate conversational fluency with mental-health understanding.
 
 **No-go:** expert-defined critical error thresholds not met; any unresolved severe safety/privacy issue.
 
-### Gate 5 — API service and release
+### Gate 6 — API service and release
 
 - Build a production deployment architecture, tenant/key management, durable model registry/artifact storage, concurrency/batching, streaming/cancellation, rate/cost controls, telemetry, audit, rollback, incident response, and security testing.
 - Deploy only an approved model version and publish API documentation, data/model cards, limitations, and operational commitments.
@@ -126,7 +134,7 @@ The current WSGI API can be a contract prototype, but is synchronous and referen
 
 ## Recommendation
 
-The foundation has been laid at the **prototype infrastructure level**, but the essential scientific input—an approved, large, diverse corpus—and the empirical evidence for a useful model are absent. The defensible next step is a data-feasibility and governance decision, followed by measured 500M-or-larger from-scratch qualification runs only after data and hardware gates pass. Do not approve expensive pretraining, clinical chatbot deployment, or production claims until all gates above pass.
+The foundation has been laid at the **prototype infrastructure level**, but the essential scientific inputs—approved, large, diverse broad-language and mental-health knowledge corpora—and empirical evidence of domain understanding are absent. The defensible next step is a data-feasibility and governance decision, followed by measured 500M-or-larger from-scratch qualification runs only after data and hardware gates pass. Do not approve expensive pretraining, clinical deployment, or production claims until all gates above pass.
 
 ## Companion plans
 

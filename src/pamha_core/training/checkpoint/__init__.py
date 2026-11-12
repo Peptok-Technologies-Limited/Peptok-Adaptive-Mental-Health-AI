@@ -292,9 +292,9 @@ def load_model_for_inference(
 	checkpoint_step: int | None = None,
 ) -> tuple[torch.nn.Module, Any]:
 	"""Reconstruct a model and its tokenizer from a verified checkpoint directory."""
-	from ..configs import ModelConfig
-	from ..model import PAMHACore
-	from ..tokenizer import load_tokenizer
+	from ...configs import ModelConfig
+	from ...model import PAMHACore
+	from ...tokenizer import load_tokenizer
 
 	checkpoint_dir = checkpoint_dir.resolve(strict=True)
 	index_path = checkpoint_dir / "checkpoint_index.json"
@@ -401,7 +401,14 @@ class CheckpointManager:
 		validation_loss: float | None = None,
 		periodic: bool = False,
 		final: bool = False,
+		max_periodic_checkpoints: int | None = None,
 	) -> None:
+		if max_periodic_checkpoints is not None and (
+			isinstance(max_periodic_checkpoints, bool)
+			or not isinstance(max_periodic_checkpoints, int)
+			or max_periodic_checkpoints < 1
+		):
+			raise ValueError("max_periodic_checkpoints must be positive or None")
 		self.directory.mkdir(parents=True, exist_ok=True)
 		checksum = verify_checkpoint(path)
 		latest = {"path": path.name, "step": step, "sha256": checksum}
@@ -420,6 +427,11 @@ class CheckpointManager:
 				"sha256": checksum,
 			})
 			self.index["periodic"].sort(key=lambda entry: entry["step"])
+			if max_periodic_checkpoints is not None:
+				removed = self.index["periodic"][:-max_periodic_checkpoints]
+				self.index["periodic"] = self.index["periodic"][-max_periodic_checkpoints:]
+				for entry in removed:
+					self._remove_periodic_snapshot(entry)
 		if validation_loss is not None:
 			best = self.index.get("best")
 			if best is None or validation_loss < best["validation_loss"]:
@@ -485,3 +497,15 @@ class CheckpointManager:
 		finally:
 			if os.path.exists(temporary_name):
 				os.unlink(temporary_name)
+
+	def _remove_periodic_snapshot(self, entry: dict[str, Any]) -> None:
+		relative_path = entry.get("path")
+		if not isinstance(relative_path, str):
+			raise ValueError("Periodic checkpoint index contains an invalid path")
+		path = (self.directory / relative_path).resolve()
+		if not path.is_relative_to(self.directory) or path.parent != self.directory / "periodic":
+			raise ValueError("Periodic checkpoint index contains an unsafe path")
+		for suffix in ("", ".sha256", ".sig"):
+			sidecar = path if not suffix else path.with_name(path.name + suffix)
+			if sidecar.is_file():
+				sidecar.unlink()

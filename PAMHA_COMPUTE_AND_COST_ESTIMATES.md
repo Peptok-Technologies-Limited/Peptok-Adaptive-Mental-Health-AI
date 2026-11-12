@@ -54,7 +54,7 @@ For FP32 AdamW, weights + gradients + two optimizer moments are roughly 16 bytes
 | 600M | 9.6 GB | 48–80 GB GPU | 1.2 GB |
 | 750M | 12.0 GB | 80 GB-class GPU or separately qualified multi-GPU | 1.5 GB |
 
-*Planning ranges include headroom, not measured peak memory. Activations and attention workspace depend strongly on batch × sequence length. The current trainer has no activation-checkpointing switch, and its attention has no KV cache/GQA. Measure actual peak memory for the exact build and config before booking capacity.
+*Planning ranges include headroom, not measured peak memory. Activations and attention workspace depend strongly on batch × sequence length. The trainer exposes activation checkpointing, but its memory/throughput effect is unmeasured at target scale; attention has no KV cache/GQA. Measure actual peak memory for the exact build and config before booking capacity.
 
 For data, plan working storage at **multiple times the compressed source size**: preserve restricted originals, approved normalized text, split files, tokenizer candidates, temporary shards, logs, checkpoints, and immutable backups separately. Text bytes per token vary by language, script, normalization, and tokenizer; determine the actual ratio from the approved corpus. A 1B-token text corpus could require several gigabytes for one text representation and significantly more for source/archive and intermediate copies. Do not use that rough estimate as a storage request; sample and measure first.
 

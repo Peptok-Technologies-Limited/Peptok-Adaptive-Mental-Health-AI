@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .privacy import validate_privacy_activity, validate_subject_token
+from ..governance.privacy import validate_privacy_activity, validate_subject_token
 
 APPROVAL_STATUSES = ("pending", "approved", "rejected", "restricted", "expired", "reassessment_required")
 AUTHORITY_ROLES = (

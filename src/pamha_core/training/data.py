@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from bisect import bisect_right
 from pathlib import Path
 from typing import Protocol
 
 import torch
+from torch.utils.data import Dataset, Sampler
 
 
 class Tokenizer(Protocol):
@@ -23,7 +25,7 @@ def read_split_documents(path: Path) -> list[str]:
 	return documents
 
 
-class CausalLanguageDataset:
+class CausalLanguageDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
 	"""Document-isolated token windows; no sequence crosses a document boundary."""
 
 	def __init__(self, documents: list[str], tokenizer: Tokenizer, context_length: int):
@@ -48,6 +50,20 @@ class CausalLanguageDataset:
 	def __len__(self) -> int:
 		return self.window_count
 
+	def __getitem__(self, global_start: int) -> tuple[torch.Tensor, torch.Tensor]:
+		if isinstance(global_start, bool) or not isinstance(global_start, int):
+			raise TypeError("window index must be an integer")
+		if not 0 <= global_start < self.window_count:
+			raise IndexError("window index is outside the dataset")
+		document_index = bisect_right(self.cumulative_windows, global_start)
+		document_start = self.cumulative_windows[document_index - 1] if document_index else 0
+		start = global_start - document_start
+		tokens = self.documents[document_index]
+		return (
+			tokens[start:start + self.context_length],
+			tokens[start + 1:start + self.context_length + 1],
+		)
+
 	def batch(
 		self,
 		batch_size: int,
@@ -63,10 +79,36 @@ class CausalLanguageDataset:
 		inputs = []
 		targets = []
 		for global_start in global_starts:
-			document_index = bisect_right(self.cumulative_windows, global_start)
-			document_start = self.cumulative_windows[document_index - 1] if document_index else 0
-			start = global_start - document_start
-			tokens = self.documents[document_index]
-			inputs.append(tokens[start:start + self.context_length])
-			targets.append(tokens[start + 1:start + self.context_length + 1])
+			inputs_item, targets_item = self[global_start]
+			inputs.append(inputs_item)
+			targets.append(targets_item)
 		return torch.stack(inputs).to(device), torch.stack(targets).to(device)
+
+
+class DeterministicWindowSampler(Sampler[int]):
+	"""Map global sample positions to windows without mutable sampler state."""
+
+	_MASK = (1 << 64) - 1
+
+	def __init__(
+		self, dataset_size: int, seed: int, start_sample: int, num_samples: int,
+	):
+		if dataset_size < 1:
+			raise ValueError("dataset_size must be positive")
+		if start_sample < 0 or num_samples < 0:
+			raise ValueError("sample offsets and counts must be non-negative")
+		self.dataset_size = dataset_size
+		self.seed = seed & self._MASK
+		self.start_sample = start_sample
+		self.num_samples = num_samples
+
+	def __iter__(self) -> Iterator[int]:
+		for sample_number in range(self.start_sample, self.start_sample + self.num_samples):
+			value = (self.seed + sample_number + 0x9E3779B97F4A7C15) & self._MASK
+			value = ((value ^ (value >> 30)) * 0xBF58476D1CE4E5B9) & self._MASK
+			value = ((value ^ (value >> 27)) * 0x94D049BB133111EB) & self._MASK
+			value ^= value >> 31
+			yield value % self.dataset_size
+
+	def __len__(self) -> int:
+		return self.num_samples

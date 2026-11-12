@@ -1,10 +1,33 @@
 # PAMHA-Core
 
-PAMHA is proprietary, platform-agnostic mental-wellness intelligence infrastructure developed and owned by Peptok Technologies Limited. PAMHA-Core is one reusable backend capability package; it is not a chatbot, end-user application, or Peptok-only feature. Peptok is the first integration and reference implementation, not PAMHA's architectural boundary.
+PAMHA's long-term objective is a proprietary language model, independently initialized and trained, whose foundational knowledge and learned representations are deliberately developed for mental-health understanding while retaining broad language capability. Conversation is one downstream capability, not the definition of the model or the platform. PAMHA-Core is reusable model and platform infrastructure developed and owned by Peptok Technologies Limited; it is not an end-user application or a Peptok-only feature. Peptok is the first integration and reference implementation, not PAMHA's architectural boundary.
 
-This repository currently provides a causal Transformer toolkit, auditable corpus preparation, tenant-scoped registry operations, WSGI assessment/verification/score/insight APIs, a synchronous inference reference API, a Python SDK, and versioned contracts. PAMHA-Score and PAMHA-Insights are provisional deterministic prototypes, not clinically validated services; their definitions and limits are in [the methodology guide](docs/pamha-insights-score.md). Verification requires reviewed category mappings and authorized external providers. PAMHA-Memory, PAMHA-Safety, the platform-wide PAMHA-Adapt module, and PAMHA-Converse remain unimplemented. The separate [PAMHA Recommendations reference implementation](recommendations/README.md) includes a scoped coordinator, four local pillar service surfaces, API and SDK, but is not a deployed product and has no live Safety or Verify integrations. See [the platform architecture](docs/pamha-architecture.md) for deployment boundaries.
+This repository currently provides training and evaluation infrastructure, a causal Transformer toolkit, auditable corpus preparation, tenant-scoped registry operations, WSGI assessment/verification/score/insight APIs, a synchronous inference reference API, a Python SDK, and versioned contracts. It does not yet demonstrate a trained PAMHA language model, a corpus that establishes mental-health understanding, or domain-specific model evaluation. PAMHA-Score and PAMHA-Insights are provisional deterministic prototypes, not clinically validated services; their definitions and limits are in [the methodology guide](docs/pamha-insights-score.md). Verification requires reviewed category mappings and authorized external providers. PAMHA-Memory, PAMHA-Safety, the platform-wide PAMHA-Adapt module, and PAMHA-Converse remain unimplemented. The separate [PAMHA Recommendations reference implementation](recommendations/README.md) includes a scoped coordinator, four local pillar service surfaces, API and SDK, but is not a deployed product and has no live Safety or Verify integrations. See [the platform architecture](docs/pamha-architecture.md) for deployment boundaries.
 
 Corpus preparation uses local registered files and does not download source datasets. No external pretrained model is used.
+
+## Six architectural layers
+
+PAMHA's development is organized into six architectural layers: **(1) Foundation
+Model**, **(2) Mental-health Specialisation**, **(3) Post-training and
+Alignment**, **(4) Safety and Evaluation**, **(5) Data and Knowledge
+Infrastructure**, and **(6) Research and Compute Infrastructure**. The first
+three develop the model and its behavior; the fourth supplies independent
+evidence and safety governance; the fifth governs data and knowledge
+resources; the sixth supplies reproducible research, compute, artifacts, and
+runtime infrastructure. The `src/pamha_core/` tree now has dedicated package
+boundaries for these responsibilities while retaining existing public
+`pamha_core.*` import paths. Some directories are extension points rather
+than implemented capabilities. Generic training, retrieval, or API code does
+not imply that domain training, alignment, or safety evaluation is complete.
+
+The [architecture documentation](docs/architecture/PAMHA_SYSTEM_ARCHITECTURE.md)
+is the entry point, with the [package map](docs/architecture/PAMHA_PACKAGE_ARCHITECTURE.md),
+[dependency map](docs/architecture/PAMHA_DEPENDENCY_MAP.md),
+[data and training flows](docs/architecture/PAMHA_DATA_AND_TRAINING_FLOW.md),
+[security and governance architecture](docs/architecture/PAMHA_SECURITY_AND_GOVERNANCE_ARCHITECTURE.md),
+the [compute and scalability guide](docs/architecture/PAMHA_COMPUTE_AND_SCALABILITY.md),
+and [architectural debt register](docs/architecture/PAMHA_ARCHITECTURAL_DEBT.md).
 
 ## Multi-platform deployments
 

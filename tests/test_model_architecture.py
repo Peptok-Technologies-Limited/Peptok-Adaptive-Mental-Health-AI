@@ -94,3 +94,25 @@ def test_model_rejects_sequence_beyond_configured_context():
 	model = PAMHACore(ModelConfig(vocab_size=13, context_length=3, width=8, layers=1, heads=2))
 	with pytest.raises(ValueError, match="context_length"):
 		model(torch.ones((1, 4), dtype=torch.long))
+
+
+def test_activation_checkpointing_preserves_outputs_and_gradients():
+	config = ModelConfig(
+		vocab_size=19, context_length=4, width=8, layers=2, heads=2, dropout=0,
+	)
+	regular = PAMHACore(config).train()
+	checkpointed = PAMHACore(config).train()
+	checkpointed.load_state_dict(regular.state_dict())
+	checkpointed.activation_checkpointing = True
+	tokens = torch.tensor([[1, 2, 3, 4]])
+	regular_logits, regular_loss = regular(tokens, tokens)
+	checkpointed_logits, checkpointed_loss = checkpointed(tokens, tokens)
+	regular_loss.backward()
+	checkpointed_loss.backward()
+
+	assert torch.allclose(regular_logits, checkpointed_logits)
+	assert torch.allclose(regular_loss, checkpointed_loss)
+	for regular_parameter, checkpointed_parameter in zip(
+		regular.parameters(), checkpointed.parameters(), strict=True,
+	):
+		assert torch.allclose(regular_parameter.grad, checkpointed_parameter.grad)

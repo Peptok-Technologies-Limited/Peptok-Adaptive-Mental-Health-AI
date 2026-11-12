@@ -151,6 +151,24 @@ def test_checkpoint_manager_tracks_roles_without_duplicate_final_file(tmp_path):
 	assert manager.resolve("best") == best_path
 
 
+def test_checkpoint_manager_retains_only_configured_periodic_snapshots(tmp_path):
+	config = ModelConfig(vocab_size=16, context_length=4, width=8, layers=1, heads=2)
+	model = PAMHACore(config)
+	optimizer = _make_optimizer(model)
+	scaler = create_grad_scaler(enabled=False)
+	path = tmp_path / "checkpoint.pt"
+	manager = CheckpointManager(tmp_path)
+	for step in range(1, 5):
+		save_checkpoint(path, model, optimizer, scaler, step, "identity", {}, 7)
+		manager.save(path, step=step, periodic=True, max_periodic_checkpoints=2)
+
+	assert [entry["step"] for entry in manager.index["periodic"]] == [3, 4]
+	assert manager.resolve("periodic", step=3).is_file()
+	with pytest.raises(FileNotFoundError):
+		manager.resolve("periodic", step=2)
+	assert not (tmp_path / "periodic" / "checkpoint-step-00000002.pt").exists()
+
+
 def test_inference_reconstructs_fresh_model_and_checks_tokenizer_files(tmp_path):
 	config = ModelConfig(vocab_size=259, context_length=8, width=16, layers=1, heads=2)
 	original_model = PAMHACore(config)
