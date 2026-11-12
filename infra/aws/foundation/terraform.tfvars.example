@@ -1,0 +1,18 @@
+aws_region = "replace-after-data-residency-review"
+availability_zones = [
+	"replace-with-first-az",
+	"replace-with-second-az",
+]
+name                            = "pamha-prod"
+vpc_cidr                        = "10.64.0.0/16"
+ecr_repository_arn              = "arn:aws:ecr:REGION:ACCOUNT_ID:repository/pamha-inference"
+tenant_credentials_secret_arn   = "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:pamha/tenant-credentials"
+# Set only when the secret uses a customer-managed KMS key.
+tenant_credentials_kms_key_arn  = null
+artifact_noncurrent_expiration_days = 90
+audit_log_retention_days            = 365
+
+tags = {
+	DataClassification = "restricted"
+	Owner              = "security-platform"
+}

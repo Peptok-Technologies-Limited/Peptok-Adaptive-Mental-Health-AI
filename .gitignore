@@ -30,3 +30,17 @@ data/approved/
 deployment/local.env
 deployment/tenant-credentials.json
 deployment/state/
+
+# Terraform provider caches, state, plans, and local secret/resource identifiers.
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
