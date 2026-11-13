@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 import torch
 
+from pamha_core.auth.cognito import CognitoIdentity
 from pamha_core.configs import ModelConfig
 from pamha_core.inference import ModelLoader, ModelManager, ModelRegistry
-from pamha_core.inference.service import _load_tenants
+from pamha_core.inference.service import _load_cognito_tenant_policies, _load_tenants
 from pamha_core.model import PAMHACore
 from pamha_core.tokenizer import ByteTokenizer
 
@@ -148,6 +149,47 @@ def test_service_authenticator_binds_credentials_to_environment_and_expiry(tmp_p
     config.write_text(json.dumps([entry]), encoding="utf-8")
     with pytest.raises(ValueError, match="future"):
         _load_tenants(config, environment="testing")
+
+
+def test_cognito_tenant_policy_intersects_claimed_scopes_with_role_grants(tmp_path):
+    policy_path = tmp_path / "tenant-policies.json"
+    policy_path.write_text(json.dumps({
+        "version": "v1",
+        "tenants": [{
+            "tenant_id": "tenant-a",
+            "name": "Tenant A",
+            "model_access": ["pamha-core"],
+            "role_permissions": {
+                "inference-service": ["inference:generate"],
+            },
+        }],
+    }), encoding="utf-8")
+
+    class FakeAuthenticator:
+        def authenticate(self, token):
+            return CognitoIdentity(
+                tenant_id="unknown" if token == "token-for-unknown-tenant" else "tenant-a",
+                subject="cognito-subject",
+                roles=frozenset({"inference-service"}),
+                scopes=frozenset({
+                    "inference:generate",
+                    "inference:metrics:read",
+                }),
+                mfa_verified=False,
+                auth_time=int(datetime.now(timezone.utc).timestamp()),
+            )
+
+    manager, authenticate = _load_cognito_tenant_policies(
+        policy_path, FakeAuthenticator())
+
+    principal = authenticate("opaque-to-policy-loader")
+
+    assert principal.tenant_id == "tenant-a"
+    assert principal.subject == "cognito-subject"
+    assert principal.permissions == ("inference:generate",)
+    assert manager.tenant_model_allowed("tenant-a", "pamha-core")
+    with pytest.raises(PermissionError, match="not active"):
+        authenticate("token-for-unknown-tenant")
 
 
 def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path, monkeypatch):

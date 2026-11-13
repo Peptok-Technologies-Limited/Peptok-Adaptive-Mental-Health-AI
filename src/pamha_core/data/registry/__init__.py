@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -151,11 +152,19 @@ def _is_https_url(value: str) -> bool:
 class DatasetRegistry:
 	"""SQLite source, document, legal-review, and processing audit registry."""
 
-	def __init__(self, path: Path, *, tenant_id: str, initialize: bool = True):
+	def __init__(
+		self,
+		path: Path,
+		*,
+		tenant_id: str,
+		initialize: bool = True,
+		authority_identity_verifier: Callable[[str, str], bool] | None = None,
+	):
 		if not isinstance(tenant_id, str) or not tenant_id.strip():
 			raise ValueError("tenant_id must be a non-empty string")
 		self.path = path.resolve()
 		self.tenant_id = tenant_id.strip()
+		self.authority_identity_verifier = authority_identity_verifier
 		if initialize:
 			self.path.parent.mkdir(parents=True, exist_ok=True)
 			self._initialize()
@@ -1489,6 +1498,12 @@ class DatasetRegistry:
 					raise ValueError(f"{name} must be a list of non-empty strings")
 		if decision == "APPROVED_WITH_CONDITIONS" and not conditions:
 				raise ValueError("APPROVED_WITH_CONDITIONS requires clearly stated conditions")
+		if self.authority_identity_verifier is None:
+			raise PermissionError(
+				"A trusted identity verifier is required to record an authority decision")
+		if not self.authority_identity_verifier(identity.strip(), authority_role):
+			raise PermissionError(
+				"Authenticated identity is not authorized for the requested authority role")
 
 		with self._connect() as connection:
 				source = connection.execute(

@@ -4,6 +4,23 @@ import hashlib
 from datetime import date
 
 from pamha_core.data import DatasetRegistry
+from pamha_core.data.registry import AUTHORITY_ROLES
+
+
+def _verify_synthetic_authority_identity(identity: str, role: str) -> bool:
+	return role in AUTHORITY_ROLES and identity in {
+		f"Test {role}",
+		f"Synthetic {role}",
+		"Synthetic compliance reviewer",
+		"Synthetic reviewer",
+	}
+
+
+class SyntheticDatasetRegistry(DatasetRegistry):
+	def __init__(self, *args, **kwargs):
+		kwargs.setdefault(
+			"authority_identity_verifier", _verify_synthetic_authority_identity)
+		super().__init__(*args, **kwargs)
 
 
 def register_synthetic_privacy_activity(

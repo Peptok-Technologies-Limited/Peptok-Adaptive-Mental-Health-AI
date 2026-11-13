@@ -6,11 +6,13 @@ import json
 import os
 import re
 import tempfile
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from defusedxml import ElementTree as ET
 
 MESH_DESCRIPTOR_URL = (
 	"https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/xmlmesh/desc2026.gz")
@@ -26,6 +28,11 @@ def _sha256_file(path: Path) -> str:
 		for chunk in iter(lambda: stream.read(1024 * 1024), b""):
 			digest.update(chunk)
 	return digest.hexdigest()
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+	def redirect_request(self, req, fp, code, msg, headers, newurl):
+		return None
 
 
 def _local_name(tag: str) -> str:
@@ -136,7 +143,6 @@ def build_mesh_term_candidate(source_path: Path, output_path: Path) -> dict[str,
 
 def download_mesh_descriptor_candidate(output_dir: Path) -> tuple[Path, dict[str, object]]:
 	"""Resume a pinned NLM MeSH descriptor download and verify its published size."""
-	from urllib.request import Request, urlopen
 
 	output_dir = output_dir.resolve()
 	output_dir.mkdir(parents=True, exist_ok=True)
@@ -154,7 +160,7 @@ def download_mesh_descriptor_candidate(output_dir: Path) -> tuple[Path, dict[str
 	if offset:
 		headers["Range"] = f"bytes={offset}-"
 	request = Request(MESH_DESCRIPTOR_URL, headers=headers)
-	with urlopen(request, timeout=60) as response:
+	with build_opener(_NoRedirectHandler()).open(request, timeout=60) as response:
 		status = getattr(response, "status", None)
 		if offset and status == 206:
 			content_range = response.headers.get("Content-Range", "")

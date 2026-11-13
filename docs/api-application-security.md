@@ -6,8 +6,9 @@ This is a repository-level control inventory, not an OWASP ASVS verification
 report, API Security Top 10 assessment, penetration test, or certification.
 The APIs are WSGI adapters intended to sit behind a production gateway. Their
 authenticator callbacks must validate credentials and return trusted
-`TenantPrincipal` objects; this repository does not supply a production
-identity provider, browser login, cookie session service, or TLS termination.
+`TenantPrincipal` objects. The repository includes an AWS Cognito access-token
+verifier; it does not provide browser login, cookie sessions, TLS termination,
+or a deployed identity provider.
 
 ## Implemented application controls
 
@@ -16,7 +17,11 @@ identity provider, browser login, cookie session service, or TLS termination.
   methods enforce tenant identity and named scopes; the tenant identifier is
   not taken from request bodies. Invalid authentication returns a generic
   `401`, while an authenticated principal missing a required scope receives
-  `403`.
+  `403`. The Cognito verifier checks RS256 signatures against the pool JWKS,
+  issuer, app client, access-token use, lifetime, and configured tenant, role,
+  scope, and MFA claims. Inference supports Cognito mode with per-tenant
+  role/scope policy intersection. Other API adapters can use
+  `CognitoAuthenticator.authenticate_tenant` as their trusted authenticator.
 - **Rate limiting:** assessment, recommendation, knowledge, insight, score,
   and professional-verification APIs default to a bounded in-process limit of
   120 requests per tenant per minute; inference has its own tenant quotas.
@@ -56,20 +61,58 @@ identity provider, browser login, cookie session service, or TLS termination.
 
 | Area | Repository evidence | Status / remaining verification |
 |---|---|---|
-| ASVS V1/V2: architecture and authentication | Trusted-principal adapters and bearer checks; identity provider is injected. | Partial. Verify deployed issuer, audience, signature/expiry, key rotation, MFA and service identity; ASVS control-by-control assessment is not performed. |
+| ASVS V1/V2: architecture and authentication | Cognito RS256/JWKS access-token verifier, trusted-principal adapters, short token lifetime, configurable MFA/claims, optional revocation callback. | Partial. Configure and verify the actual pool, token customization, shared revocation backend, key lifecycle and service identity; ASVS control-by-control assessment is not performed. |
 | ASVS V4: access control | Tenant and scope checks in service/API layers; tests cover tenant mismatch and missing scopes. | Partial. Test every object/administrative route against deployed roles; application predicates are not database RLS. |
 | ASVS V5/V10: validation and malicious input | Strict JSON parser, schema/domain validation, bounded bodies, bound SQL values. | Partial. Add versioned fuzz/property tests and verify every route/input type. |
 | ASVS V8/V9: data protection and communications | No-store responses; TLS is required at production gateway/integration boundaries. | Open for deployment. Validate TLS, secret handling, logging, and sensitive response handling on the live topology. |
 | ASVS V11: business logic and files | Knowledge upload allowlist, path-name rejection, bounded request body. | Partial. Isolate parsers; test malformed/oversized/compressed documents and malware policy. |
 | ASVS V14: configuration | Hardened local inference container and deployment gates are documented. | Open. Review production headers, CORS, proxy trust, timeouts, secrets, and environment-specific configuration. |
 | API1: Broken object-level authorization | Tenant-scoped service calls and owner-scoped private-record lookups. | Partial; test all identifiers and every route with cross-tenant/cross-owner cases. |
-| API2: Broken authentication | Bearer credentials are validated by an injected authenticator. | Deployment responsibility; identity provider and credential lifecycle are not implemented here. |
+| API2: Broken authentication | Cognito access tokens are validated by the repository verifier; other adapters accept injected trusted authenticators. | Partial. Identity-pool provisioning, account lifecycle, key/credential rotation and revocation storage remain deployment responsibilities. |
 | API3/API5: property/function authorization | Strict request fields and named scopes on sensitive/admin functions. | Partial; verify all route/scope combinations and default-deny policies. |
 | API4: unrestricted resource consumption | Body limits, request quotas, page bounds, model quotas. | Partial; distributed enforcement, parser limits, concurrency and expensive-operation budgets remain. |
 | API6: sensitive business flows | Consent and workflow gates exist for relevant domain operations. | Requires abuse-case and integration testing. |
 | API7: SSRF | No general URL-fetch endpoint is exposed by these API adapters. | Reassess whenever URL retrieval/provider integrations are introduced; enforce outbound allowlists and egress controls. |
 | API8/API10: configuration and unsafe API consumption | JSON-only boundaries; provider callbacks are injected. | Deployment/provider verification remains; protect upstream credentials and validate provider responses. |
 | API9: inventory and versioning | Versioned `/v1` paths and OpenAPI for inference. | Maintain an API inventory, deprecation policy, and gateway route inventory for every service. |
+
+## Cognito integration requirements
+
+Set `PAMHA_AUTH_MODE=cognito` for inference and configure
+`PAMHA_COGNITO_REGION`, `PAMHA_COGNITO_USER_POOL_ID`, and
+`PAMHA_COGNITO_APP_CLIENT_ID`. The default maximum access-token lifetime is
+five minutes. Configure the Cognito app client accordingly; longer-lived
+tokens are rejected. Set `PAMHA_TENANT_POLICY_FILE` to a reviewed policy file
+following [tenant-authorization-policies.example.json](../deployment/tenant-authorization-policies.example.json).
+The effective inference permissions are the intersection of token scopes and
+the configured grants for the token's mapped roles.
+
+Cognito does not natively assert this application's tenant and MFA policy.
+Configure a trusted Pre Token Generation trigger or equivalent token
+customization to emit the tenant claim, mapped groups/roles, scopes and MFA
+evidence. Set `PAMHA_COGNITO_TENANT_CLAIM`, `PAMHA_COGNITO_ROLES_CLAIM`,
+`PAMHA_COGNITO_SCOPES_CLAIM`, `PAMHA_COGNITO_MFA_CLAIM`,
+`PAMHA_COGNITO_MFA_VALUES`, and `PAMHA_COGNITO_ROLE_MAPPING` to match that
+signed claim contract. Do not copy tenant or role values from request headers.
+Only trusted provider-generated claims count as MFA evidence.
+
+Production inference startup requires an injected shared
+`TokenRevocationChecker`; connect it to the deployed credential-revocation
+store and check Cognito `jti`/`origin_jti` against current revocation state.
+The repository does not supply that store, Cognito pool configuration, MFA
+challenge flow, account disablement workflow, or automated key rotation.
+Short token lifetimes bound exposure but do not replace revocation.
+`PAMHA_AUTH_MODE=static` is limited to development/testing.
+For an embedded production dataset CLI, pass the same shared checker to
+`pamha_core.data.cli.main(revocation_checker=...)`; direct production CLI
+invocation without it is rejected.
+
+For registry authority decisions, the CLI requires `--identity-token-file`,
+derives the recorded identity from the configured Cognito issuer and signed
+subject, and requires a mapped authority role plus recent MFA. The command
+fails closed if the token, role, tenant, or MFA is invalid. The database
+registry itself has no user/session authentication; protect the database file
+and filesystem with deployment ACLs.
 
 ## Pre-production acceptance
 

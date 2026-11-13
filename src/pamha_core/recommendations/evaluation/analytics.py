@@ -9,6 +9,11 @@ from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any, Mapping
 
+from ...data.governance.retention import (
+	DataRetentionPolicy,
+	retention_expiry,
+	validate_retention_policy,
+)
 from ...integration import TenantPrincipal, authorize_tenant
 from ..intelligence.contracts import ConsentVerifier
 from ..storage import RecommendationRepository
@@ -61,15 +66,16 @@ class RecommendationEvaluationAnalytics:
 		consent_verifier: ConsentVerifier,
 		*,
 		subject_fingerprint_key: bytes,
-		retention_days: int = 90,
+		retention_days: int | None = None,
+		retention_policy: DataRetentionPolicy | None = None,
 		max_events: int = 500,
 		minimum_cohort_size: int = 5,
 	):
-		if (
+		if retention_days is not None and (
 			not isinstance(retention_days, int) or isinstance(retention_days, bool)
-			or not 1 <= retention_days <= 3650
+			or retention_days < 1
 		):
-			raise ValueError("retention_days must be between 1 and 3650")
+			raise ValueError("retention_days must be a positive integer")
 		if (
 			not isinstance(max_events, int) or isinstance(max_events, bool)
 			or not 1 <= max_events <= 500
@@ -85,7 +91,9 @@ class RecommendationEvaluationAnalytics:
 		self.repository = repository
 		self.consent_verifier = consent_verifier
 		self.subject_fingerprint_key = subject_fingerprint_key
+		validate_retention_policy(retention_policy)
 		self.retention_days = retention_days
+		self.retention_policy = retention_policy
 		self.max_events = max_events
 		self.minimum_cohort_size = minimum_cohort_size
 
@@ -197,7 +205,10 @@ class RecommendationEvaluationAnalytics:
 			self.repository.create(
 				principal.tenant_id, _EVENT_RECORD, event_id, subject_ref, data,
 				actor_ref=principal.subject,
-				expires_at=now + timedelta(days=self.retention_days),
+				expires_at=retention_expiry(
+					self.retention_policy, "recommendation_analytics",
+					override_days=self.retention_days, created_at=now,
+				),
 			)
 		except ValueError as error:
 			existing = self.repository.get(

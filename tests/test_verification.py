@@ -323,7 +323,7 @@ def test_python_sdk_decodes_verification_report_and_uses_monitor_route(monkeypat
 		captured["body"] = json.loads(http_request.data)
 		return FakeResponse()
 
-	monkeypatch.setattr("pamha_core.client.urlopen", fake_urlopen)
+	monkeypatch.setattr("pamha_core.client._urlopen_without_redirects", fake_urlopen)
 	result = PAMHAClient("https://api.example.test", lambda: "short-lived-token").monitor_professional(request)
 	assert captured["url"].endswith("/v1/verifications/monitor")
 	assert captured["body"]["category_code"] == REGULATED_CATEGORY.code

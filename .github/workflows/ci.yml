@@ -21,7 +21,7 @@ jobs:
           cache: pip
       - name: Install model registry validation dependencies
         run: |
-          python -m pip install --upgrade pip pytest ruff jsonschema bandit pip-audit
+          python -m pip install --upgrade pip pytest ruff jsonschema bandit pip-audit defusedxml
           python -m pip install torch
           python -m pip install --no-deps .
       - name: Lint inference registry and model tests
@@ -81,7 +81,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Install validation tools
-        run: python -m pip install --upgrade pip pytest ruff bandit build "setuptools>=68" wheel
+        run: python -m pip install --upgrade pip pytest ruff bandit build "setuptools>=68" wheel defusedxml
       - name: Install package without heavyweight runtime extras
         run: python -m pip install --no-deps .
       - name: Lint recommendation sources and tests
@@ -126,3 +126,36 @@ jobs:
           tests/test_knowledge_taxonomy.py
       - name: Build source distribution and wheel
         run: python -m build --no-isolation
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: pamha_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pamha_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PAMHA_ENVIRONMENT: testing
+      PAMHA_TEST_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/pamha_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install PostgreSQL integration test dependencies
+        run: |
+          python -m pip install --upgrade pip pytest "psycopg[binary,pool]==3.3.9"
+          python -m pip install --no-deps .
+      - name: Test migrations, RLS, repositories, and deletion
+        run: pytest -q tests/test_postgres_integration.py tests/test_postgres_configuration.py

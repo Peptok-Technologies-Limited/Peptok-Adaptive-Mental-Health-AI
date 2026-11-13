@@ -1,18 +1,20 @@
-from datetime import datetime, timezone
 import io
 import json
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from pamha_core.api import create_wsgi_app
-from pamha_core.client import PAMHAClient
+from pamha_core.client import PAMHAClient, PAMHAClientError
 from pamha_core.integration import (
 	ASSESSMENT_SUBMIT_SCOPE,
 	AssessmentRequest,
 	AssessmentResponse,
 	AssessmentService,
-	TenantPrincipal,
 	TenantIntegrationSettings,
+	TenantPrincipal,
 	WellnessOutput,
 )
 
@@ -96,7 +98,7 @@ def test_python_client_uses_shared_contract_and_bearer_token(monkeypatch):
 		captured["timeout"] = timeout
 		return FakeResponse()
 
-	monkeypatch.setattr("pamha_core.client.urlopen", fake_urlopen)
+	monkeypatch.setattr("pamha_core.client._urlopen_without_redirects", fake_urlopen)
 	client = PAMHAClient("https://api.example.test", lambda: "short-lived-token")
 	response = client.assess(request)
 
@@ -105,6 +107,62 @@ def test_python_client_uses_shared_contract_and_bearer_token(monkeypatch):
 	assert "tenant_id" not in json.loads(captured["request"].data)
 	assert captured["timeout"] == 10.0
 	assert response.outputs[0].capability == "wellbeing.signal"
+
+
+def test_python_client_does_not_forward_bearer_token_through_redirect():
+	target_requests = []
+
+	class TargetHandler(BaseHTTPRequestHandler):
+		def do_POST(self):
+			target_requests.append(self.headers.get("Authorization"))
+			self.send_response(200)
+			self.end_headers()
+
+		def log_message(self, *_args):
+			pass
+
+	with ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler) as target:
+		target_thread = threading.Thread(target=target.serve_forever)
+		target_thread.start()
+
+		class RedirectHandler(BaseHTTPRequestHandler):
+			def do_POST(self):
+				self.send_response(302)
+				self.send_header(
+					"Location",
+					f"http://127.0.0.1:{target.server_port}/target",
+				)
+				self.end_headers()
+
+			def log_message(self, *_args):
+				pass
+
+		try:
+			with ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler) as redirect:
+				redirect_thread = threading.Thread(target=redirect.serve_forever)
+				redirect_thread.start()
+				try:
+					client = PAMHAClient(
+						f"http://127.0.0.1:{redirect.server_port}",
+						lambda: "test-bearer-token",
+					)
+					request = AssessmentRequest(
+						"subject-123",
+						datetime.now(timezone.utc),
+						{"check_in": "positive"},
+						("wellbeing.signal",),
+					)
+					with pytest.raises(PAMHAClientError) as error:
+						client.assess(request)
+					assert error.value.status_code == 302
+				finally:
+					redirect.shutdown()
+					redirect_thread.join()
+		finally:
+			target.shutdown()
+			target_thread.join()
+
+	assert target_requests == []
 
 
 def test_wsgi_api_uses_authenticated_tenant_not_request_payload():

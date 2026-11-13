@@ -19,6 +19,7 @@ class ScoreRepository(Protocol):
 	def latest(self, tenant_id: str, subject_ref: str, before: datetime) -> WellbeingScoreResult | None: ...
 	def history(self, tenant_id: str, subject_ref: str, limit: int) -> tuple[WellbeingScoreResult, ...]: ...
 	def delete_subject(self, tenant_id: str, subject_ref: str) -> int: ...
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool: ...
 
 
 class SQLiteScoreRepository:
@@ -82,6 +83,16 @@ class SQLiteScoreRepository:
 										(tenant_id, subject_ref))
 			return cursor.rowcount
 
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool:
+		with self._connect() as connection:
+			row = connection.execute("""
+				SELECT EXISTS (
+					SELECT 1 FROM score_records
+					WHERE tenant_id = ? AND subject_ref = ?
+				)
+			""", (tenant_id, subject_ref)).fetchone()
+		return bool(row[0])
+
 
 def _serialize(result: WellbeingScoreResult) -> dict:
 	return {
@@ -111,8 +122,8 @@ def _serialize(result: WellbeingScoreResult) -> dict:
 	}
 
 
-def _deserialize(value: str) -> WellbeingScoreResult:
-	data = json.loads(value)
+def _deserialize(value: str | dict) -> WellbeingScoreResult:
+	data = json.loads(value) if isinstance(value, str) else value
 	return WellbeingScoreResult(
 		score_id=data["score_id"],
 		tenant_id=data["tenant_id"],

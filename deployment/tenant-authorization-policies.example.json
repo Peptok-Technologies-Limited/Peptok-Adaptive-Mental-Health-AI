@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "tenants": [
+    {
+      "tenant_id": "replace-with-tenant-id",
+      "name": "Example tenant",
+      "model_access": ["pamha-core"],
+      "role_permissions": {
+        "inference_service": [
+          "inference:generate",
+          "inference:metrics:read"
+        ]
+      }
+    }
+  ]
+}

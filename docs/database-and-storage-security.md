@@ -6,9 +6,11 @@ PAMHA's repository includes SQLite implementations for recommendation records,
 wellbeing scores, and tenant knowledge documents. Recommendation data can
 include journals, therapy preparation, and other highly sensitive health
 information. SQLite files and their journals are not encrypted by this
-application. The code does not configure database TLS, managed key storage,
-production row-level security, protected backups, or an external tamper-resistant
-audit sink.
+application. The PostgreSQL adapter enforces certificate-verified TLS and the
+migration defines RLS; Terraform defines managed encryption for a private RDS
+instance, but those resources have not been provisioned. Protected
+backup/restore deletion, a tamper-resistant audit sink, and production
+deployment verification are not implemented.
 
 The sensitive SQLite repositories now require an explicit local environment
 (`development`, `dev`, `testing`, `test`, or `local`) and refuse to initialize
@@ -20,6 +22,25 @@ production repository adapter must be selected before deployment.
 The local Compose configuration binds inference state to the host and listens
 on loopback. It is a local reference setup, not a production storage or network
 security profile.
+
+The selected production direction for sensitive repositories is AWS RDS for
+PostgreSQL with KMS encryption and database row-level security. Code now
+includes tenant-role PostgreSQL adapters for recommendation records and scores,
+an explicit checksum-tracked migration with RLS/tombstones, and a durable
+deletion coordinator for those two stores. Terraform also defines an encrypted,
+private RDS instance. None of these AWS resources have been applied, and the
+adapters have not been verified against a deployed RDS environment. Knowledge
+documents, external processors, backups, logs, caches, and model artifacts
+remain outside the deletion coordinator. See the
+[retention, deletion, backup, and restore design](data-retention-and-deletion-architecture.md)
+for the data inventory, tombstone flow, and remaining gates.
+
+The repository also contains an unapplied Terraform network/logging/artifact
+foundation with isolated data subnets and a reserved PostgreSQL security-group
+path. It does not create RDS or a database-specific KMS key, and no application
+database identity or adapter is connected. Its artifact/log/audit KMS keys and
+the reserved network path must not be interpreted as production storage
+controls or as evidence that AWS resources have been deployed.
 
 ## Existing application controls
 
@@ -59,10 +80,12 @@ all of the following are implemented and independently verified:
    database role. Prefer tenant- or cell-scoped credentials and keys so one
    service identity cannot read the entire PAMHA environment.
 4. **Database-enforced tenant isolation:** use row-level security or a
-   physically isolated database/schema per tenant where supported. Derive
-   tenant identity from the authenticated service identity, set it transaction-
-   locally, and test that missing or mismatched tenant context is denied.
-   Application-only `WHERE tenant_id = ?` predicates are not database RLS.
+   physically isolated database/schema per tenant where supported. The
+   PostgreSQL migration maps database login roles to tenants and derives the
+   tenant from `session_user`; it does not trust an application-settable
+   tenant GUC. Provision each role through a restricted administrator and test
+   that missing or mismatched role mappings are denied. Application-only
+   `WHERE tenant_id = ?` predicates are not database RLS.
 5. **Auditing:** record authenticated actor, tenant, action, resource category,
    decision, and time for sensitive reads, writes, exports, administrative
    changes, and denied access. Never copy journal text, credentials, or raw
@@ -88,10 +111,12 @@ risks in the release record.
 ## Acceptance status
 
 The application has tenant-qualified access paths and basic request/page
-bounds, and it now prevents the included sensitive SQLite backends from being
-selected for staging or production. However, the production encrypted database
-adapter, database-enforced tenant isolation, comprehensive read auditing,
-protected backups, distributed extraction controls, and deployment verification
-are not implemented here. Therefore the Priority 5 acceptance criterion is
-**not yet met**: a production component-compromise assessment has not been
-performed, and these development repositories must not hold real-user data.
+bounds, and it prevents the included sensitive SQLite backends from being
+selected for staging or production. PostgreSQL adapters and database-enforced
+tenant isolation are implemented in code, but still need live database
+integration validation and an independently reviewed deployment. Comprehensive
+read auditing, protected-backup deletion/restore, distributed extraction
+controls, Knowledge ownership/deletion, and deployment verification are
+unfinished. Therefore the Priority 5 acceptance criterion is **not yet met**:
+a production component-compromise assessment has not been performed, and these
+development repositories must not hold real-user data.

@@ -8,7 +8,13 @@ version = "0.1.0"
 description = "Platform-agnostic mental-wellness intelligence core and auditable model/data tooling"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["torch>=2.0", "jsonschema>=4.21"]
+dependencies = [
+	"torch>=2.0",
+	"jsonschema>=4.21",
+	"defusedxml>=0.7.1",
+	"PyJWT[crypto]>=2.10.1,<3",
+	"psycopg[binary,pool]==3.3.9",
+]
 
 [project.optional-dependencies]
 tokenizer = ["sentencepiece>=0.1.99", "tokenizers>=0.21"]
@@ -36,6 +42,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "pamha_core.inference.schemas" = ["*.json"]
 "pamha_core.inference" = ["openapi.json"]
+"pamha_core.data" = ["migrations/postgresql/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

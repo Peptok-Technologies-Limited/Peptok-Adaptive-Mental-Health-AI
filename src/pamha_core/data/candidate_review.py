@@ -11,12 +11,14 @@ import re
 import sqlite3
 import statistics
 import tempfile
-import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from .acquisition import (
 	AcquisitionError,
@@ -473,7 +475,7 @@ def review_pmc_candidates(manifest_path: Path, report_path: Path) -> dict[str, A
 		raw_bytes = raw_path.read_bytes()
 		try:
 			article, source_metadata = _pmc_article_from_oai(raw_bytes, pmcid)
-		except (AcquisitionError, OSError, ValueError, ET.ParseError) as exc:
+		except (AcquisitionError, DefusedXmlException, OSError, ValueError, ET.ParseError) as exc:
 			extraction_failures += 1
 			documents.append({
 				"pmcid": pmcid,
@@ -1148,7 +1150,7 @@ def build_candidate_corpus_statistics(
 					"attribution_matches_extraction",
 				))
 			)
-		except (AcquisitionError, OSError, ValueError, ET.ParseError) as exc:
+		except (AcquisitionError, DefusedXmlException, OSError, ValueError, ET.ParseError) as exc:
 			pmc_integrity.update({
 				"valid": False,
 				"verification_error": f"{type(exc).__name__}: {exc}",

@@ -6,9 +6,12 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from jsonschema import validate
-from privacy_fixtures import register_synthetic_privacy_activity
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
-from pamha_core.data import DatasetRegistry, load_prepared_split
+from pamha_core.data import load_prepared_split
 from pamha_core.data.cleaning import document_digest
 from pamha_core.data.preparation import (
 	_load_test_split_records,
@@ -16,6 +19,8 @@ from pamha_core.data.preparation import (
 	verify_prepared_approvals,
 	verify_prepared_dataset,
 )
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 LEGAL_CHECKS = {
 	"copyright_and_ownership": True,

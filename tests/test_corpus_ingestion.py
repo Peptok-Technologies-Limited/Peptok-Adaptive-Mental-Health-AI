@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pytest
 from jsonschema import validate
-from privacy_fixtures import register_synthetic_privacy_activity
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
 import pamha_core.training.trainer as trainer_module
 from pamha_core.configs import ModelConfig, TrainingConfig
 from pamha_core.data import (
-	DatasetRegistry,
 	load_prepared_split,
 	prepare_corpus,
 	verify_prepared_dataset,
@@ -21,6 +23,8 @@ from pamha_core.tokenizer import load_tokenizer, train_tokenizer_experiments
 from pamha_core.tokenizer.training import validate_tokenizer_for_dataset
 from pamha_core.training import train
 from pamha_core.training.checkpoint import load_checkpoint_payload
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 
 def _review_details():

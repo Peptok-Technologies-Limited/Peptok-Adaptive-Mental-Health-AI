@@ -11,6 +11,15 @@ tenant_credentials_secret_arn   = "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secr
 tenant_credentials_kms_key_arn  = null
 artifact_noncurrent_expiration_days = 90
 audit_log_retention_days            = 365
+# Database values remain unset until capacity and retention approvals are recorded.
+# database_engine_version            = "SELECTED_MAJOR.MINOR"
+# database_instance_class            = "db.SELECTED_CLASS"
+# database_allocated_storage_gib     = 20
+# database_max_allocated_storage_gib = 100
+# database_backup_retention_days     = APPROVED_DAYS
+# database_backup_retention_approved = false
+# database_log_retention_days        = APPROVED_DAYS
+# database_log_retention_approved    = false
 
 tags = {
 	DataClassification = "restricted"

@@ -4,15 +4,22 @@ import json
 import sqlite3
 
 import pytest
-from privacy_fixtures import register_synthetic_privacy_activity
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
 from pamha_core.data import (
 	DATASET_CLASS_PURPOSES,
-	DatasetRegistry,
 	prepare_corpus,
 	split_document_groups,
 )
+from pamha_core.data import (
+	DatasetRegistry as _DatasetRegistry,
+)
 from pamha_core.data.preparation import _check_approval, verify_prepared_dataset
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 
 def register_source(
@@ -678,6 +685,42 @@ def test_actual_restriction_and_non_authority_identity_are_enforced(tmp_path):
 			source_id, [document_id], purpose="tokenizer_fitting",
 			authority_role="Copilot", decision="APPROVED_FOR_TRAINING",
 			identity="Copilot", decided_at="2026-01-03", rationale="Not an authority.",
+		)
+
+
+def test_authority_decisions_require_a_trusted_identity_verifier(tmp_path):
+	registry = _DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+
+	with pytest.raises(PermissionError, match="trusted identity verifier"):
+		registry.record_authority_decision(
+			"source",
+			["document"],
+			purpose="tokenizer_fitting",
+			authority_role="Data Compliance Officer",
+			decision="APPROVED_FOR_TRAINING",
+			identity="unverified caller",
+			decided_at="2026-01-03",
+			rationale="A caller-supplied name is not identity proof.",
+		)
+
+
+def test_authority_decisions_reject_unverified_or_wrong_role_identity(tmp_path):
+	registry = _DatasetRegistry(
+		tmp_path / "registry.sqlite",
+		tenant_id="local",
+		authority_identity_verifier=lambda _identity, _role: False,
+	)
+
+	with pytest.raises(PermissionError, match="not authorized"):
+		registry.record_authority_decision(
+			"source",
+			["document"],
+			purpose="tokenizer_fitting",
+			authority_role="Data Compliance Officer",
+			decision="APPROVED_FOR_TRAINING",
+			identity="forged identity",
+			decided_at="2026-01-03",
+			rationale="A valid authority role must be verified by the identity adapter.",
 		)
 
 

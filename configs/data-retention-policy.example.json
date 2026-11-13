@@ -1,0 +1,293 @@
+{
+  "version": "v1",
+  "environments": {
+    "development": {
+      "status": "proposed",
+      "data_categories": {
+        "user_generated_content": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "derived_user_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_history": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_documents": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_embeddings": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_analytics": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "professional_support_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "support_group_memberships": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "safeguarding_reports": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_feedback": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "audit_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "training_data": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "model_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        }
+      },
+      "backups": {
+        "frequency_days": 1,
+        "retention_days": 30,
+        "status": "proposed",
+        "purge_expired": false,
+        "restore_tombstones_before_service": true
+      }
+    },
+    "testing": {
+      "status": "proposed",
+      "data_categories": {
+        "user_generated_content": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "derived_user_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_history": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_documents": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_embeddings": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_analytics": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "professional_support_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "support_group_memberships": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "safeguarding_reports": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_feedback": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "audit_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "training_data": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "model_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        }
+      },
+      "backups": {
+        "frequency_days": 1,
+        "retention_days": 30,
+        "status": "proposed",
+        "purge_expired": false,
+        "restore_tombstones_before_service": true
+      }
+    },
+    "staging": {
+      "status": "proposed",
+      "data_categories": {
+        "user_generated_content": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "derived_user_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_history": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_documents": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_embeddings": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_analytics": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "professional_support_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "support_group_memberships": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "safeguarding_reports": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_feedback": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "audit_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "training_data": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "model_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        }
+      },
+      "backups": {
+        "frequency_days": 1,
+        "retention_days": 30,
+        "status": "proposed",
+        "purge_expired": false,
+        "restore_tombstones_before_service": true
+      }
+    },
+    "production": {
+      "status": "proposed",
+      "data_categories": {
+        "user_generated_content": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "derived_user_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_history": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_documents": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "knowledge_embeddings": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_analytics": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "professional_support_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "support_group_memberships": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "safeguarding_reports": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_feedback": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "recommendation_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "audit_records": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "training_data": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "model_artifacts": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        }
+      },
+      "backups": {
+        "frequency_days": 1,
+        "retention_days": 30,
+        "status": "proposed",
+        "purge_expired": false,
+        "restore_tombstones_before_service": true
+      }
+    }
+  }
+}

@@ -15,11 +15,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.request import HTTPRedirectHandler
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from ..mesh import (
 	MESH_DESCRIPTOR_EXPECTED_BYTES,
@@ -43,6 +46,26 @@ MAX_PUBMED_RECORDS = 1000
 PMC_MAX_DISCOVERY_CANDIDATES = 2000
 PMC_MIN_REQUEST_INTERVAL_SECONDS = 0.34
 _last_pmc_request_at = 0.0
+
+
+class AcquisitionError(RuntimeError):
+	"""Raised when a source cannot be acquired within its safety constraints."""
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+	def redirect_request(self, req, fp, code, msg, headers, newurl):
+		return None
+
+
+def _urlopen_without_redirects(request: urllib.request.Request, *, timeout: float):
+	try:
+		return urllib.request.build_opener(_NoRedirectHandler()).open(
+			request, timeout=timeout)
+	except urllib.error.HTTPError as exc:
+		if 300 <= exc.code < 400:
+			raise AcquisitionError("Acquisition redirects are refused") from exc
+		raise
+
 
 SOURCE_POLICIES: dict[str, dict[str, str]] = {
 	"pmc": {
@@ -71,10 +94,6 @@ SOURCE_POLICIES: dict[str, dict[str, str]] = {
 		"license": "CC BY-NC-SA 4.0",
 	},
 }
-
-
-class AcquisitionError(RuntimeError):
-	"""Raised when a source cannot be acquired within its safety constraints."""
 
 
 def _utc_now() -> str:
@@ -249,7 +268,7 @@ class AcquisitionManager:
 				headers["Range"] = f"bytes={offset}-"
 			request = urllib.request.Request(url, headers=headers)
 			try:
-				with urllib.request.urlopen(request, timeout=60) as response:
+				with _urlopen_without_redirects(request, timeout=60) as response:
 					_allowed_url(response.geturl(), allowed_hosts)
 					status = getattr(response, "status", None)
 					if offset and status == 206:
@@ -389,7 +408,7 @@ def _read_url(url: str, *, allowed_hosts: set[str], limit: int) -> bytes:
 	for attempt in range(DOWNLOAD_RETRIES):
 		request = urllib.request.Request(url, headers={"User-Agent": DOWNLOAD_USER_AGENT})
 		try:
-			with urllib.request.urlopen(request, timeout=60) as response:
+			with _urlopen_without_redirects(request, timeout=60) as response:
 				_allowed_url(response.geturl(), allowed_hosts)
 				content = response.read(limit + 1)
 			if len(content) > limit:
@@ -1119,6 +1138,7 @@ def acquire_pmc_search(
 			ValueError,
 			urllib.error.URLError,
 			ET.ParseError,
+			DefusedXmlException,
 			json.JSONDecodeError,
 		) as exc:
 			error = {
@@ -1165,6 +1185,7 @@ def acquire_pmc_search(
 			ValueError,
 			urllib.error.URLError,
 			ET.ParseError,
+			DefusedXmlException,
 			json.JSONDecodeError,
 		) as exc:
 			raw_path = manager.raw_dir / "pmc" / f"{pmcid}.xml"

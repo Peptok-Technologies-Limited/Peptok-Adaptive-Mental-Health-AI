@@ -6,6 +6,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from ..data.governance.retention import (
+	DataRetentionPolicy,
+	retention_expiry,
+	validate_retention_policy,
+)
 from ..integration import TenantPrincipal, authorize_tenant
 from .models import RecommendationFeedback
 from .storage import RecommendationRepository
@@ -559,13 +564,20 @@ class CopingToolsService:
 
 	def __init__(
 		self, repository: RecommendationRepository, consent_verifier: ConsentVerifier,
-		*, default_retention_days: int = 365,
+		*, default_retention_days: int | None = None,
+		retention_policy: DataRetentionPolicy | None = None,
 	):
-		if not isinstance(default_retention_days, int) or isinstance(default_retention_days, bool) or default_retention_days < 1:
+		if default_retention_days is not None and (
+			not isinstance(default_retention_days, int)
+			or isinstance(default_retention_days, bool)
+			or default_retention_days < 1
+		):
 			raise ValueError("default_retention_days must be positive")
 		self.repository = repository
 		self.consent_verifier = consent_verifier
 		self.default_retention_days = default_retention_days
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 		self._registered_tools = set(_ALLOWED_TOOL_TYPES)
 
 	def register_tool(self, principal: TenantPrincipal, tenant_id: str, tool_type: str) -> None:
@@ -935,8 +947,12 @@ class CopingToolsService:
 			actor_ref=principal.subject, expires_at=self._expiry(),
 		)
 
-	def _expiry(self) -> datetime:
-		return datetime.now(timezone.utc) + timedelta(days=self.default_retention_days)
+	def _expiry(self) -> datetime | None:
+		return retention_expiry(
+			self.retention_policy,
+			"user_generated_content",
+			override_days=self.default_retention_days,
+		)
 
 
 def _bounded_int(value: Any, field: str, minimum: int, maximum: int) -> int:
@@ -963,6 +979,7 @@ class ProfessionalHelpService:
 		safety_authorizer: SafetyEscalationAuthorizer | None = None,
 		handoff_provider: HumanHandoffProvider | None = None,
 		facilitator_eligibility: FacilitatorEligibilityLookup | None = None,
+		*, retention_policy: DataRetentionPolicy | None = None,
 	):
 		self.repository = repository
 		self.consent_verifier = consent_verifier
@@ -971,6 +988,8 @@ class ProfessionalHelpService:
 		self.safety_authorizer = safety_authorizer
 		self.handoff_provider = handoff_provider
 		self.facilitator_eligibility = facilitator_eligibility
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 
 	def add_professional(
 		self, principal: TenantPrincipal, tenant_id: str, record: dict[str, Any],
@@ -1408,7 +1427,8 @@ class ProfessionalHelpService:
 		_consent(self.consent_verifier, tenant_id, subject_ref, consent_ref, purpose)
 		return self.repository.create(
 			tenant_id, record_type, record_id, subject_ref, data,
-			actor_ref=principal.subject, expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+			actor_ref=principal.subject,
+			expires_at=retention_expiry(self.retention_policy, "professional_support_records"),
 		)
 
 
@@ -1417,11 +1437,14 @@ class SupportGroupsService:
 		self, repository: RecommendationRepository, consent_verifier: ConsentVerifier,
 		facilitator_eligibility: FacilitatorEligibilityLookup | None = None,
 		community_safety: CommunitySafetyLookup | None = None,
+		*, retention_policy: DataRetentionPolicy | None = None,
 	):
 		self.repository = repository
 		self.consent_verifier = consent_verifier
 		self.facilitator_eligibility = facilitator_eligibility
 		self.community_safety = community_safety
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 
 	def create_group(
 		self, principal: TenantPrincipal, tenant_id: str, record: dict[str, Any],
@@ -1615,7 +1638,8 @@ class SupportGroupsService:
 		}
 		return self.repository.create(
 			tenant_id, "group_membership", membership_id, subject_ref, record,
-			actor_ref=principal.subject, expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+			actor_ref=principal.subject,
+			expires_at=retention_expiry(self.retention_policy, "support_group_memberships"),
 		)
 
 	def transition_membership(
@@ -1682,16 +1706,19 @@ class SupportGroupsService:
 				"category": category, "event_ref": event_ref, "status": "received",
 				"escalation_ref": None, "created_at": _now(),
 			}, actor_ref=principal.subject,
-			expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+			expires_at=retention_expiry(self.retention_policy, "safeguarding_reports"),
 		)
 
 
 class RecommendationFeedbackService:
 	def __init__(
 		self, repository: RecommendationRepository, consent_verifier: ConsentVerifier,
+		*, retention_policy: DataRetentionPolicy | None = None,
 	):
 		self.repository = repository
 		self.consent_verifier = consent_verifier
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 
 	def submit(
 		self, principal: TenantPrincipal, tenant_id: str, consent_ref: str,
@@ -1709,7 +1736,7 @@ class RecommendationFeedbackService:
 		return self.repository.create(
 			tenant_id, "recommendation_feedback", feedback.feedback_id,
 			feedback.user_reference, feedback.to_dict(), actor_ref=principal.subject,
-			expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+			expires_at=retention_expiry(self.retention_policy, "recommendation_feedback"),
 		)
 
 
@@ -1724,15 +1751,44 @@ class RecommendationAuditService:
 		return self.repository.audit_events(tenant_id, limit=limit)
 
 
+class SubjectDeletionOutcome(Protocol):
+	request_id: str
+	status: str
+	complete: bool
+	deleted_records: int
+
+
+class SubjectDeletionCoordinator(Protocol):
+	def erase_subject(
+		self, tenant_id: str, subject_ref: str, *, actor_ref: str,
+	) -> SubjectDeletionOutcome: ...
+
+
 class RecommendationPrivacyService:
-	def __init__(self, repository: RecommendationRepository):
+	def __init__(
+		self, repository: RecommendationRepository,
+		deletion_coordinator: SubjectDeletionCoordinator | None = None,
+	):
+		if getattr(repository, "requires_coordinated_deletion", False) and deletion_coordinator is None:
+			raise RuntimeError("A durable subject-deletion coordinator is required for PostgreSQL storage")
 		self.repository = repository
+		self.deletion_coordinator = deletion_coordinator
 
 	def erase_subject(
 		self, principal: TenantPrincipal, tenant_id: str, subject_ref: str,
-	) -> dict[str, int]:
+	) -> dict[str, Any]:
 		_authorize(principal, tenant_id, PRIVACY_ERASE_SCOPE)
+		subject_ref = _record_id(subject_ref, "subject_ref")
+		if self.deletion_coordinator is not None:
+			outcome = self.deletion_coordinator.erase_subject(
+				tenant_id, subject_ref, actor_ref=principal.subject,
+			)
+			return {
+				"deleted_records": outcome.deleted_records,
+				"deletion_request_id": outcome.request_id,
+				"status": "complete" if outcome.complete else outcome.status,
+			}
 		count = self.repository.delete_subject(
-			tenant_id, _record_id(subject_ref, "subject_ref"), actor_ref=principal.subject,
+			tenant_id, subject_ref, actor_ref=principal.subject,
 		)
 		return {"deleted_records": count}
