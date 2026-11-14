@@ -6,14 +6,18 @@ from pathlib import Path
 
 import pytest
 from jsonschema import validate
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
-from pamha_core.data import DatasetRegistry
 from pamha_core.evaluation.mental_health import (
 	DOMAINS,
 	create_review_template,
 	evaluate_expert_reviews,
 )
-from privacy_fixtures import register_synthetic_privacy_activity
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 
 def _approved_evaluation_registry(tmp_path):

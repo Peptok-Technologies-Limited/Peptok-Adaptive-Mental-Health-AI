@@ -64,7 +64,14 @@ Checkpoint storage is also nontrivial: a full training checkpoint can be on the 
 
 ### CPU or smaller GPU
 
-- Run existing tests, data preparation, tokenizer comparisons, initialization reproducibility, causal masking, and save/resume on synthetic fixtures only.
+- Run existing tests, data preparation, tokenizer implementation/artifact
+  checks, initialization reproducibility, causal masking, and save/resume on
+  synthetic fixtures only. Synthetic text may exercise tokenizer software,
+  but a tokenizer fitted on it is disposable engineering output—not PAMHA's
+  tokenizer or a production-selection candidate.
+- Fit and compare tokenizer candidates for PAMHA only on an approved corpus
+  with current `tokenizer_fitting` decisions; synthetic tokenizer results do
+  not satisfy that data gate.
 - Profile tokenizer, preprocessing, evaluation, and inference independently.
 - Do not use a sub-500M training model as a pretraining candidate. A short 500M+ qualification run is permitted only after data approval and the target model fits safely; use synthetic tests for mechanics before that gate.
 - Measure tokens/sec, peak RAM/VRAM, checkpoint duration/size, and end-to-end utilization at several context/batch settings.

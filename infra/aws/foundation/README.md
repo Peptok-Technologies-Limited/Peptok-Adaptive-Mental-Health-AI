@@ -9,6 +9,9 @@ PAMHA application. It contains:
 - Security groups with no inbound application access, endpoint-only HTTPS
   egress, and a reserved PostgreSQL path from the application group to the
   isolated data group.
+- An encrypted, private, multi-AZ RDS PostgreSQL instance with a dedicated
+  KMS key, forced TLS, RDS-managed bootstrap secret, deletion protection, and
+  required (not defaulted) backup and database-log retention approvals.
 - An encrypted, versioned, public-access-blocked model-artifact bucket, a
   separate encrypted CloudTrail bucket, and a dedicated S3 server-access-log
   sink.
@@ -29,13 +32,21 @@ administration remain separate controlled operations.
 
 The current inference service reads its model registry and checkpoint files
 from `PAMHA_REGISTRY_ROOT` on local storage. It does not read the artifact S3
-bucket and has no managed database adapter. The PostgreSQL security group is
-reserved policy only: this module does not provision RDS or grant access to it.
-Do not deploy the application on Fargate or place its SQLite registry on EFS
-until storage is refactored and tested for the selected durable backend. The
-bucket is not automatically populated, and the task roles intentionally have
-no artifact read permission. Add the minimum permission and deployment
-integration only with a reviewed code change.
+bucket and has no managed model-registry adapter. The RDS instance is now
+defined in this module, but no application service or task role is granted
+database access. The master secret is for restricted bootstrap only and must
+never be used by application traffic. The Python recommendation and score
+adapters require per-tenant PostgreSQL login roles, RLS migrations, and a
+tenant-scoped credential provider; this module does not provision those roles
+or connect an application. Do not process real-user data until the application
+integration, database role provisioning, migrations, backup/restore, and
+deletion flows have been independently tested.
+
+The database resource intentionally has no default backup/log retention values.
+Terraform planning/apply is blocked until operators supply the selected values
+and set their explicit approval flags. `prevent_destroy`, RDS deletion
+protection, and mandatory final snapshots protect against accidental removal;
+no apply has been performed by this change.
 
 The VPC has no public subnets, load balancer, inbound firewall rule, or NAT.
 This intentionally prevents an accidental public service. A separately
@@ -49,19 +60,25 @@ are approved; the Checkov exceptions are documented next to those buckets.
 
 ## Inputs and deployment
 
-1. Complete residency, threat-model, account-boundary, AZ, CIDR-overlap, and
-   retention reviews before choosing `aws_region`, `availability_zones`,
-   `vpc_cidr`, and the environment `name`.
+1. Complete residency, threat-model, account-boundary, AZ, CIDR-overlap,
+   capacity/cost, RPO/RTO, and retention reviews before choosing `aws_region`,
+   `availability_zones`, `vpc_cidr`, environment `name`, engine version, and
+   instance/storage sizes.
 2. Create the ECR repository and Secrets Manager secret using a separate
    restricted bootstrap process; set their exact ARNs in a local
    `terraform.tfvars` (never commit it).
-3. Configure remote Terraform state in a separate versioned, encrypted,
+3. Record explicit approval for both database backup and PostgreSQL log
+   retention; set the corresponding values and approval flags only after the
+   controller and operational owners sign off. Do not copy the proposed
+   30-day backup window without approval.
+4. Configure remote Terraform state in a separate versioned, encrypted,
    access-controlled backend with locking. This module deliberately does not
    manage its own state backend.
-4. Use short-lived AWS identity federation, review `terraform plan`, and apply
-   only from a protected environment with an authorized approver. Do not use
-   long-lived access keys or run `terraform apply` from an untrusted pull
-   request.
+5. Use short-lived AWS identity federation, review `terraform plan`, and apply
+   only from a protected environment with an authorized approver. Verify the
+   account, region, planned monthly cost, KMS policies, RDS subnet/security
+   group, and retention settings before apply. Do not use long-lived access keys
+   or run `terraform apply` from an untrusted pull request.
 
 Example validation:
 

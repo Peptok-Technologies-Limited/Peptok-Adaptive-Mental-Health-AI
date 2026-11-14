@@ -5,7 +5,7 @@ import json
 from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .integration import AssessmentRequest, AssessmentResponse, WellnessOutput
 from .insights.contracts import (
@@ -39,6 +39,15 @@ class PAMHAClientError(RuntimeError):
 	def __init__(self, status_code: int):
 		self.status_code = status_code
 		super().__init__(f"PAMHA API request failed with HTTP {status_code}")
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+	def redirect_request(self, req, fp, code, msg, headers, newurl):
+		return None
+
+
+def _urlopen_without_redirects(request: Request, *, timeout: float):
+	return build_opener(_NoRedirectHandler()).open(request, timeout=timeout)
 
 
 class PAMHAClient:
@@ -154,7 +163,7 @@ class PAMHAClient:
 			method="POST",
 		)
 		try:
-			with urlopen(http_request, timeout=self.timeout) as response:
+			with _urlopen_without_redirects(http_request, timeout=self.timeout) as response:
 				return json.loads(response.read())
 		except HTTPError as exc:
 			raise PAMHAClientError(exc.code) from None

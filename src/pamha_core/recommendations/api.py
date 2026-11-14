@@ -641,9 +641,13 @@ def _dispatch(
 	if parts[0] == "privacy" and len(parts) == 1 and method == "POST":
 		if privacy is None:
 			raise RuntimeError("Recommendation privacy service is not configured")
-		return privacy.erase_subject(
-			principal, tenant, _required(body, "subject_ref"),
-		), HTTPStatus.OK
+		result = privacy.erase_subject(principal, tenant, _required(body, "subject_ref"))
+		status = (
+			HTTPStatus.ACCEPTED
+			if result.get("status") in {"pending", "running", "retry_required"}
+			else HTTPStatus.OK
+		)
+		return result, status
 
 	raise ValueError("Unsupported recommendation API operation")
 

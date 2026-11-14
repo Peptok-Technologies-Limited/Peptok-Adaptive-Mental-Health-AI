@@ -41,7 +41,7 @@ variable "ecr_repository_arn" {
 }
 
 variable "tenant_credentials_secret_arn" {
-  description = "Existing Secrets Manager ARN containing the tenant credential JSON array. The secret value is never managed by this Terraform."
+  description = "Existing Secrets Manager ARN referenced by the future workload execution role. The secret value is never managed by this Terraform."
   type        = string
 }
 
@@ -82,6 +82,100 @@ variable "flow_log_retention_days" {
     condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.flow_log_retention_days)
     error_message = "flow_log_retention_days must be a supported CloudWatch Logs retention period."
   }
+}
+
+variable "database_engine_version" {
+  description = "Explicitly selected supported PostgreSQL major/minor version."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+$", var.database_engine_version))
+    error_message = "database_engine_version must be an explicit major.minor value."
+  }
+}
+
+variable "database_instance_class" {
+  description = "RDS instance class selected after capacity and cost review."
+  type        = string
+
+  validation {
+    condition     = can(regex("^db\\.[a-z0-9-]+\\.[a-z0-9]+$", var.database_instance_class))
+    error_message = "database_instance_class must be an RDS db.* instance class."
+  }
+}
+
+variable "database_name" {
+  description = "Initial PostgreSQL database name."
+  type        = string
+  default     = "pamha"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9_]{0,62}$", var.database_name))
+    error_message = "database_name must be a PostgreSQL identifier beginning with a lowercase letter."
+  }
+}
+
+variable "database_master_username" {
+  description = "Restricted bootstrap administrator; application services must use tenant-specific roles."
+  type        = string
+  default     = "pamha_admin"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9_]{0,62}$", var.database_master_username)) && var.database_master_username != "postgres"
+    error_message = "database_master_username must be a non-reserved PostgreSQL identifier."
+  }
+}
+
+variable "database_allocated_storage_gib" {
+  description = "Initial encrypted gp3 storage capacity; select from measured capacity planning."
+  type        = number
+
+  validation {
+    condition     = var.database_allocated_storage_gib >= 20 && var.database_allocated_storage_gib <= 65536 && floor(var.database_allocated_storage_gib) == var.database_allocated_storage_gib
+    error_message = "database_allocated_storage_gib must be a whole number between 20 and 65536."
+  }
+}
+
+variable "database_max_allocated_storage_gib" {
+  description = "Maximum autoscaled gp3 storage capacity selected from capacity planning."
+  type        = number
+
+  validation {
+    condition     = var.database_max_allocated_storage_gib >= var.database_allocated_storage_gib && var.database_max_allocated_storage_gib <= 65536 && floor(var.database_max_allocated_storage_gib) == var.database_max_allocated_storage_gib
+    error_message = "database_max_allocated_storage_gib must be a whole number at least the initial storage and at most 65536."
+  }
+}
+
+variable "database_backup_retention_days" {
+  description = "Approved RDS backup retention period. No value is selected by default."
+  type        = number
+
+  validation {
+    condition     = var.database_backup_retention_days >= 1 && var.database_backup_retention_days <= 35 && floor(var.database_backup_retention_days) == var.database_backup_retention_days
+    error_message = "database_backup_retention_days must be a whole number between 1 and 35 after approval."
+  }
+}
+
+variable "database_backup_retention_approved" {
+  description = "Explicit approval gate for the selected RDS backup retention period."
+  type        = bool
+  default     = false
+}
+
+variable "database_log_retention_days" {
+  description = "Approved CloudWatch retention for PostgreSQL logs. No value is selected by default."
+  type        = number
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.database_log_retention_days)
+    error_message = "database_log_retention_days must be a supported, approved CloudWatch Logs retention period."
+  }
+}
+
+variable "database_log_retention_approved" {
+  description = "Explicit approval gate for the selected PostgreSQL log retention period."
+  type        = bool
+  default     = false
 }
 
 variable "tags" {

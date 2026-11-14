@@ -4,10 +4,15 @@ import hashlib
 import hmac
 import json
 import os
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
 
+from ..auth.cognito import (
+	CognitoAuthenticator,
+	TokenRevocationChecker,
+	load_shared_token_revocation_checker,
+)
 from .api import create_inference_wsgi_app
 from .engine import GenerationEngine
 from .loader import ModelLoader
@@ -17,18 +22,34 @@ from .registry import ModelRegistry
 from .security import Principal, RequestGuard, TenantManager
 
 
-def create_app() -> Callable[..., list[bytes]]:
+def create_app(
+	*, revocation_checker: TokenRevocationChecker | None = None,
+) -> Callable[..., list[bytes]]:
 	"""Build a single-process WSGI service from mounted local configuration and assets."""
 	registry_root = Path(os.environ["PAMHA_REGISTRY_ROOT"])
-	credentials_file = Path(os.environ["PAMHA_TENANT_CREDENTIALS_FILE"])
 	environment = os.environ.get("PAMHA_ENVIRONMENT")
 	if environment not in {"development", "testing", "staging", "production"}:
 		raise RuntimeError("PAMHA_ENVIRONMENT must explicitly identify the deployment environment")
+	auth_mode = os.environ.get("PAMHA_AUTH_MODE", "static")
+	if auth_mode == "static":
+		if environment not in {"development", "testing"}:
+			raise RuntimeError(
+				"Static API-key authentication is only available in development or testing")
+		credentials_file = Path(os.environ["PAMHA_TENANT_CREDENTIALS_FILE"])
+		tenant_manager, authenticate = _load_tenants(credentials_file, environment=environment)
+	elif auth_mode == "cognito":
+		if environment == "production" and revocation_checker is None:
+			revocation_checker = load_shared_token_revocation_checker()
+		authenticator = CognitoAuthenticator.from_environment(
+			revocation_checker=revocation_checker)
+		policy_file = Path(os.environ["PAMHA_TENANT_POLICY_FILE"])
+		tenant_manager, authenticate = _load_cognito_tenant_policies(policy_file, authenticator)
+	else:
+		raise RuntimeError("PAMHA_AUTH_MODE must be 'static' or 'cognito'")
 	device = os.environ.get("PAMHA_DEVICE", "cpu")
 	precision = os.environ.get("PAMHA_PRECISION", "fp32")
 	configure_structured_logging()
 
-	tenant_manager, credentials = _load_tenants(credentials_file, environment=environment)
 	registry = ModelRegistry(registry_root)
 	manager = ModelManager(registry, ModelLoader(registry))
 	active_models = {
@@ -57,11 +78,82 @@ def create_app() -> Callable[..., list[bytes]]:
 	return create_inference_wsgi_app(
 		engine,
 		manager,
-		credentials,
+		authenticate,
 		RequestGuard(tenant_manager),
 		health=health,
 		metrics=MetricsRegistry(),
 	)
+
+
+def _load_cognito_tenant_policies(
+	path: Path, authenticator: CognitoAuthenticator,
+) -> tuple[TenantManager, Callable[[str], Principal]]:
+	try:
+		payload = json.loads(path.read_text(encoding="utf-8"))
+	except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+		raise RuntimeError("Could not load Cognito tenant authorization policies") from exc
+	if not isinstance(payload, dict) or set(payload) != {"version", "tenants"}:
+		raise ValueError("Tenant authorization policies must contain version and tenants")
+	if payload["version"] != "v1" or not isinstance(payload["tenants"], list) or not payload["tenants"]:
+		raise ValueError("Tenant authorization policies must use v1 and contain tenants")
+
+	manager = TenantManager()
+	for item in payload["tenants"]:
+		if not isinstance(item, dict) or set(item) != {
+			"tenant_id", "name", "model_access", "role_permissions",
+		}:
+			raise ValueError("Each tenant policy must contain tenant_id, name, model_access, and role_permissions")
+		tenant_id = item["tenant_id"]
+		name = item["name"]
+		model_access = item["model_access"]
+		role_permissions = item["role_permissions"]
+		if (
+			not isinstance(tenant_id, str) or not tenant_id.strip()
+			or not isinstance(name, str) or not name.strip()
+			or not isinstance(model_access, list)
+			or any(not isinstance(value, str) or not value.strip() for value in model_access)
+			or not isinstance(role_permissions, dict) or not role_permissions
+			or any(
+				not isinstance(role, str) or not role.strip()
+				or not isinstance(grants, list)
+				or any(not isinstance(grant, str) or not grant.strip() for grant in grants)
+				for role, grants in role_permissions.items()
+			)
+		):
+			raise ValueError("Tenant authorization policy contains invalid values")
+		permissions = set().union(*(set(grants) for grants in role_permissions.values()))
+		if not permissions:
+			raise ValueError("Tenant roles must grant at least one API permission")
+		manager.register_tenant(
+			tenant_id,
+			name=name,
+			permissions=permissions,
+			model_access=model_access,
+			role_permissions=role_permissions,
+		)
+
+	def authenticate(access_token: str) -> Principal:
+		identity = authenticator.authenticate(access_token)
+		tenant = manager.tenants.get(identity.tenant_id)
+		if tenant is None or tenant.status != "active":
+			raise PermissionError("Token tenant is not active")
+		roles = identity.roles.intersection(tenant.role_permissions)
+		if not roles:
+			raise PermissionError("Token contains no tenant-authorized role")
+		role_permissions = set().union(*(
+			tenant.role_permissions[role] for role in roles
+		))
+		effective_permissions = identity.scopes.intersection(role_permissions)
+		return Principal(
+			tenant_id=identity.tenant_id,
+			subject=identity.subject,
+			roles=tuple(sorted(roles)),
+			permissions=tuple(sorted(effective_permissions)),
+			scopes=tuple(sorted(effective_permissions)),
+			mfa_verified=identity.mfa_verified,
+		)
+
+	return manager, authenticate
 
 
 def _load_tenants(

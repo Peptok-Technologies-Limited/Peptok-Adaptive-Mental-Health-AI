@@ -164,7 +164,7 @@ def test_client_decodes_score_and_insight_reports(monkeypatch):
 		calls.append((request.full_url, json.loads(request.data)))
 		return FakeResponse(score_payload if "scores" in request.full_url else insight_payload)
 
-	monkeypatch.setattr("pamha_core.client.urlopen", fake_urlopen)
+	monkeypatch.setattr("pamha_core.client._urlopen_without_redirects", fake_urlopen)
 	client = PAMHAClient("https://api.example.test", lambda: "short-lived-token")
 	score = client.calculate_score(WellbeingScoreRequest(
 		"synthetic-subject", "synthetic-consent", datetime(2026, 11, 8, 12, tzinfo=timezone.utc), 7, ()))

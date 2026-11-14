@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pytest
 from jsonschema import validate
-from privacy_fixtures import register_synthetic_privacy_activity
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
 import pamha_core.training.trainer as trainer_module
 from pamha_core.configs import ModelConfig, TrainingConfig
 from pamha_core.data import (
-	DatasetRegistry,
 	load_prepared_split,
 	prepare_corpus,
 	verify_prepared_dataset,
@@ -21,6 +23,8 @@ from pamha_core.tokenizer import load_tokenizer, train_tokenizer_experiments
 from pamha_core.tokenizer.training import validate_tokenizer_for_dataset
 from pamha_core.training import train
 from pamha_core.training.checkpoint import load_checkpoint_payload
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 
 def _review_details():
@@ -190,6 +194,57 @@ def test_preparation_preserves_mixed_source_licences_separately(tmp_path, monkey
 	}
 
 
+def test_preparation_does_not_promote_pending_documents(tmp_path, monkeypatch):
+	_set_test_key(monkeypatch)
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="pending-document-test")
+	source_id = _register_source(registry)
+	approved_texts = [
+		"Synthetic approved document describes reading habits and how libraries organize books.",
+		"Synthetic approved document describes weather observations and how maps show routes.",
+		"Synthetic approved document describes garden plants and how sunlight supports growth.",
+	]
+	_register_approved_documents(
+		registry,
+		source_id,
+		tmp_path / "approved-input",
+		[(text, None) for text in approved_texts],
+		tmp_path / "approved-evidence.txt",
+	)
+	pending_text = (
+		"Synthetic pending marker document has not been reviewed and must never enter a prepared split."
+	)
+	pending_path = tmp_path / "pending-input.txt"
+	pending_path.write_text(pending_text, encoding="utf-8")
+	pending_id = registry.register_document(source_id, pending_path)
+
+	prepared = prepare_corpus(
+		registry.path,
+		tmp_path / "prepared",
+		tenant_id="pending-document-test",
+		dataset_name="synthetic-pending-gate",
+		min_characters=40,
+		vocab_size=64,
+	)
+	manifest = verify_prepared_dataset(prepared)
+	pending_outcome = next(
+		item for item in manifest["documents"] if item["document_id"] == pending_id
+	)
+	records = [
+		json.loads(line)
+		for split_name in ("train", "validation")
+		for line in (prepared / f"{split_name}.jsonl").read_text(encoding="utf-8").splitlines()
+	]
+	records.extend(_load_test_split_records(prepared, manifest))
+
+	assert manifest["counts"]["accepted_text_documents"] == 3
+	assert pending_outcome["status"] == "rejected"
+	assert pending_outcome["reason"] == "approval_status_PENDING_COMPLIANCE_REVIEW"
+	assert all(record["source_document_id"] != pending_id for record in records)
+	assert all(pending_text not in record["text"] for record in records)
+	assert registry.get_document(pending_id)["approval_status"] == "pending"
+	assert registry.get_document(pending_id)["processing_status"] == "rejected"
+
+
 def test_preparation_compares_prior_corpus_and_keeps_registered_groups_together(tmp_path, monkeypatch):
 	_set_test_key(monkeypatch)
 	baseline_registry = DatasetRegistry(tmp_path / "baseline-registry.sqlite", tenant_id="baseline")
@@ -250,15 +305,28 @@ def test_preparation_compares_prior_corpus_and_keeps_registered_groups_together(
 	assert manifest["processing_configuration"]["cross_corpus_comparison"][0]["dataset_identity"] == (
 		verify_prepared_dataset(baseline_dir)["dataset_identity"]
 	)
-	all_records = [
-		json.loads(line)
+	records_by_split = {
+		split_name: [
+			json.loads(line)
+			for line in (candidate_dir / f"{split_name}.jsonl").read_text(encoding="utf-8").splitlines()
+		]
 		for split_name in ("train", "validation")
-		for line in (candidate_dir / f"{split_name}.jsonl").read_text(encoding="utf-8").splitlines()
-	]
-	all_records.extend(_load_test_split_records(candidate_dir, manifest))
+	}
+	records_by_split["test"] = _load_test_split_records(candidate_dir, manifest)
+	all_records = [record for records in records_by_split.values() for record in records]
 	group_records = [record for record in all_records if record["split_group_id"] == "shared-conversation"]
 	assert len(group_records) == 2
 	assert len({record["assigned_split"] for record in group_records}) == 1
+	group_splits = {}
+	for split_name, records in records_by_split.items():
+		for record in records:
+			assert record["assigned_split"] == split_name
+			group_splits.setdefault(record["split_group_id"], set()).add(split_name)
+	assert set(manifest["split_group_assignments"].values()) == {"train", "validation", "test"}
+	assert all(len(split_names) == 1 for split_names in group_splits.values())
+	assert {
+		group_id: next(iter(split_names)) for group_id, split_names in group_splits.items()
+	} == manifest["split_group_assignments"]
 	dispositions = [item.get("reason", "") for item in manifest["documents"]]
 	assert any(reason.startswith("cross_corpus_exact_duplicate_of:") for reason in dispositions)
 	assert any(reason.startswith("cross_corpus_near_duplicate_of:") for reason in dispositions)
@@ -376,7 +444,7 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	)
 
 	manifest = verify_prepared_dataset(output)
-	assert manifest["schema_version"] == 9
+	assert manifest["schema_version"] == 10
 	prepared_schema = json.loads(
 		(Path(__file__).parents[1] / "configs" / "prepared-dataset.schema.json").read_text(encoding="utf-8")
 	)
@@ -576,9 +644,18 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 				tokenizer_dir=wordpiece_dir,
 			)
 	interrupted_checkpoint = load_checkpoint_payload(training_output / "checkpoint.pt")
+	signature_path = training_output / "checkpoint.pt.sig"
+	assert signature_path.is_file()
+	assert json.loads(signature_path.read_text(encoding="utf-8"))["key_id"] == "synthetic-tests-v1"
 	assert interrupted_checkpoint["step"] == 1
 	assert interrupted_checkpoint["scheduler"]["completed_steps"] == 1
 	assert interrupted_checkpoint["training_state"]["tokens_processed"] == 16
+	(training_output / "checkpoint.pt").unlink()
+	(training_output / "checkpoint.pt.sha256").unlink()
+	signature_path.unlink()
+	assert (
+		training_output / "periodic" / "checkpoint-step-00000001.pt"
+	).is_file()
 	train(
 		output,
 		training_output,
@@ -614,6 +691,11 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert training_manifest["last_checkpoint"]["checkpoint_duration_seconds"] >= 0
 	assert "process_peak_rss_bytes" in training_manifest["last_checkpoint"]
 	assert any(event["event"] == "resumed" for event in training_manifest["recovery_history"])
+	resume_attempt = next(
+		event for event in training_manifest["recovery_history"]
+		if event["event"] == "resumed"
+	)
+	assert resume_attempt["recovered_checkpoint_from"] == "periodic/checkpoint-step-00000001.pt"
 	assert any(
 		event["event"] == "checkpoint_saved" and event["step"] == 2
 		for event in training_manifest["recovery_history"]

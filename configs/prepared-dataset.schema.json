@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:pamha:schemas:prepared-dataset:v9",
+  "$id": "urn:pamha:schemas:prepared-dataset:v10",
   "title": "PAMHA-Core Prepared Dataset Manifest",
   "type": "object",
   "required": [
@@ -28,7 +28,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 9
+      "const": 10
     },
     "tenant_scope": {
       "type": "string",
@@ -175,6 +175,7 @@
               "synthetic_training_examples",
               "human_reviewed_instruction",
               "evaluation_only",
+              "synthetic_tokenizer_corpus",
               "unclassified"
             ]
           },
@@ -185,8 +186,33 @@
           },
           "source_quality_review_id": {
             "type": "string"
+          },
+          "synthetic_provenance": {
+            "type": "object"
+          },
+          "synthetic_quality_assessment": {
+            "type": "object"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {"dataset_class": {"const": "synthetic_tokenizer_corpus"}},
+              "required": ["dataset_class"]
+            },
+            "then": {
+              "required": ["synthetic_provenance", "synthetic_quality_assessment"]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {"required": ["synthetic_provenance"]},
+                  {"required": ["synthetic_quality_assessment"]}
+                ]
+              }
+            }
+          }
+        ]
       }
     },
     "documents": {
@@ -240,6 +266,7 @@
               "synthetic_training_examples",
               "human_reviewed_instruction",
               "evaluation_only",
+              "synthetic_tokenizer_corpus",
               "unclassified"
             ]
           },
@@ -276,7 +303,8 @@
                 "identity",
                 "decided_at",
                 "rationale",
-                "conditions"
+                "conditions",
+                "document_sha256"
               ],
               "properties": {
                 "authority_role": {
@@ -298,6 +326,7 @@
                 "identity": {"type": "string", "minLength": 1},
                 "decided_at": {"type": "string", "format": "date"},
                 "rationale": {"type": "string", "minLength": 1},
+                "document_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 "conditions": {"type": "array", "items": {"type": "string"}}
               }
             }
@@ -375,6 +404,9 @@
         },
         "purpose": {
           "enum": ["internal_research", "tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning"]
+        },
+        "test_fixture_registry": {
+          "type": "boolean"
         },
         "documents": {
           "type": "object",

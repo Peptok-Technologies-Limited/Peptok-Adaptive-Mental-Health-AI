@@ -4,6 +4,25 @@
 **Scope:** Readiness assessment and planning; no model training was started,
 and no data or model weights were changed.
 
+**Milestone update (2026-11-14):** the synthetic corpus-to-tokenizer-to-training
+pipeline, signed-checkpoint/resume path (including recovery from a missing
+latest checkpoint), and configured model-profile tests pass (22 targeted
+tests). The test interpreter reports PyTorch 2.15.0 CPU-only, eight CPU cores,
+and no CUDA device. The new
+[`configs/training/hardware-qualification-500m.json`](configs/training/hardware-qualification-500m.json)
+is an exact 500,000,000-parameter candidate profile; it has not been run on
+accelerator hardware, so memory fit and throughput remain unmeasured. Synthetic
+test optimization is not a real-corpus foundation-model pretraining run; no
+such pretraining has begun. Signing material is still supplied by the
+deployment's external secret store; no production key or provider integration
+has been configured.
+
+**Synthetic data-pipeline validation (2026-11-14):** 28 focused tests pass for
+fixture-only ingestion, quarantine, exact/near-duplicate filtering, split-group
+isolation across train/validation/test, manifest signing and verification, and
+pending-document exclusion from a successfully prepared dataset. No quarantined
+local dataset candidates were used.
+
 **Configuration implementation update (2026-11-09):** after this assessment,
 `configs/default.json` and `ModelConfig()` were set to exactly 500,000,000
 trainable parameters; `configs/model-small.json` was set to 601,436,160.

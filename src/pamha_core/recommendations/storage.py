@@ -34,12 +34,15 @@ class RecommendationRepository(Protocol):
 		actor_ref: str, owner_ref: str | None = None,
 	) -> bool: ...
 	def audit_events(self, tenant_id: str, *, limit: int = 100) -> tuple[dict[str, Any], ...]: ...
-	def purge_expired(self, now: datetime | None = None) -> int: ...
+	def purge_expired(
+		self, now: datetime | None = None, *, tenant_id: str | None = None,
+	) -> int: ...
 	def join_support_group(
 		self, tenant_id: str, membership_id: str, subject_ref: str,
 		expected_version: int, actor_ref: str,
 	) -> dict[str, Any]: ...
 	def delete_subject(self, tenant_id: str, subject_ref: str, *, actor_ref: str) -> int: ...
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool: ...
 
 
 class SQLiteRecommendationRepository:
@@ -281,13 +284,19 @@ class SQLiteRecommendationRepository:
 				ORDER BY event_id DESC LIMIT ?""", (tenant_id, limit)).fetchall()
 		return tuple(dict(row) for row in rows)
 
-	def purge_expired(self, now: datetime | None = None) -> int:
+	def purge_expired(
+		self, now: datetime | None = None, *, tenant_id: str | None = None,
+	) -> int:
 		timestamp = self._timestamp(now)
 		with self._connect() as connection:
 			connection.execute("BEGIN IMMEDIATE")
-			rows = connection.execute("""SELECT tenant_id, record_type, record_id
-				FROM recommendation_records WHERE expires_at IS NOT NULL AND expires_at <= ?""",
-				(timestamp,)).fetchall()
+			query = """SELECT tenant_id, record_type, record_id
+				FROM recommendation_records WHERE expires_at IS NOT NULL AND expires_at <= ?"""
+			values: list[Any] = [timestamp]
+			if tenant_id is not None:
+				query += " AND tenant_id = ?"
+				values.append(tenant_id)
+			rows = connection.execute(query, values).fetchall()
 			for row in rows:
 				connection.execute("""DELETE FROM recommendation_record_history
 					WHERE tenant_id = ? AND record_type = ? AND record_id = ?""",
@@ -296,8 +305,12 @@ class SQLiteRecommendationRepository:
 					connection, row["tenant_id"], "system:retention", "expired",
 					row["record_type"], row["record_id"], timestamp,
 				)
-			connection.execute("DELETE FROM recommendation_records WHERE expires_at IS NOT NULL AND expires_at <= ?",
-				(timestamp,))
+			delete_query = "DELETE FROM recommendation_records WHERE expires_at IS NOT NULL AND expires_at <= ?"
+			delete_values: list[Any] = [timestamp]
+			if tenant_id is not None:
+				delete_query += " AND tenant_id = ?"
+				delete_values.append(tenant_id)
+			connection.execute(delete_query, delete_values)
 		return len(rows)
 
 	def join_support_group(
@@ -377,3 +390,16 @@ class SQLiteRecommendationRepository:
 				(tenant_id, subject_ref),
 			)
 		return len(rows)
+
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool:
+		with self._connect() as connection:
+			row = connection.execute("""
+				SELECT EXISTS (
+					SELECT 1 FROM recommendation_records
+					WHERE tenant_id = ? AND owner_ref = ?
+					UNION ALL
+					SELECT 1 FROM recommendation_record_history
+					WHERE tenant_id = ? AND owner_ref = ?
+				)
+			""", (tenant_id, subject_ref, tenant_id, subject_ref)).fetchone()
+		return bool(row[0])

@@ -13,10 +13,12 @@ exercised separately by:
    and development authorization, and the final executive decision.
 
 Copilot and other software may assist with implementation or assessment
-materials, but have no approval or rejection authority. Registry identities
-are recorded as supplied; the CLI does not authenticate officers. Restrict
-registry access to authorized operators and retain the original decision
-records.
+materials, but have no approval or rejection authority. The authority CLI
+requires a Cognito access token and derives identity from its verified issuer
+and subject claims; it checks the tenant, mapped authority role, and recent
+MFA before recording a decision. Each of the three roles must use a distinct
+authenticated subject. Restrict registry access to authorized operators and
+retain the original decision records.
 
 These are internal decisions only. They do not create licences, grant
 third-party rights, satisfy contract terms, override applicable law, or amount
@@ -40,11 +42,13 @@ Internal research is limited to human review and analysis and does not
 authorize model or tokenizer training; its decisions must be conditional and
 state the human-only scope explicitly.
 
-Each decision records the officer role, identity, date, decision, rationale,
-conditions, optional evidence references, and optional expiry. A conditional
-approval must identify its conditions. Evidence references are helpful but
-not mandatory, and the workflow does not require an uploaded licence document,
-external legal opinion, or fabricated clearance.
+Each decision records the officer role, verified issuer/subject identity, date,
+decision, rationale, conditions, optional evidence references, document IDs
+and the registered SHA-256 for each document, current licence/source-quality
+review IDs, dataset class, and optional expiry. A conditional approval must
+identify its conditions. Evidence references are helpful but not mandatory,
+and the workflow does not require an uploaded licence document, external legal
+opinion, or fabricated clearance.
 
 ## Dataset roles and quality review
 
@@ -57,6 +61,7 @@ purposes:
 | `general_language_pretraining` | `tokenizer_fitting`, `foundation_model_pretraining` |
 | `psychology_academic_research`, `mental_health_education`, `clinical_guidance_reference` | `tokenizer_fitting`, `foundation_model_pretraining`, with approved health-content review |
 | `governed_conversational_data`, `synthetic_training_examples`, `human_reviewed_instruction` | `supervised_finetuning` only |
+| `synthetic_tokenizer_corpus` | `tokenizer_fitting` only, with the provenance and quality gates in the [synthetic tokenizer corpus policy](synthetic-tokenizer-corpus.md) |
 | `evaluation_only` | `model_evaluation` only; no training purpose |
 | `unclassified` | No model-training or evaluation purpose |
 
@@ -139,7 +144,8 @@ fields may be `null`. Preserve what is known and make outstanding questions
 visible to the officer rather than inventing answers.
 
 Create `document-ids.json` containing only the exact registered document IDs.
-Record each officer's decision separately:
+Record each officer's decision separately, using a distinct short-lived access
+token issued to that authority:
 
 ```powershell
 python prepare_corpus.py record-authority-decision `
@@ -148,17 +154,21 @@ python prepare_corpus.py record-authority-decision `
   --purpose tokenizer_fitting `
   --authority-role "Data Compliance Officer" `
   --decision APPROVED_WITH_CONDITIONS `
-  --identity "Officer identity" --decided-at 2026-11-11 `
+  --identity-token-file data/private/compliance-officer.access-token `
+  --decided-at YYYY-MM-DD `
   --rationale "Assessment and remaining considerations." `
   --conditions-json data/private/conditions.json
 ```
 
 Use the corresponding role values `Approved Mental Health Professional` and
-`Chief Executive Officer` for their separate records. `conditions.json` is a
+`Chief Executive Officer` and each officer's own token file for their separate
+records. The token must be a signed Cognito access token with the configured
+tenant and role claims, valid lifetime, and recent MFA. `conditions.json` is a
 JSON array of clear conditions; omit it for unconditional decisions. Optional
 evidence references can be passed as a JSON string array using
 `--evidence-references-json`. A SHA-256 checksum or external legal opinion is
-not a mandatory prerequisite for recording an internal decision.
+not a mandatory prerequisite for recording an internal decision. Keep token
+files in access-controlled temporary storage and remove them after use.
 
 Inspect the latest status and full append-only history with:
 
@@ -187,7 +197,7 @@ assessment.
 
 ## Training release integrity and access
 
-Prepared dataset manifests use schema v9 and require an HMAC-SHA256 signature.
+Prepared dataset manifests use schema v10 and require an HMAC-SHA256 signature.
 Set `PAMHA_DATASET_MANIFEST_KEY` to a URL-safe base64 key of at least 32 bytes
 and `PAMHA_DATASET_MANIFEST_KEY_ID` to its non-empty identifier from an
 external secret manager for both preparation and every later verification.
@@ -198,10 +208,20 @@ before consuming the train/validation records. The training run manifest binds
 the dataset version, manifest digest, signature, approval snapshot, config,
 tokenizer, code revision, software, hardware, and seed.
 
-The local CLI cannot authenticate reviewer identities or set a universal
-filesystem ACL. Enforce least-privilege access on the registry, raw corpus,
-prepared releases, and signing key in the deployment/storage layer, and record
-that access-control review in each document's governance assessment. A hash or
-signature does not substitute for backups, immutable storage, or protecting
-the signing key. Older unsigned prepared releases must be regenerated before
-training.
+The CLI authenticates authority decisions but does not manage Cognito account
+lifecycle or set a universal filesystem ACL. Enforce least-privilege access on
+the registry, raw corpus, prepared releases, and signing key in the
+deployment/storage layer, and record that access-control review in each
+document's governance assessment. A hash or signature does not substitute for
+backups, immutable storage, or protecting the signing key. Older unsigned
+prepared releases must be regenerated before training. Decisions made before
+document hashes were added to the authority ledger are treated as stale and
+must be re-recorded for the exact registered document content.
+
+The registry API appends authority decisions and does not provide an update
+command. SQLite is not a tamper-evident audit store: an operator with direct
+write access to the database can alter or remove records. Production operators
+must restrict database access and send appropriately minimized decision and
+authentication events to access-separated, tamper-evident audit storage. That
+external audit service and its retention/alerting policy are deployment
+responsibilities, not supplied by this repository.

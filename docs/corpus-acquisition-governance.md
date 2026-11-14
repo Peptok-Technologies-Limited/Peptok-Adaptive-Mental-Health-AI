@@ -21,6 +21,14 @@
 - Other leads below remain research candidates; a public URL does not establish
   licence coverage or training eligibility.
 
+For the explicit pre-processing scope, required reviewer decisions, and
+evidence checklist before any real corpus content is processed, see the
+[real-corpus processing governance package](data-governance/real-corpus-processing-package.md).
+Synthetic corpora require the separate
+[synthetic tokenizer corpus policy](data-governance/synthetic-tokenizer-corpus.md);
+that policy establishes tokenizer-fitting eligibility only and does not itself
+approve a generator, dataset, or tokenizer run.
+
 ## Phase 1 scope decision
 
 The project owner confirmed the following initial training scope on

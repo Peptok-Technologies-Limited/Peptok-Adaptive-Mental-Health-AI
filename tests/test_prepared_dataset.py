@@ -6,9 +6,12 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from jsonschema import validate
-from privacy_fixtures import register_synthetic_privacy_activity
+from privacy_fixtures import (
+	SyntheticDatasetRegistry,
+	register_synthetic_privacy_activity,
+)
 
-from pamha_core.data import DatasetRegistry, load_prepared_split
+from pamha_core.data import load_prepared_split
 from pamha_core.data.cleaning import document_digest
 from pamha_core.data.preparation import (
 	_load_test_split_records,
@@ -16,6 +19,8 @@ from pamha_core.data.preparation import (
 	verify_prepared_approvals,
 	verify_prepared_dataset,
 )
+
+DatasetRegistry = SyntheticDatasetRegistry
 
 LEGAL_CHECKS = {
 	"copyright_and_ownership": True,
@@ -269,7 +274,7 @@ def create_fixture_dataset(root, approval_status="APPROVED_FOR_TRAINING"):
 	file_hashes["tokenizer/tokenizer.json"] = _sha256(tokenizer_json)
 	file_hashes["tokenizer/tokenizer.model"] = _sha256(b"synthetic model placeholder")
 	manifest = {
-		"schema_version": 9, "tenant_scope": "c" * 32,
+		"schema_version": 10, "tenant_scope": "c" * 32,
 		"dataset_name": "synthetic", "dataset_version": "v1-synthetic",
 		"dataset_identity": "a" * 64, "status": "complete", "training_eligible": True,
 		"source_inventory": [source_record],

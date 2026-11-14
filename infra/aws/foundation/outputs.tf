@@ -23,6 +23,31 @@ output "data_security_group_id" {
   value       = aws_security_group.data.id
 }
 
+output "database_endpoint" {
+  description = "Private RDS PostgreSQL endpoint; application access still requires a tenant-role credential provider."
+  value       = aws_db_instance.database.address
+}
+
+output "database_port" {
+  description = "RDS PostgreSQL TLS port."
+  value       = aws_db_instance.database.port
+}
+
+output "database_resource_id" {
+  description = "RDS resource identifier for narrowly scoped IAM database authentication policies."
+  value       = aws_db_instance.database.resource_id
+}
+
+output "database_master_secret_arn" {
+  description = "RDS-managed bootstrap administrator secret; never use this credential for application traffic."
+  value       = aws_db_instance.database.master_user_secret[0].secret_arn
+}
+
+output "database_kms_key_arn" {
+  description = "Customer-managed KMS key encrypting RDS storage and RDS-managed master credentials."
+  value       = aws_kms_key.database.arn
+}
+
 output "artifact_bucket_name" {
   description = "Private versioned model-artifact bucket; current inference code does not yet read from it."
   value       = aws_s3_bucket.artifacts.id

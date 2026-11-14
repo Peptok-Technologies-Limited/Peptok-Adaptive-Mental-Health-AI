@@ -6,6 +6,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from ...data.governance.retention import (
+	DataRetentionPolicy,
+	retention_expiry,
+	validate_retention_policy,
+)
 from ...integration import TenantPrincipal, authorize_tenant
 from ..models import (
 	EngagementStatus,
@@ -54,10 +59,9 @@ class RecommendationIntelligenceService:
 		policy_provider: RecommendationPolicyProvider,
 		ranking_configuration: RankingConfiguration,
 		feedback_service: RecommendationFeedbackService,
-		context_sources: tuple[Any, ...] = (), *, retention_days: int = 180,
+		context_sources: tuple[Any, ...] = (), *,
+		retention_policy: DataRetentionPolicy | None = None,
 	):
-		if not isinstance(retention_days, int) or isinstance(retention_days, bool) or retention_days < 1:
-			raise ValueError("retention_days must be a positive integer")
 		self.repository = repository
 		self.consent_verifier = consent_verifier
 		self.safety_provider = safety_provider
@@ -66,9 +70,10 @@ class RecommendationIntelligenceService:
 		self.ranking_configuration = ranking_configuration
 		self.feedback_service = feedback_service
 		self.context_aggregator = ContextAggregator(consent_verifier, context_sources)
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 		self.interpreter = ContextInterpreter()
 		self.ranker = ExplainableRanker(ranking_configuration)
-		self.retention_days = retention_days
 
 	def generate(
 		self, principal: TenantPrincipal, request: RecommendationRequest, *, refresh: bool = False,
@@ -141,7 +146,8 @@ class RecommendationIntelligenceService:
 				principal.tenant_id, _RECOMMENDATION_RECORD,
 				item["recommendation"]["recommendation_id"], request.subject_ref,
 				item, actor_ref=principal.subject,
-				expires_at=now + timedelta(days=self.retention_days),
+				expires_at=retention_expiry(
+					self.retention_policy, "recommendation_artifacts", created_at=now),
 			)
 		self._store_decision(principal, request.subject_ref, result)
 		return result
@@ -212,7 +218,8 @@ class RecommendationIntelligenceService:
 		current = self.repository.get(
 			principal.tenant_id, _PREFERENCE_RECORD, _PREFERENCE_ID, owner_ref=subject_ref,
 		)
-		expires_at = datetime.now(timezone.utc) + timedelta(days=self.retention_days)
+		expires_at = retention_expiry(
+			self.retention_policy, "recommendation_artifacts")
 		if current is None:
 			if expected_version is not None:
 				raise ValueError("expected_version must be omitted when creating preferences")
@@ -402,7 +409,8 @@ class RecommendationIntelligenceService:
 		self.repository.create(
 			principal.tenant_id, _DECISION_RECORD, record["decision_id"], subject_ref,
 			record, actor_ref=principal.subject,
-			expires_at=now + timedelta(days=self.retention_days),
+			expires_at=retention_expiry(
+				self.retention_policy, "recommendation_artifacts", created_at=now),
 		)
 
 	def _safety_directive(

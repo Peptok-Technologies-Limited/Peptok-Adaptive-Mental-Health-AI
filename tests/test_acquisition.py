@@ -1,9 +1,12 @@
 import io
 import json
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from defusedxml.common import EntitiesForbidden
 
 from pamha_core.data import acquisition
 
@@ -42,7 +45,7 @@ def test_download_resumes_verifies_and_records_pending_candidate(tmp_path, monke
 			headers={"Content-Range": "bytes 2-3/4"},
 		)
 
-	monkeypatch.setattr(acquisition.urllib.request, "urlopen", fake_urlopen)
+	monkeypatch.setattr(acquisition, "_urlopen_without_redirects", fake_urlopen)
 	record = manager.download(
 		source="medlineplus",
 		url="https://medlineplus.gov/feed.zip",
@@ -70,6 +73,57 @@ def test_download_rejects_nonofficial_hosts(tmp_path):
 		)
 
 
+def test_download_refuses_redirect_before_requesting_target(tmp_path):
+	target_requests = []
+
+	class TargetHandler(BaseHTTPRequestHandler):
+		def do_GET(self):
+			target_requests.append(self.path)
+			self.send_response(200)
+			self.end_headers()
+
+		def log_message(self, *_args):
+			pass
+
+	with ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler) as target:
+		target_thread = threading.Thread(target=target.serve_forever)
+		target_thread.start()
+
+		class RedirectHandler(BaseHTTPRequestHandler):
+			def do_GET(self):
+				self.send_response(302)
+				self.send_header(
+					"Location",
+					f"http://127.0.0.1:{target.server_port}/target",
+				)
+				self.end_headers()
+
+			def log_message(self, *_args):
+				pass
+
+		try:
+			with ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler) as redirect:
+				redirect_thread = threading.Thread(target=redirect.serve_forever)
+				redirect_thread.start()
+				try:
+					manager = acquisition.AcquisitionManager(tmp_path / "redirect")
+					with pytest.raises(acquisition.AcquisitionError, match="redirects are refused"):
+						manager.download(
+							source="medlineplus",
+							url=f"http://127.0.0.1:{redirect.server_port}/source",
+							filename="feed.zip",
+							allowed_hosts={"127.0.0.1"},
+						)
+				finally:
+					redirect.shutdown()
+					redirect_thread.join()
+		finally:
+			target.shutdown()
+			target_thread.join()
+
+	assert target_requests == []
+
+
 def test_download_finalizes_a_complete_partial_without_restarting(tmp_path, monkeypatch):
 	manager = acquisition.AcquisitionManager(tmp_path / "tokenizer")
 	target = manager.raw_dir / "medlineplus" / "feed.zip"
@@ -80,7 +134,7 @@ def test_download_finalizes_a_complete_partial_without_restarting(tmp_path, monk
 		assert _args or _kwargs
 		raise AssertionError("A complete partial file should not be downloaded again")
 
-	monkeypatch.setattr(acquisition.urllib.request, "urlopen", unexpected_request)
+	monkeypatch.setattr(acquisition, "_urlopen_without_redirects", unexpected_request)
 	record = manager.download(
 		source="medlineplus",
 		url="https://medlineplus.gov/feed.zip",
@@ -118,6 +172,14 @@ def test_medlineplus_extraction_emits_english_summary_candidates_only(tmp_path):
 	assert records[0]["text"] == "Sleep summary text."
 	assert records[0]["approval_status"] == "pending"
 	assert records[0]["training_eligible"] is False
+
+
+def test_pmc_xml_parser_rejects_entity_declarations():
+	payload = b"""<!DOCTYPE article [<!ENTITY expansion "unsafe">]>
+	<article><title>&expansion;</title></article>"""
+
+	with pytest.raises(EntitiesForbidden):
+		acquisition._pmc_article_from_oai(payload, "PMC123")
 
 
 def _oai_record(license_url: str, license_text: str = "Open access") -> bytes:

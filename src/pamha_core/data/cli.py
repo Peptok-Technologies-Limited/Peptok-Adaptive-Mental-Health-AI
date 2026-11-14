@@ -2,19 +2,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 from pathlib import Path
 
+from ..auth.cognito import (
+	CognitoAuthenticator,
+	TokenRevocationChecker,
+	load_shared_token_revocation_checker,
+)
 from .preparation import prepare_corpus, verify_prepared_dataset
 from .registry import (
 	APPROVAL_STATUSES,
 	AUTHORITY_DECISIONS,
 	AUTHORITY_ROLES,
 	DATASET_APPROVAL_PURPOSES,
-	DATASET_CLASSES,
 	LICENSE_VERIFICATION_STATUSES,
 	DatasetRegistry,
 )
 from .specialized import discover_specialized_datasets, prepare_specialized_datasets
+
+logger = logging.getLogger(__name__)
 
 
 def _json_object(path: Path) -> dict:
@@ -31,7 +39,11 @@ def _json_array(path: Path) -> list:
 	return value
 
 
-def main() -> None:
+def main(
+	argv: list[str] | None = None,
+	*,
+	revocation_checker: TokenRevocationChecker | None = None,
+) -> None:
 	parser = argparse.ArgumentParser(description="Register, review, prepare, and verify PAMHA-Core datasets")
 	commands = parser.add_subparsers(dest="command", required=True)
 
@@ -244,7 +256,12 @@ def main() -> None:
 	command.add_argument("--purpose", choices=DATASET_APPROVAL_PURPOSES, required=True)
 	command.add_argument("--authority-role", choices=AUTHORITY_ROLES, required=True)
 	command.add_argument("--decision", choices=AUTHORITY_DECISIONS, required=True)
-	command.add_argument("--identity", required=True, help="Name or accountable identity of the officer")
+	command.add_argument(
+		"--identity-token-file",
+		type=Path,
+		required=True,
+		help="File containing a short-lived Cognito access token for the authenticated approver",
+	)
 	command.add_argument("--decided-at", required=True, help="ISO date")
 	command.add_argument("--rationale", required=True)
 	command.add_argument("--conditions-json", type=Path, help="Optional JSON array of use-specific conditions")
@@ -320,7 +337,7 @@ def main() -> None:
 	command.add_argument("--document-id")
 	command.add_argument("--run-id")
 
-	args = parser.parse_args()
+	args = parser.parse_args(argv)
 	if args.command == "init":
 		DatasetRegistry(args.registry, tenant_id=args.tenant_id)
 		print(f"Initialized registry: {args.registry.resolve()}")
@@ -339,7 +356,8 @@ def main() -> None:
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
-			"privacy_activity_id", "dataset_class",
+			"privacy_activity_id", "dataset_class", "synthetic_provenance",
+			"synthetic_quality_assessment",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:
@@ -445,17 +463,60 @@ def main() -> None:
 		document_ids = json.loads(args.document_ids_json.read_text(encoding="utf-8"))
 		if not isinstance(document_ids, list) or any(not isinstance(item, str) for item in document_ids):
 			parser.error("document-ids-json must contain a JSON array of document ID strings")
+		identity_token = args.identity_token_file.read_text(encoding="utf-8").strip()
+		if not identity_token:
+			raise ValueError("The Cognito access token file is empty")
+		if os.environ.get("PAMHA_ENVIRONMENT") == "production" and revocation_checker is None:
+			revocation_checker = load_shared_token_revocation_checker()
+		authenticator = CognitoAuthenticator.from_environment(
+			revocation_checker=revocation_checker)
+		try:
+			identity = authenticator.authenticate(identity_token)
+		except PermissionError:
+			logger.warning(
+				"authority_identity_rejected tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
+			raise
+		if identity.tenant_id != args.tenant_id:
+			logger.warning(
+				"authority_tenant_mismatch tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
+			raise PermissionError("Authenticated Cognito identity belongs to a different tenant")
+		if args.authority_role not in identity.roles:
+			logger.warning(
+				"authority_role_mismatch tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
+			raise PermissionError("Authenticated Cognito identity lacks the requested authority role")
+		if not identity.mfa_verified:
+			logger.warning(
+				"authority_mfa_missing tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
+			raise PermissionError("Recent MFA authentication is required for authority decisions")
+		verified_identity = f"{authenticator.issuer}#{identity.subject}"
+		identity_verifier = lambda subject, role: (
+			subject == verified_identity
+			and role == args.authority_role
+			and identity.mfa_verified
+		)
 		conditions = json.loads(args.conditions_json.read_text(encoding="utf-8")) if args.conditions_json else []
 		evidence_references = (
 			json.loads(args.evidence_references_json.read_text(encoding="utf-8"))
 			if args.evidence_references_json else []
 		)
-		decision_id = DatasetRegistry(args.registry, tenant_id=args.tenant_id).record_authority_decision(
+		decision_id = DatasetRegistry(
+			args.registry,
+			tenant_id=args.tenant_id,
+			authority_identity_verifier=identity_verifier,
+		).record_authority_decision(
 			args.source_id, document_ids, purpose=args.purpose, authority_role=args.authority_role,
-			decision=args.decision, identity=args.identity, decided_at=args.decided_at,
+			decision=args.decision, identity=verified_identity, decided_at=args.decided_at,
 			rationale=args.rationale, conditions=conditions,
 			evidence_references=evidence_references, expires_at=args.expires_at)
-		print(f"Recorded {args.decision} from {args.authority_role}: {decision_id}")
+		print(f"Recorded {args.decision} from authenticated {args.authority_role}: {decision_id}")
 	elif args.command == "show-authority-decisions":
 		history = DatasetRegistry(args.registry, tenant_id=args.tenant_id).authority_decision_history(
 			args.source_id, document_id=args.document_id, purpose=args.purpose)

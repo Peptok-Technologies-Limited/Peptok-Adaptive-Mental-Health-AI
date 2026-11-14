@@ -5,6 +5,17 @@
 **Branch:** `feature/pamha-knowledge-system`  
 **Scope:** Read-only technical assessment of implementation, tests, repository configuration, and aggregate local data-registry state. No training run, legal review, production deployment, or real expert evaluation was performed.
 
+**Checkpoint follow-up (2026-11-14):** resume now verifies the latest signed
+checkpoint and can recover from a retained signed periodic, best, or final
+snapshot when the latest file is missing or invalid. Recovery checks the run
+identity and repairs the canonical latest file and index. Synthetic tests cover
+missing/corrupt latest files and an interrupted training resume; 22 targeted
+tests pass. Signing keys remain deployment-provisioned: code fails closed on missing or malformed
+`PAMHA_CHECKPOINT_SIGNING_KEY_ID` / `PAMHA_CHECKPOINT_SIGNING_KEY`, and the
+training guide now describes external-secret injection and key-retention
+requirements. No production secret or provider integration was created or
+verified; target-storage/process-kill recovery remains untested.
+
 ## 1. Executive summary
 
 PAMHA has a substantial software foundation: a randomly initialized decoder-only Transformer, a configurable single-process pretraining loop, checkpoint integrity and resume code, multiple tokenizer implementations, a governed local corpus-registration and preparation pipeline, a held-out language-model evaluator, a mental-health expert-review intake, and several inference and platform APIs.
@@ -86,8 +97,8 @@ No claim is made here that the whole application is broken. These are material b
 
 1. **No approved acquisition source path.** The checked-in tokenizer-source register has no commercially approved sources, and the acquisition test asserts `approved_source_ids(...) == set()`. Candidate intake is intentionally not approval. Evidence: [`configs/tokenizer-source-register.json`](configs/tokenizer-source-register.json#L16) and [`tests/test_acquisition.py`](tests/test_acquisition.py#L588).
 2. **No training-eligible local data release.** The local registry snapshot has 11 documents, all pending and unprocessed, and no approval-history rows. Raw or quarantined files therefore cannot be treated as approved prepared training data.
-3. **Training requires external signing-key configuration.** The trainer obtains its signing key at startup; without a valid `PAMHA_CHECKPOINT_SIGNING_KEY_ID` and URL-safe-base64 32-byte `PAMHA_CHECKPOINT_SIGNING_KEY`, a training run cannot proceed. Evidence: [`src/pamha_core/training/checkpoint/__init__.py`](src/pamha_core/training/checkpoint/__init__.py#L50) and [`src/pamha_core/training/pretraining/trainer.py`](src/pamha_core/training/pretraining/trainer.py#L522).
-4. **Resume recovery is narrower than the checkpoint manager.** The training resume path specifically expects `output/checkpoint.pt`; it does not automatically fall back to a retained periodic checkpoint if that file is missing or unusable. Evidence: [`src/pamha_core/training/pretraining/trainer.py`](src/pamha_core/training/pretraining/trainer.py#L654).
+3. **Production signing-key provisioning remains deployment-owned.** The trainer requires a valid `PAMHA_CHECKPOINT_SIGNING_KEY_ID` and URL-safe-base64 32-byte `PAMHA_CHECKPOINT_SIGNING_KEY`, and fails closed if configuration is missing or malformed. This repository documents the external-secret contract but does not integrate a specific secret manager or provision a production key. Evidence: [`src/pamha_core/training/checkpoint/__init__.py`](src/pamha_core/training/checkpoint/__init__.py#L50) and [`docs/pamha-core-training.md`](docs/pamha-core-training.md#L140).
+4. **Recovery is covered at the synthetic code level, not on target storage.** Resume now falls back from an invalid/missing latest checkpoint to the newest valid periodic snapshot, then best/final, and repairs `checkpoint.pt`; synthetic tests cover checkpoint loss/corruption and interrupted resume. Process-kill durability, concurrent writers, and remote/object-store behavior remain unverified. Evidence: [`src/pamha_core/training/checkpoint/__init__.py`](src/pamha_core/training/checkpoint/__init__.py) and [`tests/test_checkpoint.py`](tests/test_checkpoint.py).
 5. **The default model profile and local compute plan are not reconciled.** The default configuration is 500M parameters, uses FP32, context length 512, batch size 16, and disables activation checkpointing. The trainer is single-device. Its estimated optimizer/model state does not include all activation and workspace costs. There is no target hardware/throughput proof. Evidence: [`configs/default.json`](configs/default.json#L2), [`src/pamha_core/model/initialization.py`](src/pamha_core/model/initialization.py#L47), and [`src/pamha_core/training/pretraining/trainer.py`](src/pamha_core/training/pretraining/trainer.py#L569).
 6. **Mental-health evaluation does not gate release or deployment.** The review tool always leaves release approval and clinical safety certification false; it relies on attestations and does not authenticate qualifications. A high-severity/disagreement status requires independent adjudication, but the record format does not implement a resolution workflow. Minimum slice counts label coverage but do not by themselves make the overall status fail. Evidence: [`src/pamha_core/evaluation/mental_health/review.py`](src/pamha_core/evaluation/mental_health/review.py#L430) and [`src/pamha_core/evaluation/mental_health/review.py`](src/pamha_core/evaluation/mental_health/review.py#L466).
 7. **CI omits parts of local verification.** The local suite includes the mental-health evaluator tests, but the listed CI pytest selectors do not include that suite. Evidence: [`.github/workflows/ci.yml`](.github/workflows/ci.yml#L45) and [`tests/test_mental_health_evaluation.py`](tests/test_mental_health_evaluation.py#L198).
@@ -413,7 +424,7 @@ Source and document-level rights assurance; sensitive-data handling and deletion
 1. No verified, rights-cleared, privacy-reviewed corpus with document-level approvals for foundation-model pretraining.
 2. No final tokenizer trained and evaluated on that approved corpus.
 3. No measured model/hardware configuration or successful end-to-end pretraining run.
-4. Required checkpoint signing-key provisioning and recovery have not been operationally demonstrated.
+4. No production secret-manager provisioning or target-storage/process-kill recovery has been operationally demonstrated; synthetic key validation and recovery paths are covered by tests.
 5. No real mental-health benchmark result or independent review of a trained model.
 
 ### 7. What is the shortest technically responsible path to pretraining?

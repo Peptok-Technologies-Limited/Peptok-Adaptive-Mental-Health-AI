@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 import json
 import math
-from typing import Any, Mapping, Protocol
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
 
 ASSESSMENT_SUBMIT_SCOPE = "assessments:submit"
 
@@ -16,6 +17,8 @@ class TenantPrincipal:
 	tenant_id: str
 	subject: str
 	scopes: frozenset[str]
+	roles: frozenset[str] = frozenset()
+	mfa_verified: bool = False
 
 	def __post_init__(self) -> None:
 		if (not isinstance(self.tenant_id, str) or not self.tenant_id.strip()
@@ -25,6 +28,12 @@ class TenantPrincipal:
 			not isinstance(scope, str) or not scope.strip() for scope in self.scopes
 		):
 			raise ValueError("scopes must be a set of non-empty strings")
+		if not isinstance(self.roles, frozenset) or any(
+			not isinstance(role, str) or not role.strip() for role in self.roles
+		):
+			raise ValueError("roles must be a set of non-empty strings")
+		if not isinstance(self.mfa_verified, bool):
+			raise TypeError("mfa_verified must be a boolean")
 
 
 def authorize_tenant(principal: TenantPrincipal, tenant_id: str, scope: str) -> None:

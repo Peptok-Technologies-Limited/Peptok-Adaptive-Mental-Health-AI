@@ -14,12 +14,12 @@ PAMHA has useful prototype controls: principal-derived tenant scoping, scoped AP
 
 The repository is not ready to process personal journals, therapy notes, private conversations, or other real mental-health records. The highest-priority gaps are:
 
-1. Training approval identities and roles are self-attested by a local CLI/API caller; there is no authenticated authority identity or separation-of-duties enforcement. A runtime check also demonstrated that unknown AI-training and commercial-training permissions plus three such decisions produce `APPROVED_FOR_TRAINING`.
-2. The core client forwards its bearer Authorization header on a cross-origin redirect. This was reproduced using two local HTTP servers and a dummy token; no real credential or external host was involved.
+1. A Cognito JWT verifier and authenticated authority-decision CLI are now implemented, but no production Cognito pool, trusted claim-customization trigger, MFA flow, shared revocation store, or independent end-to-end deployment verification has been configured.
+2. The core client and corpus downloaders now refuse redirects; the earlier cross-origin bearer-forwarding issue has regression coverage.
 3. Sensitive recommendation records are stored in plaintext SQLite/WAL. Encryption at rest, key management, protected backups, and physical-deletion guarantees are deployment responsibilities, not implemented controls.
 4. Corpus privacy screening is heuristic and explicitly incomplete. It cannot establish de-identification or reliably identify indirect identifiers, sensitive narratives, or all minors' data.
-5. The APIs depend on injected identity and consent providers. MFA, staff identity lifecycle, authenticated governance roles, production credential rotation, and a consent authority are not implemented here.
-6. External XML is parsed using the standard `xml.etree.ElementTree` parser in several source-processing paths. Whole-source Bandit reported medium-severity XML parser findings.
+5. Inference has optional Cognito-backed identity and tenant role/scope authorization; other API adapters still require host wiring. Staff identity lifecycle, account disablement, production credential rotation, a shared revocation backend, and a consent authority are not implemented here.
+6. External XML in the hardened corpus, MeSH, and candidate-review paths is parsed with `defusedxml`; parser resource limits and a whole-repository review of all XML entry points remain.
 7. Model privacy tests (for example, membership-inference, extraction, and memorization assessments) were not found. Training-data leakage and inversion risks remain unmeasured.
 
 Focused API, knowledge, registry, and prepared-dataset tests passed (**67 passed**). Whole-source Bandit reported **0 high, 14 medium, and 23 low** findings. Manual triage indicates some SQL findings are likely false positives because values are bound and only placeholder counts are interpolated; the XML parser and client redirect observations require remediation/verification. `pip-audit` reported no known vulnerabilities in `deployment/requirements-runtime.txt`; this does not cover the full development/optional dependency graph or future releases.
@@ -36,7 +36,7 @@ The initial repository review has since been followed by code-level identity har
 
 Focused inference security, API, and service tests passed (**16 passed**); the complete inference API/service/security/model-registry slice passed (**47 passed**). Ruff, Bandit on the changed inference files, Pylance diagnostics, and `git diff --check` passed.
 
-**Residual P0 work:** the repository does not implement an identity provider, MFA challenge/attestation, privileged admin console, secret manager, automated key rotation/deployment, or isolated development/staging/production infrastructure. `mfa_verified` must only be set by a trusted host authenticator after its MFA check; a caller-controlled assertion is not sufficient. The example uses a mounted credentials file and is for local configuration only. Therefore the acceptance criterion is **not yet met for production**; host identity, secret storage, environment isolation, developer access, and operational rotation still need independent deployment verification.
+**Residual P0 work:** [`auth/cognito.py`](../src/pamha_core/auth/cognito.py) now verifies Cognito RS256 access tokens, issuer, app client, token use and lifetime; it maps configurable signed tenant/role/scope/MFA claims and supports a revocation-check callback. Inference can use Cognito mode with per-tenant role-grant intersection, while the authority-decision CLI requires a verified Cognito subject, matching tenant, mapped approver role, and recent MFA. The registry refuses authority decisions unless a trusted verifier is configured. These controls are not proof that a production pool or claim customizer is configured correctly. Production still requires trusted MFA claim issuance, a shared revocation store, account lifecycle and automated credential/key rotation, secret management, environment isolation, and independent deployment verification. Static inference keys remain development/testing only. Therefore the production acceptance criterion remains **not met**.
 
 ## Priority 4 Model Security Update
 
@@ -284,11 +284,60 @@ workflow and documents are repository controls and plans, not proof of cloud
 security, operational monitoring, clinical safety, legal compliance, or
 independent verification.
 
+## Code-level remediation update (2026-11-13)
+
+The Python API client and corpus downloader now refuse HTTP redirects rather
+than following them with authenticated or allowlisted requests. Regression
+tests verify that redirect targets receive no request. Untrusted XML parsing
+in corpus acquisition, MeSH processing, and candidate review now uses
+`defusedxml` to reject entity declarations.
+
+These changes do not complete the related production gates. Source host DNS and
+network egress still require deployment-level controls; XML decompressed-size
+and parser resource limits still need explicit bounds. The Cognito integration
+now authenticates registry authority decisions and stores the configured issuer
+and signed subject, but its pool, token customization, MFA policy, and
+revocation backend must be configured and independently tested before those
+approvals are trusted in production. Encrypted production storage, privacy
+lifecycle, operational monitoring, recovery, and independent verification
+remain open as described above.
+
 ## Audit Reproduction Notes
 
 - Focused tests: `67 passed` across inference security/API, recommendation API, knowledge API/repository, corpus registry, and prepared dataset suites, using the selected repository virtual environment.
 - Whole-source Bandit: `0 high`, `14 medium`, `23 low`; detailed manual triage is summarized above.
 - Runtime dependency scan: no known vulnerabilities reported for `deployment/requirements-runtime.txt` at scan time. Vulnerability databases and dependency versions change; rerun before each release.
-- Rights-gate probe used a temporary SQLite registry and synthetic text. It observed `APPROVED_FOR_TRAINING` for unknown AI/commercial permissions with three caller-supplied identities. The probe did not modify the repository registry or real corpus.
-- Client redirect probe used two loopback HTTP servers and a dummy token; the second server received the Authorization header after a 302 to a different port. No real credentials or external destination were used.
-- This document began as a read-only repository review; the subsequent Priority 1 identity changes and remaining production gaps are summarized above. The separate knowledge-ingestion atomicity change remains independent of this workstream.
+- Historical rights-gate probe used a temporary SQLite registry and synthetic text. Current code returns pending review when AI-training or commercial-training permission is unknown. Historical caller-supplied authority identities are no longer accepted by the registry without a configured verifier.
+- Historical client redirect probe used two loopback HTTP servers and a dummy token; it reproduced bearer-header forwarding before the redirect hardening. The regression test now verifies the redirect target receives no request.
+- This document began as a read-only repository review; subsequent identity, redirect, XML, and model-security changes and remaining production gaps are summarized above. The separate knowledge-ingestion atomicity change remains independent of this workstream.
+
+## Retention and storage update (2026-11-13)
+
+The current code now blocks dataset authority decisions without a trusted
+identity verifier, binds the CLI approver to a verified Cognito tenant, role,
+and recent MFA, and keeps unknown AI-training or commercial-training rights in
+pending review. The SDK and acquisition downloaders refuse redirects. These
+are repository controls; production Cognito claim customization, MFA policy,
+and shared token revocation remain deployment gates.
+
+Sensitive SQLite repositories are restricted to local development/testing.
+PostgreSQL recommendation/score adapters, tenant-role RLS/tombstone migrations,
+a durable deletion coordinator for those stores, and Terraform definitions
+for private encrypted RDS are now present. They have not been validated against
+live RDS or deployed. Knowledge, external processors, backups, restore
+reconciliation, and model artifacts remain outside the deletion coordinator.
+Do not process real-user data in these SQLite repositories.
+
+The configurable retention loader, per-category service TTL support,
+metadata-only deletion-verification report, inventory, and proposed daily /
+30-day backup settings are described in the
+[retention and deletion architecture](data-retention-and-deletion-architecture.md).
+The example periods are unapproved; no data was deleted and no lifecycle
+policy was activated. Account inactivity processing, export, durable
+cross-store tombstones, external processor deletion, backup expiry, restore
+reconciliation, and legal-hold operations remain open. XML parsing now rejects
+unsafe entities, but process isolation and explicit decompressed-size/time
+limits are still required. Model privacy tests remain synthetic utilities and
+do not establish leakage resistance for a release model. CI scans are still
+partial; secret/history scanning, SBOM publication, and artifact provenance
+need explicit CI implementation and verification.
