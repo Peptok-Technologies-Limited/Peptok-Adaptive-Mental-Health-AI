@@ -33,8 +33,12 @@ from ..cleaning import (
 from ..extractors import extract_documents
 from ..registry import CATEGORIES, TRAINING_PURPOSES, DatasetRegistry
 from ..splitting import split_document_groups
+from ..synthetic import (
+	SYNTHETIC_QUALITY_RATE_LIMITS,
+	SYNTHETIC_TOKENIZER_DATASET_CLASS,
+)
 
-PREPARED_SCHEMA_VERSION = 9
+PREPARED_SCHEMA_VERSION = 10
 
 
 def _sha256_file(path: Path) -> str:
@@ -368,6 +372,11 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 		"cross_corpus_comparison": comparison_corpora,
 	}
 	registry = DatasetRegistry(registry_path, tenant_id=tenant_id)
+	if (
+		registry.is_test_fixture_registry
+		and os.environ.get("PAMHA_ENVIRONMENT") != "testing"
+	):
+		raise ValueError("Synthetic test-fixture registry is only permitted in testing")
 	output_root = output_root.resolve()
 	output_root.mkdir(parents=True, exist_ok=True)
 	tenant_scope = hashlib.sha256(registry.tenant_id.encode("utf-8")).hexdigest()[:32]
@@ -378,6 +387,24 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 	run_dir.mkdir(exist_ok=True)
 	documents = registry.all_documents()
 	registered_by_id = {item["document_id"]: item for item in documents}
+	synthetic_sources = {
+	item["source_id"] for item in documents
+	if item["dataset_class"] == SYNTHETIC_TOKENIZER_DATASET_CLASS
+	}
+	if synthetic_sources:
+		if near_duplicate_threshold != 0.9:
+			raise ValueError("Synthetic corpus near-duplicate screening requires threshold 0.9")
+		comparison_identities = {
+			manifest["dataset_identity"] for manifest in comparison_manifests
+		}
+		for source_id in synthetic_sources:
+			source = next(item for item in documents if item["source_id"] == source_id)
+			references = set(
+				source["synthetic_quality_assessment"]["contamination_reference_ids"])
+			if not references.issubset(comparison_identities):
+				raise ValueError(
+					"Synthetic contamination references must match verified comparison datasets: "
+					+ source_id)
 	authority_approvals = {
 		item["document_id"]: registry.training_approval_status(
 			item["document_id"], purpose="tokenizer_fitting"
@@ -433,6 +460,11 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			"health_content_review_status": registered["health_content_review_status"],
 			"privacy_activity_id": registered["privacy_activity_id"],
 		})
+		if registered["dataset_class"] == SYNTHETIC_TOKENIZER_DATASET_CLASS:
+			source_inventory[registered["source_id"]].update({
+				"synthetic_provenance": registered["synthetic_provenance"],
+				"synthetic_quality_assessment": registered["synthetic_quality_assessment"],
+			})
 		if document_id not in selected_document_ids:
 			reason = "category_excluded_by_composition_limit"
 			registry.record_processing(document_id, run_id, "rejected", reason)
@@ -765,6 +797,78 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			})
 		return disposition_snapshot
 
+	synthetic_quality_results = {}
+	for source_id in synthetic_sources:
+		source = next(item for item in documents if item["source_id"] == source_id)
+		assessment = source["synthetic_quality_assessment"]
+		metrics = assessment["metrics"]
+		items = [
+			item for item in outcomes.values()
+			if item.get("source_id") == source_id
+			and isinstance(item.get("source_document_id"), str)
+		]
+		item_count = len(items)
+		counts = {
+			"exact_duplicate_count": sum(
+				item.get("status") == "duplicate"
+				and item.get("reason") == "exact_normalized_duplicate" for item in items),
+			"near_duplicate_count": sum(
+				item.get("status") == "quarantined"
+				and str(item.get("reason", "")).startswith("near_duplicate_of:") for item in items),
+			"exact_contamination_count": sum(
+				item.get("status") == "duplicate"
+				and str(item.get("reason", "")).startswith("cross_corpus_exact_duplicate_of:")
+				for item in items),
+			"near_contamination_count": sum(
+				item.get("status") == "quarantined"
+				and str(item.get("reason", "")).startswith("cross_corpus_near_duplicate_of:")
+				for item in items),
+		}
+		rates = {
+			"exact_duplicate_rate": counts["exact_duplicate_count"] / item_count if item_count else 1.0,
+			"near_duplicate_rate": counts["near_duplicate_count"] / item_count if item_count else 1.0,
+			"exact_contamination_rate": (
+				counts["exact_contamination_count"] / item_count if item_count else 1.0),
+			"near_contamination_rate": (
+				counts["near_contamination_count"] / item_count if item_count else 1.0),
+		}
+		synthetic_quality_results[source_id] = {
+			"screened_text_item_count": item_count,
+			**counts,
+			**rates,
+			"comparison_dataset_identities": sorted(
+				manifest["dataset_identity"] for manifest in comparison_manifests),
+		}
+		if item_count == 0:
+			continue
+		for metric_name, policy_limit in SYNTHETIC_QUALITY_RATE_LIMITS.items():
+			allowed_rate = min(policy_limit, metrics[metric_name])
+			if rates[metric_name] > allowed_rate:
+				disposition_snapshot = record_document_dispositions()
+				issue = (
+					f"{metric_name}={rates[metric_name]:.6f} exceeds approved "
+					f"limit {allowed_rate:.6f} for source {source_id}")
+				if synthetic_sources:
+					processing_configuration["synthetic_quality_results"] = synthetic_quality_results
+				_write_report(run_dir / run_id, {
+					"run_id": run_id,
+					"status": "failed",
+					"counts": {
+						"registered_documents": len(documents),
+						"accepted_documents": len(accepted),
+						"rejected_documents": rejected_count,
+						"quarantined_documents": quarantined_count,
+						"duplicates": duplicate_count,
+						"failed_documents": failed_count,
+					},
+					"processing_configuration": processing_configuration,
+					"errors": [issue],
+					"documents": list(outcomes.values()),
+					"document_dispositions": disposition_snapshot,
+				})
+				raise ValueError("Synthetic corpus quality gate failed: " + issue)
+	processing_configuration["synthetic_quality_results"] = synthetic_quality_results
+
 	assignments: dict[str, str] = {}
 	try:
 		assignments = split_document_groups(
@@ -980,6 +1084,11 @@ def verify_prepared_approvals(
 		tenant_id=str(approval_snapshot.get("tenant_id", "")),
 		initialize=False,
 	)
+	if (
+		os.environ.get("PAMHA_ENVIRONMENT") != "testing"
+		and approval_snapshot.get("test_fixture_registry") is True
+	):
+		raise ValueError("Synthetic test-fixture registry is only permitted in testing")
 	registry.verify_approval_snapshot(approval_snapshot)
 	if purpose is None:
 		if purpose_snapshot is not None:
@@ -1210,6 +1319,11 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 			or source.get("source_quality_review_id") != live_source["source_quality_review_id"]
 		):
 			raise ValueError("Prepared source inventory differs from its approval snapshot")
+		if source.get("dataset_class") == SYNTHETIC_TOKENIZER_DATASET_CLASS and any(
+			source.get(field) != live_source.get(field)
+			for field in ("synthetic_provenance", "synthetic_quality_assessment")
+		):
+			raise ValueError("Prepared synthetic source metadata differs from its approval snapshot")
 	approved_source_document_ids = {
 		item.get("source_document_id", item["document_id"]) for item in approved_docs
 	}

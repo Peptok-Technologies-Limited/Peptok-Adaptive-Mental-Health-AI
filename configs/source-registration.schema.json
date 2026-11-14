@@ -2,13 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PAMHA-Core Source Registry Entry",
   "type": "object",
-  "required": ["dataset_name", "original_source", "publisher", "license_name", "license_version", "commercial_ml_training_permission", "modification_restrictions", "redistribution_restrictions", "attribution_requirements", "date_acquired", "category"],
+  "required": [
+    "dataset_name", "original_source", "publisher", "commercial_ml_training_permission",
+    "ai_training_permission", "acquisition_method", "source_type",
+    "modification_restrictions", "redistribution_restrictions",
+    "attribution_requirements", "date_acquired", "category"
+  ],
   "properties": {
     "dataset_name": {"type": "string", "minLength": 1},
     "original_source": {"type": "string", "minLength": 1},
     "publisher": {"type": "string", "minLength": 1},
     "source_url": {"type": "string"},
-    "author_rightsholder": {"type": "string"},
+    "author_rightsholder": {"type": "string", "minLength": 1},
     "license_name": {"type": "string", "minLength": 1},
     "license_version": {"type": "string", "minLength": 1},
     "license_identifier": {"type": "string"},
@@ -20,6 +25,12 @@
     "redistribution_permission": {"type": ["boolean", "null"]},
     "commercial_ml_training_permission": {"type": ["boolean", "null"]},
     "ai_training_permission": {"type": ["boolean", "null"]},
+    "acquisition_method": {"type": "string", "minLength": 1},
+    "source_type": {
+      "enum": ["peptok_owned", "licensed_educational", "public_domain", "open_access_research", "other_approved"]
+    },
+    "public_domain_jurisdiction": {"type": "string"},
+    "public_domain_verification": {"type": "string"},
     "modification_restrictions": {"type": "string", "minLength": 1},
     "redistribution_restrictions": {"type": "string", "minLength": 1},
     "attribution_requirements": {"type": "string", "minLength": 1},
@@ -27,6 +38,7 @@
     "category": {"enum": ["general_language", "educational_material", "peptok_owned_original", "mental_health_education", "psychology_behavioural_science", "emotional_wellbeing", "emotional_literacy", "stress_anxiety_education", "mindfulness_relaxation", "coping_skills", "healthy_relationships", "social_wellbeing", "self_awareness_emotional_literacy", "youth_wellbeing_education", "african_cultural_linguistic_wellbeing"]},
     "tokenizer_category": {"enum": ["mental_health_psychology", "biomedical_neuroscience", "general_english", "conversational_everyday", "medical_terminology", null]},
     "health_content_review_status": {"enum": ["pending", "approved", "restricted", "not_applicable"]},
+    "privacy_activity_id": {"type": "string", "minLength": 1},
     "dataset_class": {
       "enum": [
         "general_language_pretraining",
@@ -37,9 +49,78 @@
         "synthetic_training_examples",
         "human_reviewed_instruction",
         "evaluation_only",
+        "synthetic_tokenizer_corpus",
         "unclassified"
       ]
+    },
+    "synthetic_provenance": {
+        "type": "object",
+        "required": [
+          "generator_id", "model_name", "model_version", "generation_config",
+          "generation_config_sha256", "prompt_version", "prompt_sha256",
+          "generated_at", "dataset_lineage"
+        ],
+        "properties": {
+          "generator_id": {"type": "string", "minLength": 1},
+          "model_name": {"type": "string", "minLength": 1},
+          "model_version": {"type": "string", "minLength": 1},
+          "generation_config": {"type": "object", "minProperties": 1},
+          "generation_config_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "prompt_version": {"type": "string", "minLength": 1},
+          "prompt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "generated_at": {"type": "string", "format": "date-time"},
+          "dataset_lineage": {"type": "array", "minItems": 1}
+        },
+        "additionalProperties": false
+    },
+    "synthetic_quality_assessment": {
+        "type": "object",
+        "required": [
+          "assessment_version", "assessed_at", "assessor", "evidence_ref",
+          "evidence_sha256", "rubric_version", "document_sha256s",
+          "corpus_sha256", "contamination_reference_ids", "metrics"
+        ],
+        "properties": {
+          "assessment_version": {"const": 1},
+          "assessed_at": {"type": "string", "format": "date"},
+          "assessor": {"type": "string", "minLength": 1},
+          "evidence_ref": {"type": "string", "minLength": 1},
+          "evidence_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "rubric_version": {"type": "string", "minLength": 1},
+          "document_sha256s": {
+            "type": "array",
+            "minItems": 50,
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          },
+          "corpus_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "contamination_reference_ids": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "metrics": {"type": "object"}
+        },
+        "additionalProperties": false
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"dataset_class": {"const": "synthetic_tokenizer_corpus"}},
+        "required": ["dataset_class"]
+      },
+      "then": {
+        "required": ["synthetic_provenance", "synthetic_quality_assessment"]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {"required": ["synthetic_provenance"]},
+            {"required": ["synthetic_quality_assessment"]}
+          ]
+        }
+      }
+    }
+  ],
   "additionalProperties": false
 }

@@ -653,14 +653,8 @@ def train(
 	output = output.resolve()
 	checkpoint_path = output / "checkpoint.pt"
 	checkpoint_manager = CheckpointManager(output)
+	recovered_checkpoint_from: Path | None = None
 	if resume:
-		if not checkpoint_path.is_file():
-			raise FileNotFoundError(f"Cannot resume; checkpoint not found: {checkpoint_path}")
-		if (
-			checkpoint_manager.index.get("latest") is not None
-			and checkpoint_manager.resolve("latest") != checkpoint_path
-		):
-			raise ValueError("Checkpoint manager latest role does not point to checkpoint.pt")
 		manifest_path = output / "run_manifest.json"
 		if not manifest_path.is_file():
 			raise FileNotFoundError(f"Cannot resume; run manifest not found: {manifest_path}")
@@ -673,6 +667,7 @@ def train(
 		if not isinstance(recovery_history, list):
 			raise ValueError("Training run manifest recovery history is invalid")
 		run_manifest["recovery_history"] = recovery_history
+		checkpoint_path, recovered_checkpoint_from = checkpoint_manager.recover_latest(identity)
 	elif output.exists() and any(output.iterdir()):
 		raise FileExistsError(f"Refusing to overwrite non-empty training output: {output}")
 	output.mkdir(parents=True, exist_ok=True)
@@ -712,6 +707,10 @@ def train(
 		"timestamp": time.time(),
 		"resume_from_step": start_step if resume else None,
 		"tokens_processed_before_attempt": tokens_processed,
+		"recovered_checkpoint_from": (
+			recovered_checkpoint_from.relative_to(output).as_posix()
+			if recovered_checkpoint_from is not None else None
+		),
 		"hardware": _hardware_profile(device, actual_parameter_count),
 	}
 	run_manifest["recovery_history"].append(attempt)

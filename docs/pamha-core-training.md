@@ -145,7 +145,11 @@ the raw key out of source control, command histories, logs, manifests, and
 training artifacts. This checkpoint key is separate from the dataset
 manifest-signing key. Protect the external key and checkpoint storage with
 independent access controls; HMAC does not protect against a process or
-operator that can read the signing key.
+operator that can read the signing key. Do not put the key in `.env` files,
+CLI arguments, or shell profiles. Keep the same key ID and key material
+available for every checkpoint that may need verification; this implementation
+does not support a multi-key verification ring, so rotate only after artifacts
+signed by the previous key are retired or separately re-signed.
 
 Legacy format-v1 and format-v2 checkpoints remain readable with PyTorch's
 restricted weights-only loader, but do not have the format-v3 authenticated
@@ -165,12 +169,17 @@ does not update gradients. It runs initially and at `validation_every` steps
 reserved for a separately invoked final evaluation and is not included in the
 training run.
 
-Resume requires the original run manifest, valid checkpoint checksum and
-format-v3 signature, and
-exact matching configuration/dataset/tokenizer identity. Optimizer, scheduler,
-precision scaler, RNG, token count, epoch, best validation loss, and elapsed
-time are restored; changing the run identity or scheduler configuration is
-rejected rather than silently starting over. Checkpoints can move between
+Resume requires the original run manifest, a valid checkpoint checksum and
+format-v3 signature, and exact matching configuration/dataset/tokenizer
+identity. It first verifies the latest checkpoint; if it is missing or invalid,
+the trainer tries retained periodic checkpoints from newest to oldest, then
+the best and final roles. A fallback is accepted only when its signature,
+checksum, index step, format, and run identity validate. The accepted snapshot
+is copied back to `checkpoint.pt` and the latest index role is repaired before
+training continues. If no candidate validates, resume fails explicitly rather
+than starting over. Optimizer, scheduler, precision scaler, RNG, token count,
+epoch, best validation loss, and elapsed time are restored; changing the run
+identity or scheduler configuration is rejected. Checkpoints can move between
 compatible CPU/CUDA environments, subject to PyTorch/model-format compatibility
 and available memory. CUDA kernels may still have device/backend-specific
 nondeterminism, so seed control is not a guarantee of bitwise equivalence

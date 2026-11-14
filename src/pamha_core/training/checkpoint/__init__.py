@@ -450,6 +450,143 @@ class CheckpointManager:
 			json.dumps(self.index, indent=2, sort_keys=True, allow_nan=False) + "\n",
 		)
 
+	def recover_latest(self, expected_identity: str) -> tuple[Path, Path | None]:
+		"""Restore the latest role from the newest valid signed checkpoint available."""
+		candidates: list[tuple[str, int | None, dict[str, Any]]] = []
+		seen_paths: set[str] = set()
+		failures = []
+		latest_path = self.directory / "checkpoint.pt"
+
+		def add_candidate(role: str, entry: Any) -> None:
+			if entry is None:
+				return
+			if (
+				not isinstance(entry, dict)
+				or not isinstance(entry.get("path"), str)
+				or isinstance(entry.get("step"), bool)
+				or not isinstance(entry.get("step"), int)
+				or entry["step"] < 0
+				or not isinstance(entry.get("sha256"), str)
+				or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+			):
+				raise ValueError(f"Checkpoint index contains an invalid {role} reference")
+			if entry["path"] in seen_paths:
+				return
+			seen_paths.add(entry["path"])
+			candidates.append((
+				role,
+				entry["step"] if role == "periodic" else None,
+				entry,
+			))
+
+		add_candidate("latest", self.index.get("latest"))
+		if self.index.get("latest") is None and latest_path.is_file():
+			try:
+				payload = load_checkpoint_payload(latest_path)
+			except (OSError, ValueError) as exc:
+				failures.append(f"checkpoint.pt without an index: {exc}")
+			else:
+				checkpoint_step = payload.get("step")
+				if (
+					payload.get("format_version") == CHECKPOINT_FORMAT_VERSION
+					and payload.get("identity") == expected_identity
+					and isinstance(checkpoint_step, int)
+					and not isinstance(checkpoint_step, bool)
+					and checkpoint_step >= 0
+				):
+					self.save(latest_path, step=checkpoint_step)
+					return latest_path, None
+				failures.append(
+					"checkpoint.pt without an index: signed format-v3 identity or step is invalid"
+				)
+		periodic = self.index.get("periodic")
+		if not isinstance(periodic, list):
+			raise ValueError("Checkpoint index periodic references are invalid")
+		if any(
+			not isinstance(entry, dict)
+			or isinstance(entry.get("step"), bool)
+			or not isinstance(entry.get("step"), int)
+			or entry["step"] < 0
+			for entry in periodic
+		):
+			raise ValueError("Checkpoint index periodic references are invalid")
+		for entry in sorted(
+			periodic,
+			key=lambda item: item["step"],
+			reverse=True,
+		):
+			add_candidate("periodic", entry)
+		add_candidate("best", self.index.get("best"))
+		add_candidate("final", self.index.get("final"))
+		if not candidates:
+			if failures:
+				raise ValueError(
+					"No valid signed checkpoint matches this training run; "
+					f"resume was refused. {'; '.join(failures)}"
+				)
+			raise FileNotFoundError(
+				f"No checkpoint recovery candidates are recorded in {self.index_path}"
+			)
+
+		for role, step, entry in candidates:
+			try:
+				candidate = self.resolve(role, step=step)
+				payload = load_checkpoint_payload(candidate)
+			except (OSError, ValueError) as exc:
+				failures.append(f"{role} ({entry['path']}): {exc}")
+				continue
+			checkpoint_step = payload.get("step")
+			if (
+				isinstance(checkpoint_step, bool)
+				or not isinstance(checkpoint_step, int)
+				or checkpoint_step != entry["step"]
+			):
+				failures.append(f"{role} ({entry['path']}): indexed step does not match checkpoint")
+				continue
+			if payload.get("identity") != expected_identity:
+				failures.append(f"{role} ({entry['path']}): training identity mismatch")
+				continue
+			if payload.get("format_version") != CHECKPOINT_FORMAT_VERSION:
+				failures.append(
+					f"{role} ({entry['path']}): only signed format-v3 checkpoints can be resumed"
+				)
+				continue
+			if candidate == latest_path:
+				return candidate, None
+
+			fd, temporary_name = tempfile.mkstemp(
+				prefix=f".{latest_path.name}.", suffix=".tmp", dir=self.directory
+			)
+			os.close(fd)
+			try:
+				shutil.copyfile(candidate, temporary_name)
+				os.replace(temporary_name, latest_path)
+				_atomic_write_text(
+					latest_path.with_name(latest_path.name + ".sha256"),
+					f"{entry['sha256']}  {latest_path.name}\n",
+				)
+				source_signature = candidate.with_name(candidate.name + ".sig")
+				if not source_signature.is_file():
+					raise ValueError("Recovery checkpoint is missing .sig sidecar")
+				_atomic_write_text(
+					latest_path.with_name(latest_path.name + ".sig"),
+					source_signature.read_text(encoding="ascii"),
+				)
+				checksum = verify_checkpoint(latest_path)
+				if checksum != entry["sha256"]:
+					raise ValueError("Recovered checkpoint checksum does not match its index")
+			finally:
+				if os.path.exists(temporary_name):
+					os.unlink(temporary_name)
+			self.save(latest_path, step=checkpoint_step)
+			return latest_path, candidate
+
+		details = "; ".join(failures)
+		raise ValueError(
+			"No valid signed checkpoint matches this training run; "
+			f"resume was refused. {details}"
+		)
+
 	def resolve(self, role: str = "latest", *, step: int | None = None) -> Path:
 		if role == "periodic":
 			if step is None:

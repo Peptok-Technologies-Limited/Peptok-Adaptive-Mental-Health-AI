@@ -16,6 +16,7 @@ ROOT = Path(__file__).parents[1]
 	[
 		(ROOT / "configs" / "default.json", 500_000_000),
 		(ROOT / "configs" / "model-small.json", 601_436_160),
+		(ROOT / "configs" / "training" / "hardware-qualification-500m.json", 500_000_000),
 	],
 )
 def test_configured_profiles_have_exact_trainable_parameter_counts(

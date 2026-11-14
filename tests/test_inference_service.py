@@ -10,7 +10,11 @@ import torch
 from pamha_core.auth.cognito import CognitoIdentity
 from pamha_core.configs import ModelConfig
 from pamha_core.inference import ModelLoader, ModelManager, ModelRegistry
-from pamha_core.inference.service import _load_cognito_tenant_policies, _load_tenants
+from pamha_core.inference.service import (
+	_load_cognito_tenant_policies,
+	_load_tenants,
+	create_app,
+)
 from pamha_core.model import PAMHACore
 from pamha_core.tokenizer import ByteTokenizer
 
@@ -193,8 +197,6 @@ def test_cognito_tenant_policy_intersects_claimed_scopes_with_role_grants(tmp_pa
 
 
 def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path, monkeypatch):
-    from pamha_core.inference.service import create_app
-
     registry_root = tmp_path / "registry"
     _register_active_model(registry_root)
     credentials_file = tmp_path / "tenants.json"
@@ -240,3 +242,31 @@ def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path
     assert result["model_id"] == "pamha-core"
     assert result["model_version"] == "1.0.0"
     assert result["output_tokens"] == 1
+
+
+def test_production_cognito_service_passes_shared_checker_to_authenticator(
+    tmp_path, monkeypatch,
+):
+    checker = lambda claims: claims.get("jti") == "revoked"
+    observed = {}
+    monkeypatch.setenv("PAMHA_REGISTRY_ROOT", str(tmp_path / "registry"))
+    monkeypatch.setenv("PAMHA_ENVIRONMENT", "production")
+    monkeypatch.setenv("PAMHA_AUTH_MODE", "cognito")
+    monkeypatch.setattr(
+        "pamha_core.inference.service.load_shared_token_revocation_checker",
+        lambda: checker,
+    )
+
+    def from_environment(*, revocation_checker=None):
+        observed["checker"] = revocation_checker
+        raise RuntimeError("stop after verifying provider injection")
+
+    monkeypatch.setattr(
+        "pamha_core.inference.service.CognitoAuthenticator.from_environment",
+        from_environment,
+    )
+
+    with pytest.raises(RuntimeError, match="stop after verifying"):
+        create_app()
+
+    assert observed["checker"] is checker

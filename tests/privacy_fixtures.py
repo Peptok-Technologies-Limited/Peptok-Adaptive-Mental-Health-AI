@@ -20,6 +20,7 @@ class SyntheticDatasetRegistry(DatasetRegistry):
 	def __init__(self, *args, **kwargs):
 		kwargs.setdefault(
 			"authority_identity_verifier", _verify_synthetic_authority_identity)
+		kwargs.setdefault("test_fixture_registry", True)
 		super().__init__(*args, **kwargs)
 
 

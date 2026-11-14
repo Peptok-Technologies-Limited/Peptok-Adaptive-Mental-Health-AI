@@ -35,6 +35,17 @@ remain outside the deletion coordinator. See the
 [retention, deletion, backup, and restore design](data-retention-and-deletion-architecture.md)
 for the data inventory, tombstone flow, and remaining gates.
 
+Migration `002_token_revocations.sql` adds tenant-isolated PostgreSQL storage
+for Cognito token revocations. It stores hashes of `jti` and `origin_jti`, gives
+read, write, and expiry-maintenance operations separate database roles, and
+does not grant these privileges to `pamha_runtime`. The runtime checker performs
+a database lookup for each authentication and has no positive-result cache.
+`origin_jti` records require an explicit expiry from the trusted Cognito session
+lifecycle; cleanup may remove them only after that expiry. The schema and
+provider are implemented, but no production reader/writer/maintenance login,
+session-expiry integration, cleanup schedule, or deployed RDS connection has
+been configured or independently verified.
+
 The repository also contains an unapplied Terraform network/logging/artifact
 foundation with isolated data subnets and a reserved PostgreSQL security-group
 path. It does not create RDS or a database-specific KMS key, and no application
@@ -83,9 +94,11 @@ all of the following are implemented and independently verified:
    physically isolated database/schema per tenant where supported. The
    PostgreSQL migration maps database login roles to tenants and derives the
    tenant from `session_user`; it does not trust an application-settable
-   tenant GUC. Provision each role through a restricted administrator and test
-   that missing or mismatched role mappings are denied. Application-only
-   `WHERE tenant_id = ?` predicates are not database RLS.
+   tenant GUC. The token-revocation migration provides separate RLS-scoped
+   reader, writer, and maintenance roles. Provision each login through a
+   restricted administrator and test that missing or mismatched role mappings
+   are denied. Application-only `WHERE tenant_id = ?` predicates are not
+   database RLS.
 5. **Auditing:** record authenticated actor, tenant, action, resource category,
    decision, and time for sensitive reads, writes, exports, administrative
    changes, and denied access. Never copy journal text, credentials, or raw

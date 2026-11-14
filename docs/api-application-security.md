@@ -61,14 +61,14 @@ or a deployed identity provider.
 
 | Area | Repository evidence | Status / remaining verification |
 |---|---|---|
-| ASVS V1/V2: architecture and authentication | Cognito RS256/JWKS access-token verifier, trusted-principal adapters, short token lifetime, configurable MFA/claims, optional revocation callback. | Partial. Configure and verify the actual pool, token customization, shared revocation backend, key lifecycle and service identity; ASVS control-by-control assessment is not performed. |
+| ASVS V1/V2: architecture and authentication | Cognito RS256/JWKS access-token verifier, trusted-principal adapters, short token lifetime, configurable MFA/claims, and a PostgreSQL revocation provider. | Partial. Configure and verify the actual pool, token customization, deployed shared revocation backend, key lifecycle and service identity; ASVS control-by-control assessment is not performed. |
 | ASVS V4: access control | Tenant and scope checks in service/API layers; tests cover tenant mismatch and missing scopes. | Partial. Test every object/administrative route against deployed roles; application predicates are not database RLS. |
 | ASVS V5/V10: validation and malicious input | Strict JSON parser, schema/domain validation, bounded bodies, bound SQL values. | Partial. Add versioned fuzz/property tests and verify every route/input type. |
 | ASVS V8/V9: data protection and communications | No-store responses; TLS is required at production gateway/integration boundaries. | Open for deployment. Validate TLS, secret handling, logging, and sensitive response handling on the live topology. |
 | ASVS V11: business logic and files | Knowledge upload allowlist, path-name rejection, bounded request body. | Partial. Isolate parsers; test malformed/oversized/compressed documents and malware policy. |
 | ASVS V14: configuration | Hardened local inference container and deployment gates are documented. | Open. Review production headers, CORS, proxy trust, timeouts, secrets, and environment-specific configuration. |
 | API1: Broken object-level authorization | Tenant-scoped service calls and owner-scoped private-record lookups. | Partial; test all identifiers and every route with cross-tenant/cross-owner cases. |
-| API2: Broken authentication | Cognito access tokens are validated by the repository verifier; other adapters accept injected trusted authenticators. | Partial. Identity-pool provisioning, account lifecycle, key/credential rotation and revocation storage remain deployment responsibilities. |
+| API2: Broken authentication | Cognito access tokens are validated by the repository verifier; other adapters accept injected trusted authenticators. | Partial. The PostgreSQL revocation provider exists, but its deployed backend/factory, identity-pool provisioning, account lifecycle, and key/credential rotation remain deployment responsibilities. |
 | API3/API5: property/function authorization | Strict request fields and named scopes on sensitive/admin functions. | Partial; verify all route/scope combinations and default-deny policies. |
 | API4: unrestricted resource consumption | Body limits, request quotas, page bounds, model quotas. | Partial; distributed enforcement, parser limits, concurrency and expensive-operation budgets remain. |
 | API6: sensitive business flows | Consent and workflow gates exist for relevant domain operations. | Requires abuse-case and integration testing. |
@@ -96,23 +96,51 @@ evidence. Set `PAMHA_COGNITO_TENANT_CLAIM`, `PAMHA_COGNITO_ROLES_CLAIM`,
 signed claim contract. Do not copy tenant or role values from request headers.
 Only trusted provider-generated claims count as MFA evidence.
 
-Production inference startup requires an injected shared
-`TokenRevocationChecker`; connect it to the deployed credential-revocation
-store and check Cognito `jti`/`origin_jti` against current revocation state.
-The repository does not supply that store, Cognito pool configuration, MFA
-challenge flow, account disablement workflow, or automated key rotation.
-Short token lifetimes bound exposure but do not replace revocation.
+Production inference and authority-CLI startup load the same configured
+`TokenRevocationChecker` factory. Set
+`PAMHA_TOKEN_REVOCATION_CHECKER_FACTORY` to a trusted deployment module path in
+`module:factory` form. The factory takes no arguments and returns a callable
+that accepts verified claims, checks both `jti` and `origin_jti` when present,
+and returns exactly `True` or `False`. The repository now supplies
+`PostgresTokenRevocationChecker`, which can be returned by that factory after
+the deployment constructs a tenant-bound `PostgresDatabase`. It performs a
+live shared-store lookup on every authentication, checks only hashed token
+identifiers, and raises on backend failure or malformed results; authentication
+therefore fails closed.
+
+Migration `002_token_revocations.sql` creates a forced-RLS revocation table
+and separate reader, writer, and maintenance database roles. The checker
+should use a login granted only `pamha_revocation_reader`; token lifecycle
+code should use a separate login granted `pamha_revocation_writer`; scheduled
+cleanup should use `pamha_revocation_maintainer`. Each login must be mapped to
+its tenant in `pamha.tenant_database_roles`. The writer must be called only by
+a trusted lifecycle integration with verified claims; it stores a SHA-256
+digest rather than a raw `jti` and requires an explicit timezone-aware session
+expiry for `origin_jti`. That expiry must come from the trusted Cognito session
+lifecycle, cannot precede the access token's expiry, and is not inferred from
+the current access token's `exp`. Cleanup removes expired rows in bounded batches.
+The deployment factory, database credentials/role mappings, trusted session
+expiry event integration, cleanup schedule, and live RDS deployment remain
+unconfigured. Do not start production until those dependencies are deployed
+and verified against the PostgreSQL implementation.
+
+The verifier rejects expired tokens without clock-skew grace. The repository
+also does not supply Cognito pool configuration, MFA challenge flow, account
+disablement workflow, or automated key rotation. Short token lifetimes bound
+exposure but do not replace revocation.
 `PAMHA_AUTH_MODE=static` is limited to development/testing.
-For an embedded production dataset CLI, pass the same shared checker to
-`pamha_core.data.cli.main(revocation_checker=...)`; direct production CLI
-invocation without it is rejected.
+Both `prepare_corpus.py` and inference load the configured factory
+automatically in production. Embedded callers may inject the same shared
+checker directly with `pamha_core.data.cli.main(revocation_checker=...)`.
 
 For registry authority decisions, the CLI requires `--identity-token-file`,
 derives the recorded identity from the configured Cognito issuer and signed
-subject, and requires a mapped authority role plus recent MFA. The command
-fails closed if the token, role, tenant, or MFA is invalid. The database
-registry itself has no user/session authentication; protect the database file
-and filesystem with deployment ACLs.
+subject, and requires a mapped authority role plus recent MFA. The three
+authority approvals must come from distinct verified subjects. The command
+fails closed if the token is missing, expired, revoked, malformed, or has a
+wrong role, tenant, or MFA claim. The database registry itself has no
+user/session authentication; protect the database file and filesystem with
+deployment ACLs.
 
 ## Pre-production acceptance
 

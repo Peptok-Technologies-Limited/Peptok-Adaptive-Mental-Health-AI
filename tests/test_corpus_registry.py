@@ -18,6 +18,7 @@ from pamha_core.data import (
 	DatasetRegistry as _DatasetRegistry,
 )
 from pamha_core.data.preparation import _check_approval, verify_prepared_dataset
+from pamha_core.data.registry import AUTHORITY_ROLES
 
 DatasetRegistry = SyntheticDatasetRegistry
 
@@ -833,6 +834,89 @@ def test_three_authorities_can_record_conditional_tokenizer_approval(tmp_path, m
 	)
 
 
+def test_authority_approval_is_bound_to_registered_document_hash(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "source.txt"
+	document_path.write_text(
+		"Synthetic document content bound to three independent authority decisions.",
+		encoding="utf-8",
+	)
+	document_id = registry.register_document(source_id, document_path)
+	evidence_path = tmp_path / "review.txt"
+	evidence_path.write_text("Synthetic review evidence.", encoding="utf-8")
+	registry.review_document(
+		document_id,
+		status="approved",
+		reviewer="synthetic-reviewer",
+		reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+		details=approved_review_details(),
+	)
+	record_three_authority_approvals(registry, source_id, [document_id])
+	assert registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting"
+	)["status"] == "APPROVED_FOR_TRAINING"
+
+	with sqlite3.connect(registry.path) as connection:
+		connection.execute(
+			"UPDATE documents SET document_sha256 = ? WHERE document_id = ?",
+			("f" * 64, document_id),
+		)
+	record_three_authority_approvals(
+		registry, source_id, [document_id],
+	)
+	with sqlite3.connect(registry.path) as connection:
+		connection.execute(
+			"UPDATE documents SET document_sha256 = ? WHERE document_id = ?",
+			(registry.sha256_file(document_path), document_id),
+		)
+
+	status = registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting")
+	assert status["status"] == "PENDING_COMPLIANCE_REVIEW"
+	assert set(status["missing_authority_roles"]) == set(AUTHORITY_ROLES)
+
+
+def test_three_authorities_require_distinct_verified_subjects(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry)
+	document_path = tmp_path / "source.txt"
+	document_path.write_text(
+		"Synthetic document content for authority-separation testing.",
+		encoding="utf-8",
+	)
+	document_id = registry.register_document(source_id, document_path)
+	evidence_path = tmp_path / "review.txt"
+	evidence_path.write_text("Synthetic review evidence.", encoding="utf-8")
+	registry.review_document(
+		document_id,
+		status="approved",
+		reviewer="synthetic-reviewer",
+		reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+		details=approved_review_details(),
+	)
+	for role in AUTHORITY_ROLES:
+		registry.record_authority_decision(
+			source_id,
+			[document_id],
+			purpose="tokenizer_fitting",
+			authority_role=role,
+			decision="APPROVED_FOR_TRAINING",
+			identity="Synthetic reviewer",
+			decided_at="2026-01-03",
+			rationale=f"Synthetic test decision by {role}.",
+		)
+
+	status = registry.training_approval_status(
+		document_id, purpose="tokenizer_fitting")
+	assert status["status"] == "PENDING_COMPLIANCE_REVIEW"
+	assert set(status["missing_authority_roles"]) == set(AUTHORITY_ROLES)
+
+
 def test_internal_research_approval_is_separate_from_commercial_training(tmp_path):
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
 	source_id = register_source(
@@ -980,6 +1064,7 @@ def test_dataset_classes_separate_training_purposes(tmp_path):
 		"synthetic_training_examples": ("supervised_finetuning",),
 		"human_reviewed_instruction": ("supervised_finetuning",),
 		"evaluation_only": ("model_evaluation",),
+		"synthetic_tokenizer_corpus": ("tokenizer_fitting",),
 		"unclassified": (),
 	}
 	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")

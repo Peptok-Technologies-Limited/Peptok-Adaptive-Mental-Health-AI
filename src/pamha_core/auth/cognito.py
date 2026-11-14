@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -18,6 +19,27 @@ if TYPE_CHECKING:
 
 
 TokenRevocationChecker = Callable[[Mapping[str, Any]], bool]
+TOKEN_REVOCATION_CHECKER_FACTORY_ENV = "PAMHA_TOKEN_REVOCATION_CHECKER_FACTORY"
+
+
+def load_shared_token_revocation_checker() -> TokenRevocationChecker:
+	"""Load the deployment's shared revocation checker factory from trusted config."""
+	factory_path = os.environ.get(TOKEN_REVOCATION_CHECKER_FACTORY_ENV, "")
+	module_name, separator, factory_name = factory_path.partition(":")
+	if not separator or not module_name.strip() or not factory_name.strip():
+		raise RuntimeError(
+			f"{TOKEN_REVOCATION_CHECKER_FACTORY_ENV} must be set to module:factory")
+	try:
+		module = importlib.import_module(module_name)
+	except ImportError as exc:
+		raise RuntimeError("Unable to import the configured token revocation provider") from exc
+	factory = getattr(module, factory_name, None)
+	if not callable(factory):
+		raise TypeError("Configured token revocation provider factory is not callable")
+	checker = factory()
+	if not callable(checker):
+		raise TypeError("Token revocation provider factory did not return a callable checker")
+	return checker
 
 
 @dataclass(frozen=True)
@@ -83,6 +105,9 @@ class CognitoAuthenticator:
 		revocation_checker: TokenRevocationChecker | None = None,
 		_jwks_client: Any | None = None,
 	):
+		if os.environ.get("PAMHA_ENVIRONMENT") == "production" and revocation_checker is None:
+			raise RuntimeError(
+				"Production Cognito authentication requires a shared token revocation checker")
 		if not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", region):
 			raise ValueError("region must be an AWS Region identifier")
 		if not isinstance(user_pool_id, str) or not user_pool_id.startswith(f"{region}_"):
@@ -199,7 +224,6 @@ class CognitoAuthenticator:
 					],
 					"verify_aud": False,
 				},
-				leeway=30,
 			)
 		except PyJWTError as exc:
 			raise PermissionError("Invalid bearer token") from exc
@@ -215,6 +239,14 @@ class CognitoAuthenticator:
 			audiences = [audience] if isinstance(audience, str) else audience
 			if not isinstance(audiences, list) or self.api_audience not in audiences:
 				raise PermissionError("Token was not issued for this API")
+		token_id = claims.get("jti")
+		origin_token_id = claims.get("origin_jti")
+		if (
+			not isinstance(token_id, str) or not token_id.strip()
+			or origin_token_id is not None
+			and (not isinstance(origin_token_id, str) or not origin_token_id.strip())
+		):
+			raise PermissionError("Token contains invalid revocation identifiers")
 
 		issued_at = claims.get("iat")
 		expires_at = claims.get("exp")
@@ -231,8 +263,12 @@ class CognitoAuthenticator:
 			or auth_time > int(time.time()) + 30
 		):
 			raise PermissionError("Token contains an invalid authentication time")
-		if self.revocation_checker is not None and self.revocation_checker(claims):
-			raise PermissionError("Token has been revoked")
+		if self.revocation_checker is not None:
+			revoked = self.revocation_checker(claims)
+			if type(revoked) is not bool:
+				raise PermissionError("Token revocation status could not be verified")
+			if revoked:
+				raise PermissionError("Token has been revoked")
 
 		tenant_id = claims.get(self.tenant_claim)
 		subject = claims.get("sub")
@@ -292,7 +328,9 @@ class CognitoAuthenticator:
 
 
 __all__ = [
+	"TOKEN_REVOCATION_CHECKER_FACTORY_ENV",
 	"CognitoAuthenticator",
 	"CognitoIdentity",
 	"TokenRevocationChecker",
+	"load_shared_token_revocation_checker",
 ]

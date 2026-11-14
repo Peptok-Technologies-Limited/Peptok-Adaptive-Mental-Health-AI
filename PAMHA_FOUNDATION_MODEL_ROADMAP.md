@@ -13,7 +13,7 @@ PAMHA's foundation model—not a chatbot—is the long-term technical objective.
 | Area | Observed state | Roadmap treatment |
 |---|---|---|
 | Model | Randomly initialized configurable decoder Transformer; test coverage for causal behavior and serialization. | Retain family; improve and version before scaling. |
-| Tokenizer | BPE/Unigram/WordPiece experiment path, bound to approved corpus manifests. | Retain; make language/script evaluation more rigorous and fit only from PAMHA training text. |
+| Tokenizer | BPE/Unigram/WordPiece experiment path, bound to approved corpus manifests. No approved production tokenizer exists. | Retain; make language/script evaluation more rigorous and fit/select only from PAMHA training text with the required data approvals. |
 | Data | Approval-gated registry, cleaning, splitting, manifest/hash preparation. No external source approved; no prepared corpus in checkout. | Make a joint, rights-cleared broad-language and mental-health knowledge corpus strategy the first major program gate; measure a deliberate foundation mixture rather than treating domain knowledge as a late add-on. |
 | Training | Causal next-token training, mixed precision options, accumulation, validation logs, checkpoints and resume. Local/single-process. | Retain for an at-least-500M qualification run; build streaming and distributed capacity only if measurements require it. |
 | Evaluation | Held-out document evaluator with loss, perplexity, accuracy, breakdowns, and leakage reporting. | Retain for LM evidence; add independent domain, conversational, safety, privacy, and clinical review. |
@@ -32,6 +32,11 @@ known. The prior 13.8M configuration is historical only. The exact
 [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md).
 This floor is not a quality guarantee; if data or compute cannot support it,
 defer rather than proposing a smaller pretraining model.
+
+Synthetic tokenizer tests validate software and artifact handling only. A
+tokenizer fitted on synthetic text is disposable engineering output, not
+PAMHA's tokenizer or a production-selection candidate. PAMHA tokenizer fitting
+and selection remain gated on current approvals for the intended corpus.
 
 Evidence sources: [`docs/pamha-architecture.md`](docs/pamha-architecture.md), [`docs/pamha-core-model.md`](docs/pamha-core-model.md), [`docs/pamha-core-training.md`](docs/pamha-core-training.md), [`docs/pamha-core-evaluation.md`](docs/pamha-core-evaluation.md), and [`docs/pamha-inference-stage-8.md`](docs/pamha-inference-stage-8.md).
 

@@ -8,7 +8,11 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..auth.cognito import CognitoAuthenticator, TokenRevocationChecker
+from ..auth.cognito import (
+	CognitoAuthenticator,
+	TokenRevocationChecker,
+	load_shared_token_revocation_checker,
+)
 from .api import create_inference_wsgi_app
 from .engine import GenerationEngine
 from .loader import ModelLoader
@@ -35,8 +39,7 @@ def create_app(
 		tenant_manager, authenticate = _load_tenants(credentials_file, environment=environment)
 	elif auth_mode == "cognito":
 		if environment == "production" and revocation_checker is None:
-			raise RuntimeError(
-				"Production Cognito authentication requires a shared token revocation checker")
+			revocation_checker = load_shared_token_revocation_checker()
 		authenticator = CognitoAuthenticator.from_environment(
 			revocation_checker=revocation_checker)
 		policy_file = Path(os.environ["PAMHA_TENANT_POLICY_FILE"])

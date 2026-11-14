@@ -83,7 +83,8 @@
         "governed_conversational_data",
         "synthetic_training_examples",
         "human_reviewed_instruction",
-        "evaluation_only"
+        "evaluation_only",
+        "synthetic_tokenizer_corpus"
       ]
     },
     "source_quality_score": {"type": "number", "minimum": 0, "maximum": 100},
@@ -123,7 +124,8 @@
           "identity",
           "decided_at",
           "rationale",
-          "conditions"
+          "conditions",
+          "document_sha256"
         ],
         "properties": {
           "authority_role": {
@@ -139,6 +141,7 @@
           "identity": {"type": "string", "minLength": 1},
           "decided_at": {"type": "string", "format": "date"},
           "rationale": {"type": "string", "minLength": 1},
+          "document_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
           "conditions": {"type": "array", "items": {"type": "string"}},
           "evidence_references": {"type": "array", "items": {"type": "string"}}
         }

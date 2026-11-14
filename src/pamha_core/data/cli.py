@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 
-from ..auth.cognito import CognitoAuthenticator, TokenRevocationChecker
+from ..auth.cognito import (
+	CognitoAuthenticator,
+	TokenRevocationChecker,
+	load_shared_token_revocation_checker,
+)
 from .preparation import prepare_corpus, verify_prepared_dataset
 from .registry import (
 	APPROVAL_STATUSES,
@@ -16,6 +21,8 @@ from .registry import (
 	DatasetRegistry,
 )
 from .specialized import discover_specialized_datasets, prepare_specialized_datasets
+
+logger = logging.getLogger(__name__)
 
 
 def _json_object(path: Path) -> dict:
@@ -349,7 +356,8 @@ def main(
 			"public_domain_jurisdiction", "public_domain_verification",
 			"modification_restrictions", "redistribution_restrictions", "attribution_requirements",
 			"date_acquired", "category", "health_content_review_status", "tokenizer_category",
-			"privacy_activity_id", "dataset_class",
+			"privacy_activity_id", "dataset_class", "synthetic_provenance",
+			"synthetic_quality_assessment",
 		}
 		unknown = set(metadata) - allowed
 		if unknown:
@@ -459,16 +467,34 @@ def main(
 		if not identity_token:
 			raise ValueError("The Cognito access token file is empty")
 		if os.environ.get("PAMHA_ENVIRONMENT") == "production" and revocation_checker is None:
-			raise RuntimeError(
-				"Production authority decisions require a shared token revocation checker")
+			revocation_checker = load_shared_token_revocation_checker()
 		authenticator = CognitoAuthenticator.from_environment(
 			revocation_checker=revocation_checker)
-		identity = authenticator.authenticate(identity_token)
+		try:
+			identity = authenticator.authenticate(identity_token)
+		except PermissionError:
+			logger.warning(
+				"authority_identity_rejected tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
+			raise
 		if identity.tenant_id != args.tenant_id:
+			logger.warning(
+				"authority_tenant_mismatch tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
 			raise PermissionError("Authenticated Cognito identity belongs to a different tenant")
 		if args.authority_role not in identity.roles:
+			logger.warning(
+				"authority_role_mismatch tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
 			raise PermissionError("Authenticated Cognito identity lacks the requested authority role")
 		if not identity.mfa_verified:
+			logger.warning(
+				"authority_mfa_missing tenant_id=%s authority_role=%s",
+				args.tenant_id, args.authority_role,
+			)
 			raise PermissionError("Recent MFA authentication is required for authority decisions")
 		verified_identity = f"{authenticator.issuer}#{identity.subject}"
 		identity_verifier = lambda subject, role: (

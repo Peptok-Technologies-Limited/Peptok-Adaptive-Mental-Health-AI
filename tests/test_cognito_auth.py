@@ -7,7 +7,11 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from pamha_core.auth.cognito import CognitoAuthenticator
+from pamha_core.auth.cognito import (
+	TOKEN_REVOCATION_CHECKER_FACTORY_ENV,
+	CognitoAuthenticator,
+	load_shared_token_revocation_checker,
+)
 from pamha_core.inference.security import Principal
 from pamha_core.integration import TenantPrincipal
 
@@ -95,6 +99,8 @@ def test_cognito_access_token_maps_verified_claims_to_api_principals(key_pair):
 		({"client_id": "untrusted-client"}, "app client"),
 		({"iss": "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_other"}, "Invalid bearer"),
 		({"tenant_id": ""}, "tenant identity"),
+		({"jti": 42}, "Invalid bearer"),
+		({"origin_jti": []}, "revocation identifiers"),
 		({"exp": 0}, "Invalid bearer"),
 		({"exp": int(datetime.now(timezone.utc).timestamp()) + 600}, "lifetime"),
 	],
@@ -158,6 +164,69 @@ def test_cognito_authenticator_checks_revocation_callback(key_pair):
 	with pytest.raises(PermissionError, match="revoked"):
 		authenticator.authenticate(_token(private_key))
 	assert seen == ["refresh-token-id"]
+
+
+def test_cognito_authenticator_rejects_expired_token_without_clock_skew_grace(key_pair):
+	private_key, public_key = key_pair
+	expired_at = int(datetime.now(timezone.utc).timestamp()) - 1
+
+	with pytest.raises(PermissionError, match="Invalid bearer"):
+		_auth(public_key).authenticate(_token(private_key, exp=expired_at))
+
+
+def test_cognito_authenticator_fails_closed_on_invalid_revocation_result(key_pair):
+	private_key, public_key = key_pair
+	authenticator = _auth(public_key, revocation_checker=lambda _claims: None)
+
+	with pytest.raises(PermissionError, match="revocation status"):
+		authenticator.authenticate(_token(private_key))
+
+
+def test_shared_revocation_checker_factory_is_loaded_from_trusted_configuration(
+	monkeypatch,
+):
+	import sys
+	from types import ModuleType
+
+	checker = lambda _claims: False
+	module = ModuleType("test_shared_revocation_provider")
+	module.create_checker = lambda: checker
+	monkeypatch.setitem(sys.modules, module.__name__, module)
+	monkeypatch.setenv(
+		TOKEN_REVOCATION_CHECKER_FACTORY_ENV,
+		f"{module.__name__}:create_checker",
+	)
+
+	assert load_shared_token_revocation_checker() is checker
+
+
+def test_shared_revocation_checker_requires_provider_configuration(monkeypatch):
+	monkeypatch.delenv(TOKEN_REVOCATION_CHECKER_FACTORY_ENV, raising=False)
+
+	with pytest.raises(RuntimeError, match="must be set"):
+		load_shared_token_revocation_checker()
+
+
+def test_cognito_authenticator_requires_complete_environment_credentials(monkeypatch):
+	for name in (
+		"PAMHA_COGNITO_REGION",
+		"PAMHA_COGNITO_USER_POOL_ID",
+		"PAMHA_COGNITO_APP_CLIENT_ID",
+	):
+		monkeypatch.delenv(name, raising=False)
+
+	with pytest.raises(RuntimeError, match="Missing Cognito configuration"):
+		CognitoAuthenticator.from_environment()
+
+
+def test_production_cognito_authenticator_requires_revocation_checker(
+	key_pair, monkeypatch,
+):
+	_, public_key = key_pair
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "production")
+
+	with pytest.raises(RuntimeError, match="shared token revocation checker"):
+		_auth(public_key)
 
 
 def test_cognito_dataset_approver_role_requires_recent_mfa(key_pair):
