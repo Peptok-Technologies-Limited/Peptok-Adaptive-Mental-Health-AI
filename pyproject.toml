@@ -31,7 +31,7 @@ corpus = [
 ]
 knowledge = ["sentence-transformers>=3.0"]
 test = ["pytest>=7"]
-serve = ["gunicorn==23.0.0"]
+serve = ["gunicorn==26.2.0"]
 
 [tool.setuptools.package-dir]
 "" = "src"
