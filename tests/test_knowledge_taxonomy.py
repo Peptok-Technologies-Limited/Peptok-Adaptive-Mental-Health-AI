@@ -15,12 +15,185 @@ def registry() -> TaxonomyRegistry:
 
 
 def test_taxonomy_has_twenty_domains_and_valid_references(registry: TaxonomyRegistry):
-	assert len(registry.domains) == 20
+	assert len(registry.domains) == 21
 	assert len(registry.capabilities) == 9
 	assert len(registry.collections) == 6
 	assert len(registry.subdomains) >= len(registry.domains)
 	assert registry.relationships
 	assert set(registry.sources) == set()
+
+
+def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_labels(
+	registry: TaxonomyRegistry,
+):
+	catalogue = registry.issue_catalog
+	categories = catalogue["categories"]
+	issues = [issue for category in categories for issue in category["issues"]]
+	labels = catalogue["listing_labels"]
+	assert "coping strategies" in catalogue["intended_use"]
+	assert "not clinical guidance" in catalogue["scope_note"]
+	expected_titles = {
+		"Academic and Student Support": [
+			"Reports for Students with Mental Health Difficulties",
+		],
+		"Addictions and Compulsive Behaviours": [
+			"Addictions Treatment", "Alcohol Addiction Treatment", "Binge Drinking",
+			"Gambling Addiction", "Pornography Addiction Treatment", "Sex Addiction",
+			"Smoking Cessation", "Substance Abuse",
+		],
+		"Anger, Impulse and Behavioural Disorders": [
+			"Anger Management", "Impulse control disorders", "Limerence",
+			"Trichotillomania Treatment",
+		],
+		"Anxiety and Stress-Related Conditions": [
+			"Anxiety", "Depersonalisation and Derealisation (DPDR)",
+			"Fear of Public Speaking", "Generalised Anxiety Disorder (GAD)",
+			"Health anxiety", "Panic Attacks", "Perfectionism", "Phobias",
+			"Social Anxiety", "Stress",
+		],
+		"Eating and Body Image Disorders": [
+			"Anorexia", "Binge Eating Disorder", "Body Dysmorphic Disorder",
+			"Bulimia Treatment", "Eating Disorders", "Weight Loss",
+		],
+		"Grief, Loss and Bereavement": ["Bereavement", "Grief"],
+		"LGBTQ+ and Identity": ["LGBT"],
+		"Mood and Personality Disorders": [
+			"Bipolar Disorder", "Borderline Personality Disorder (BPD)",
+			"Mood Related Difficulties", "Narcissistic Personality Disorder",
+			"Paranoid personality disorder", "Personality Disorders (PD)",
+		],
+		"Neurodevelopmental and Learning Disorders": [
+			"ADHD/ADD", "Autism Spectrum Disorder (ASD)", "Dyscalculia Assessment",
+			"Dysgraphia Assessment", "Dyslexia", "Learning difficulties",
+			"Neurobehavioral Disorders Treatment",
+		],
+		"Other Psychological Conditions": [
+			"Dementia Assessment", "Dissociation", "Selective Mutism",
+			"Seasonal Affective Disorder (SAD)", "Psychosomatic Symptoms",
+			"Physical conditions treatment", "Codependency", "Depression",
+			"Developmental disorders", "Dissociative Identity Disorder (DID)",
+			"Distress & Crisis information", "Obsessive Compulsive Disorders",
+			"Pain Management", "Post Natal Depression (PND)",
+			"Tics And Tourette’s Syndrome",
+		],
+		"Psychotic and Severe Mental Health Conditions": [
+			"Paranoia, Schizophrenia and Psychosis", "Munchausen Syndrome",
+		],
+		"Self-esteem and Emotional Issues": [
+			"Emotional difficulties", "Jealousy", "Narcissistic Abuse", "Self Harm",
+			"Self-esteem related issues", "Shame",
+		],
+		"Sexual Health and Relationship Issues": [
+			"Erectile dysfunction treatment", "Gender Dysphoria and Transgender Issues",
+			"Infidelity", "Loss of Libido", "Premature Ejaculation (PE)",
+			"Psychosexual Disorders", "Relationship Break up", "Relationship Issues",
+			"Sexual Abuse / Rape", "Vaginismus Treatment",
+		],
+		"Sleep and Fatigue": ["Chronic Fatigue Syndrome", "Insomnia", "Sleep Disorders"],
+		"Trauma and PTSD": [
+			"Post Traumatic Stress Disorder (PTSD)",
+			"Psychological Treatment for Medical Trauma",
+		],
+	}
+	expected_listing_titles = [
+		"Anxiety Treatment",
+		"Generalised Anxiety Disorder (GAD)/ Worry",
+		"Obsessive Compulsive Disorder Treatment",
+		"Post Traumatic Stress Disorder (PTSD) and Trauma",
+		"Sexual Abuse & Rape",
+		"Stress Management",
+		"Depression Treatment",
+		"Bipolar Disorder Treatment",
+		"Postnatal Depression Treatment",
+		"Attention Deficit Disorder ADD/ADHD – Assessments and Information",
+		"Autism Spectrum Disorder (ASD)",
+		"Grief and loss Therapy",
+		"Relationship Breakup",
+		"LGBT Counselling",
+		"Anger Management Counselling",
+		"Impulse control disorders",
+		"Eating Disorders",
+		"Insomnia Treatment",
+		"Psychological Treatment for Medical Trauma",
+		"Weight Loss",
+	]
+
+	assert len(categories) == 15
+	assert len(issues) == 83
+	assert len(labels) == 20
+	assert {
+		category["name"]: [issue["canonical_name"] for issue in category["issues"]]
+		for category in categories
+	} == expected_titles
+	assert [label["title"] for label in labels] == expected_listing_titles
+	assert len({issue["item_id"] for issue in issues}) == 83
+	assert len({issue["canonical_name"].casefold() for issue in issues}) == 83
+	assert {label["title"] for label in labels}.intersection(
+		issue["canonical_name"] for issue in issues
+	)
+	assert all(issue["knowledge_status"] == "taxonomy_only" for issue in issues)
+	assert all(issue["clinical_review_status"] == "pending" for issue in issues)
+	assert "provenance" not in catalogue
+	assert all("source_provenance" not in issue and "provenance_ref" not in issue for issue in issues)
+	assert all("source_provenance" not in label for label in labels)
+	corpus_item_required = set(registry.item_validator.schema["required"])
+	assert {"source_id", "source_version", "content_sha256"}.issubset(corpus_item_required)
+	assert any(issue["record_type"] == "service" for issue in issues)
+	assert any(issue["record_type"] == "professional_service" for issue in issues)
+	assert any(issue["record_type"] == "assessment" for issue in issues)
+	assert "medico_legal_service" in registry.issue_record_validator.schema["properties"]["record_type"]["enum"]
+	assert all(
+		related_id in {issue["item_id"] for issue in issues}
+		for label in labels for related_id in label["related_issue_ids"]
+	)
+	title_by_id = {issue["item_id"]: issue["canonical_name"] for issue in issues}
+	assert {
+		label["title"]: [title_by_id[item_id] for item_id in label["related_issue_ids"]]
+		for label in labels
+	} == {
+		"Anxiety Treatment": ["Anxiety"],
+		"Generalised Anxiety Disorder (GAD)/ Worry": [
+			"Generalised Anxiety Disorder (GAD)",
+		],
+		"Obsessive Compulsive Disorder Treatment": [
+			"Obsessive Compulsive Disorders",
+		],
+		"Post Traumatic Stress Disorder (PTSD) and Trauma": [
+			"Post Traumatic Stress Disorder (PTSD)",
+		],
+		"Sexual Abuse & Rape": ["Sexual Abuse / Rape"],
+		"Stress Management": ["Stress"],
+		"Depression Treatment": ["Depression"],
+		"Bipolar Disorder Treatment": ["Bipolar Disorder"],
+		"Postnatal Depression Treatment": ["Post Natal Depression (PND)"],
+		"Attention Deficit Disorder ADD/ADHD – Assessments and Information": [
+			"ADHD/ADD",
+		],
+		"Autism Spectrum Disorder (ASD)": ["Autism Spectrum Disorder (ASD)"],
+		"Grief and loss Therapy": ["Grief", "Bereavement"],
+		"Relationship Breakup": ["Relationship Break up"],
+		"LGBT Counselling": ["LGBT"],
+		"Anger Management Counselling": ["Anger Management"],
+		"Impulse control disorders": ["Impulse control disorders"],
+		"Eating Disorders": ["Eating Disorders"],
+		"Insomnia Treatment": ["Insomnia"],
+		"Psychological Treatment for Medical Trauma": [
+			"Psychological Treatment for Medical Trauma",
+		],
+		"Weight Loss": ["Weight Loss"],
+	}
+
+
+def test_issue_catalogue_records_validate_against_structured_record_schema(
+	registry: TaxonomyRegistry,
+):
+	issue = registry.issue_catalog["categories"][0]["issues"][0]
+	registry.validate_issue_record(issue)
+	assert issue["clinical_review"]["assigned_reviewer"] is None
+	assert issue["clinical_review"]["approval_timestamp"] is None
+	clinical_record = dict(issue, knowledge_status="draft")
+	with pytest.raises(ValueError, match="provenance_ref"):
+		registry.validate_issue_record(clinical_record)
 
 
 def test_cross_cutting_collection_covers_all_domains_without_duplicate_records(

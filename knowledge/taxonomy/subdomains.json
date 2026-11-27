@@ -39,6 +39,21 @@
     {"id": "treatment_evidence", "domain_id": "psychiatric_mental_health_treatments", "name": "Treatment options and evidence", "description": "General evidence concerning mental-health treatment approaches."},
     {"id": "rehabilitation_care", "domain_id": "psychiatric_mental_health_treatments", "name": "Rehabilitation and multidisciplinary care", "description": "Recovery-oriented services and coordinated care concepts."},
     {"id": "research_methods", "domain_id": "mental_health_research_evidence", "name": "Research methods and study design", "description": "Study designs, methods, bias, and interpretation."},
-    {"id": "evidence_synthesis", "domain_id": "mental_health_research_evidence", "name": "Evidence quality and knowledge validation", "description": "Evidence synthesis, strength, uncertainty, and validation."}
+    {"id": "evidence_synthesis", "domain_id": "mental_health_research_evidence", "name": "Evidence quality and knowledge validation", "description": "Evidence synthesis, strength, uncertainty, and validation."},
+    {"id": "academic_student_support", "domain_id": "mental_health_issues_conditions", "name": "Academic and Student Support", "description": "Student support and reporting service taxonomy labels; not clinical-content approval."},
+    {"id": "addictions_compulsive_behaviours", "domain_id": "mental_health_issues_conditions", "name": "Addictions and Compulsive Behaviours", "description": "Addiction and compulsive-behaviour taxonomy labels, including services."},
+    {"id": "anger_impulse_behavioural_disorders", "domain_id": "mental_health_issues_conditions", "name": "Anger, Impulse and Behavioural Disorders", "description": "Anger, impulse, and behavioural topic taxonomy labels, including services."},
+    {"id": "anxiety_stress_related_conditions", "domain_id": "mental_health_issues_conditions", "name": "Anxiety and Stress-Related Conditions", "description": "Anxiety and stress topic taxonomy labels."},
+    {"id": "eating_body_image_disorders", "domain_id": "mental_health_issues_conditions", "name": "Eating and Body Image Disorders", "description": "Eating and body-image taxonomy labels, including services."},
+    {"id": "grief_loss_bereavement", "domain_id": "mental_health_issues_conditions", "name": "Grief, Loss and Bereavement", "description": "Grief and bereavement topic taxonomy labels."},
+    {"id": "lgbtq_identity", "domain_id": "mental_health_issues_conditions", "name": "LGBTQ+ and Identity", "description": "Identity-related taxonomy labels; identity is not a diagnosis."},
+    {"id": "mood_personality_disorders", "domain_id": "mental_health_issues_conditions", "name": "Mood and Personality Disorders", "description": "Mood and personality topic taxonomy labels."},
+    {"id": "neurodevelopmental_learning_disorders", "domain_id": "mental_health_issues_conditions", "name": "Neurodevelopmental and Learning Disorders", "description": "Neurodevelopmental and learning taxonomy labels, including assessment services."},
+    {"id": "other_psychological_conditions", "domain_id": "mental_health_issues_conditions", "name": "Other Psychological Conditions", "description": "Other psychological topic taxonomy labels, including services, assessments, and support information."},
+    {"id": "psychotic_severe_mental_health_conditions", "domain_id": "mental_health_issues_conditions", "name": "Psychotic and Severe Mental Health Conditions", "description": "Psychosis and severe mental-health taxonomy labels."},
+    {"id": "self_esteem_emotional_issues", "domain_id": "mental_health_issues_conditions", "name": "Self-esteem and Emotional Issues", "description": "Self-esteem, emotional, and safety-related topic taxonomy labels."},
+    {"id": "sexual_health_relationship_issues", "domain_id": "mental_health_issues_conditions", "name": "Sexual Health and Relationship Issues", "description": "Sexual-health and relationship taxonomy labels, including services and support information."},
+    {"id": "sleep_fatigue", "domain_id": "mental_health_issues_conditions", "name": "Sleep and Fatigue", "description": "Sleep and fatigue topic taxonomy labels."},
+    {"id": "trauma_ptsd", "domain_id": "mental_health_issues_conditions", "name": "Trauma and PTSD", "description": "Trauma and PTSD taxonomy labels, including treatment services."}
   ]
 }

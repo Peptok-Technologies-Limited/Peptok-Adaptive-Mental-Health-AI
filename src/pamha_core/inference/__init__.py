@@ -1,4 +1,5 @@
 from .api import create_inference_wsgi_app
+from .contracts import InferenceContext, InferenceService
 from .engine import (
 	GenerationController,
 	GenerationEngine,
@@ -21,6 +22,13 @@ from .evaluation import (
 	RegressionThresholds,
 )
 from .generate import generate
+from .gateway import (
+	GenerationLimitError,
+	InferenceAuthorizationError,
+	InferenceCapacityError,
+	PromptLimitError,
+	RegistryInferenceService,
+)
 from .loader import LoadedModel, ModelLoader, export_training_checkpoint
 from .manager import ModelManager
 from .observability import (
@@ -93,11 +101,16 @@ __all__ = [
 	"HealthChecker",
 	"HealthReport",
 	"InferenceMonitor",
+	"InferenceAuthorizationError",
+	"InferenceCapacityError",
+	"InferenceContext",
+	"InferenceService",
 	"KVCache",
 	"LocalArtifactStore",
 	"GenerationController",
 	"GenerationEngine",
 	"GenerationError",
+	"GenerationLimitError",
 	"GenerationOptions",
 	"GenerationRequest",
 	"GenerationResult",
@@ -111,8 +124,10 @@ __all__ = [
 	"MetricsRegistry",
 	"PerformanceConfig",
 	"Principal",
+	"PromptLimitError",
 	"QuotaTracker",
 	"RequestGuard",
+	"RegistryInferenceService",
 	"RequestScheduler",
 	"score_membership_examples",
 	"RegressionDecision",

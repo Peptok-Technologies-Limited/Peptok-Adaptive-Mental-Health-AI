@@ -3,27 +3,33 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Callable
 from http import HTTPStatus
 from importlib.resources import files
-from typing import Any, Callable
+from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
 
 from ..api import StartResponse, _error, _response
-from .engine import GenerationEngine, GenerationError, GenerationOptions
+from .contracts import InferenceContext
+from .engine import (
+	GenerationEngine,
+	GenerationError,
+	GenerationOptions,
+	GenerationRequest,
+)
+from .gateway import (
+	GenerationLimitError,
+	InferenceAuthorizationError,
+	InferenceCapacityError,
+	PromptLimitError,
+	RegistryInferenceService,
+)
 from .manager import ModelManager
 from .observability import HealthChecker, InferenceMonitor, MetricsRegistry
-from .security import (
-	AuthorizationService,
-	Principal,
-	RequestGuard,
-	SecureGenerationRequest,
-)
+from .security import Principal, RequestGuard
 
 Authenticator = Callable[[str], Principal]
-
-class _PromptLimitError(ValueError):
-	pass
 
 
 def create_inference_wsgi_app(
@@ -40,8 +46,13 @@ def create_inference_wsgi_app(
 	"""Create an authenticated JSON adapter; mount behind a production WSGI server and TLS."""
 	if max_request_bytes < 1 or max_prompt_characters < 1:
 		raise ValueError("Request size limits must be positive")
-	authorization = AuthorizationService(request_guard.tenant_manager)
 	monitor = InferenceMonitor(metrics, logging.getLogger("pamha_core.inference.api"))
+	inference_service = RegistryInferenceService(
+		engine,
+		manager,
+		request_guard,
+		monitor=monitor,
+	)
 	health_checker = health or HealthChecker()
 	openapi = json.loads(files("pamha_core.inference").joinpath("openapi.json").read_text(encoding="utf-8"))
 	request_validator = Draft202012Validator(openapi["components"]["schemas"]["GenerationRequest"])
@@ -123,63 +134,32 @@ def create_inference_wsgi_app(
 						  "Request does not match the generation contract")
 
 		request_id = uuid.uuid4().hex
-		decision = authorization.authorize(
-			principal,
-			action="inference:generate",
-			model_id=model_id,
-			model_version=model_version,
-			tenant_id=principal.tenant_id,
-		)
-		if not decision.allowed:
-			return _error(start_response, HTTPStatus.FORBIDDEN, "forbidden", "Request is not authorized")
 		try:
-			request_guard.verify(principal, SecureGenerationRequest(
-				model_id=model_id,
-				model_version=model_version,
-				prompt=prompt,
-				tenant_id=principal.tenant_id,
-				principal=principal,
-				max_new_tokens=options.max_new_tokens,
-			))
-		except PermissionError:
-			return _error(start_response, HTTPStatus.TOO_MANY_REQUESTS, "request_limit_exceeded",
-						  "Request is not permitted by tenant policy")
-
-		try:
-			def generate():
-				loaded = manager.load(
-					model_id,
-					model_version,
-					device=getattr(engine, "device", "cpu"),
-					precision=getattr(engine, "precision", "fp32"),
-				)
-				prompt_tokens = loaded.tokenizer.encode(
-					prompt, add_bos=True, add_eos=False,
-				)
-				if len(prompt_tokens) > request_guard.quota.max_prompt_tokens:
-					raise _PromptLimitError
-				context_length = loaded.manifest.get("context_length")
-				if context_length is not None and len(prompt_tokens) > context_length:
-					raise _PromptLimitError
-				return engine.generate(
-					prompt,
+			result = inference_service.generate(
+				InferenceContext(
+					principal=principal,
+					request_id=request_id,
+					caller="public_api",
+					purpose="text_generation",
+				),
+				GenerationRequest(
+					prompt=prompt,
 					model_id=model_id,
 					model_version=model_version,
-					manager=manager,
 					options=options,
-				)
-
-			result = monitor.run(
-				generate,
-				component="generation",
-				request_id=request_id,
-				tenant_id=principal.tenant_id,
-				model_id=model_id,
-				model_version=model_version,
+				),
 			)
-		except _PromptLimitError:
+		except PromptLimitError:
 			return _error(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, "prompt_limit_exceeded",
 						  "Prompt exceeds the tenant or model context limit")
+		except GenerationLimitError:
+			return _error(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, "generation_limit_exceeded",
+						  "max_new_tokens exceeds the tenant limit")
+		except InferenceAuthorizationError:
+			return _error(start_response, HTTPStatus.FORBIDDEN, "forbidden", "Request is not authorized")
+		except (PermissionError, InferenceCapacityError):
+			return _error(start_response, HTTPStatus.TOO_MANY_REQUESTS, "request_limit_exceeded",
+						  "Request is not permitted by tenant policy or capacity")
 		except GenerationError:
 			return _error(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, "inference_failed",
 						  "Generation could not be completed",

@@ -11,6 +11,7 @@ from ..data.governance.retention import (
 	retention_expiry,
 	validate_retention_policy,
 )
+from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ..integration import TenantPrincipal, authorize_tenant
 from .models import RecommendationFeedback
 from .storage import RecommendationRepository
@@ -74,10 +75,6 @@ _ALLOWED_TOOL_TYPES = {
 	"self_reflection", "physical_wellness",
 }
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:-]{1,160}$")
-
-
-class ConsentVerifier(Protocol):
-	def is_authorized(self, tenant_id: str, subject_ref: str, consent_ref: str, purpose: str) -> bool: ...
 
 
 class ProfessionalVerificationLookup(Protocol):

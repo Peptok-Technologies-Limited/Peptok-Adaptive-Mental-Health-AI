@@ -11,6 +11,7 @@ class SafetyAssessment:
 	allowed: bool
 	escalation_required: bool = False
 	reason_code: str = "allowed"
+	decision_ref: str | None = None
 
 
 class SafetyGate(Protocol):
@@ -35,6 +36,7 @@ class RAGResponse:
 	citations: tuple[dict[str, Any], ...]
 	limitations: tuple[str, ...]
 	escalation_required: bool = False
+	safety_decision_ref: str | None = None
 
 
 class KnowledgeRAG:
@@ -63,6 +65,20 @@ class KnowledgeRAG:
 				"safety_unavailable", "",
 				(), ("A configured safety assessment is required before generation.",),
 			)
+		assessment = self.safety_gate.assess(query, ())
+		if not isinstance(assessment, SafetyAssessment):
+			raise TypeError("Safety gate must return SafetyAssessment")
+		if not assessment.allowed or assessment.escalation_required:
+			escalating = assessment.escalation_required
+			return RAGResponse(
+				"escalation_required" if escalating else "safety_blocked",
+				"",
+				(),
+				("A safety escalation is required.",) if escalating else (assessment.reason_code,),
+				escalating,
+				assessment.decision_ref if escalating else None,
+			)
+
 		retrieval = self.repository.search(
 			tenant_id, query, filters=filters, top_k=top_k, mode=mode, purpose=purpose,
 		)
@@ -70,14 +86,6 @@ class KnowledgeRAG:
 			return RAGResponse(
 				"no_reliable_knowledge", "",
 				(), ("No approved, current, permissioned knowledge matched this request.",),
-			)
-		assessment = self.safety_gate.assess(query, retrieval.chunks)
-		if not isinstance(assessment, SafetyAssessment):
-			raise TypeError("Safety gate must return SafetyAssessment")
-		if not assessment.allowed or assessment.escalation_required:
-			return RAGResponse(
-				"escalation_required" if assessment.escalation_required else "safety_blocked",
-				"", (), (assessment.reason_code,), assessment.escalation_required,
 			)
 		draft = self.generator.generate(query, retrieval.chunks)
 		if not isinstance(draft, GroundedDraft) or not draft.text.strip():

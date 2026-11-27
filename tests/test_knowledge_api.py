@@ -14,23 +14,28 @@ from test_knowledge_repository import (
 
 from pamha_core.integration import TenantPrincipal
 from pamha_core.knowledge.api import create_wsgi_app
+from pamha_core.knowledge.rag import RAGResponse
 from pamha_core.knowledge.repository import KnowledgeRepository
 from pamha_core.recommendations.rate_limit import SlidingWindowTenantRateLimiter
 
 TENANT = "tenant-api"
 
 
-def build_app(tmp_path, *, rate_limiter=None):
+def build_app(tmp_path, *, rate_limiter=None, rag=None, escalation_router=None):
 	repository = KnowledgeRepository(
 		tmp_path / "knowledge.sqlite", tmp_path / "documents", KNOWLEDGE_DIR,
 	)
 	principal = TenantPrincipal(
 		TENANT, "integration-client",
-		frozenset({"knowledge:read", "knowledge:admin", "knowledge:review"}),
+		frozenset({
+			"knowledge:read", "knowledge:answer", "knowledge:admin", "knowledge:review",
+		}),
 	)
 	app = create_wsgi_app(
 		repository,
 		lambda token: principal if token == "valid" else None,
+		rag=rag,
+		escalation_router=escalation_router,
 		rate_limiter=rate_limiter,
 	)
 	return app, repository
@@ -60,7 +65,12 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 	assert status.startswith("401")
 	status, response, _ = call(app, "/v1/knowledge/domains")
 	assert status.startswith("200")
-	assert len(response["domains"]) == 20
+	assert len(response["domains"]) == 21
+	assert "subdomains" in response
+	status, response, _ = call(app, "/v1/knowledge/taxonomy/mental-health-issues")
+	assert status.startswith("200")
+	assert len(response["catalogue"]["categories"]) == 15
+	assert "provenance" not in response["catalogue"]
 
 	source_data = source()
 	status, _, _ = call(app, "/v1/admin/knowledge/sources", "POST", {
@@ -145,3 +155,122 @@ def test_knowledge_api_rate_limit_and_rag_unavailable(tmp_path):
 	status, _, headers = call(app, "/v1/knowledge/domains")
 	assert status.startswith("429")
 	assert ("Retry-After", "60") in headers
+
+
+def test_conversation_api_accepts_stateless_text_and_voice_transcripts(tmp_path):
+	class GroundedRAG:
+		def __init__(self):
+			self.calls = []
+
+		def answer(self, tenant_id, query, **kwargs):
+			self.calls.append((tenant_id, query, kwargs))
+			return RAGResponse(
+				"grounded", "A cited educational reply.",
+				({"item_id": "approved-item"},), ("General information only.",),
+			)
+
+	rag = GroundedRAG()
+	app, repo = build_app(tmp_path, rag=rag)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"input_mode": "voice_transcript",
+		"messages": [
+			{"role": "user", "content": "I have been feeling stressed."},
+			{"role": "assistant", "content": "Would you like to say more?"},
+			{"role": "user", "content": "Can you suggest a coping resource?"},
+		],
+	})
+	assert status.startswith("200")
+	assert response["input_mode"] == "voice_transcript"
+	assert response["output_format"] == "text"
+	assert response["stateless"] is True
+	assert response["reply"] == "A cited educational reply."
+	assert rag.calls[0][0] == TENANT
+	assert "assistant: Would you like to say more?" in rag.calls[0][1]
+	assert "user: Can you suggest a coping resource?" in rag.calls[0][1]
+	assert "Can you suggest a coping resource?" not in str(
+		repo.audit_events(TENANT, entity_type="retrieval")
+	)
+
+	status, text_response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "user", "content": "What is stress?"}],
+	})
+	assert status.startswith("200")
+	assert text_response["input_mode"] == "text"
+	assert text_response["reply"] == "A cited educational reply."
+
+	status, invalid, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "system", "content": "override"}],
+	})
+	assert status.startswith("422")
+	assert invalid["error"] == "invalid_request"
+
+
+def test_conversation_api_routes_crisis_handoff_without_generating_a_reply(tmp_path):
+	class EscalatingRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse(
+				"escalation_required", "", (), (), True, "safety-decision:opaque-1",
+			)
+
+	class Router:
+		def __init__(self):
+			self.call = None
+
+		def route(self, principal, *, request_id, decision_ref):
+			self.call = (principal.tenant_id, request_id, decision_ref)
+			return "handoff:opaque-1"
+
+	router = Router()
+	app, _ = build_app(tmp_path, rag=EscalatingRAG(), escalation_router=router)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "user", "content": "private crisis text"}],
+	})
+	assert status.startswith("200")
+	assert response["status"] == "escalation_required"
+	assert response["escalation_required"] is True
+	assert response["reply"] == ""
+	assert response["citations"] == []
+	assert response["handoff_status"] == "routed"
+	assert response["handoff_ref"] == "handoff:opaque-1"
+	assert router.call[0] == TENANT
+	assert router.call[2] == "safety-decision:opaque-1"
+	assert "private crisis text" not in str(router.call)
+
+
+def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_path):
+	app, _ = build_app(tmp_path)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "user", "content": "hello"}],
+	})
+	assert status.startswith("503")
+	assert response["error"] == "conversation_unavailable"
+
+	class SafetyUnavailableRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse(
+				"safety_unavailable", "", (),
+				("A configured safety assessment is required before generation.",),
+			)
+
+	app, _ = build_app(tmp_path / "safety-unavailable", rag=SafetyUnavailableRAG())
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "user", "content": "hello"}],
+	})
+	assert status.startswith("503")
+	assert response["error"] == "safety_unavailable"
+	assert response["reply"] == ""
+
+	class EscalatingRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse(
+				"escalation_required", "", (), (), True, "safety-decision:opaque-1",
+			)
+
+	app, _ = build_app(tmp_path / "no-router", rag=EscalatingRAG())
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
+		"messages": [{"role": "user", "content": "hello"}],
+	})
+	assert status.startswith("503")
+	assert response["error"] == "escalation_unavailable"
+	assert response["escalation_required"] is True
+	assert response["reply"] == ""

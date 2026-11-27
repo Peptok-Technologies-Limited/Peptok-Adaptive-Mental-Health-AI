@@ -956,7 +956,8 @@ class KnowledgeRepository:
 			self.taxonomy.domains, self.taxonomy.subdomains, self.taxonomy.collections,
 			self.taxonomy.capabilities, self.taxonomy.relationships,
 			{**self.taxonomy.sources, source["source_id"]: source}, self.taxonomy.modules,
-			self.taxonomy.item_validator, self.taxonomy.source_validator,
+			self.taxonomy.issue_catalog, self.taxonomy.item_validator,
+			self.taxonomy.source_validator, self.taxonomy.issue_record_validator,
 		)
 
 	@staticmethod

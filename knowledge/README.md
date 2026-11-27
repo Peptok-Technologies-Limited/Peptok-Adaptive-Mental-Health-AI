@@ -4,9 +4,9 @@ This directory is the authoritative, versioned taxonomy and governance contract 
 
 ## Contents
 
-- `taxonomy/`: domain/subdomain registry, six collections, cross-cutting capabilities, relationships, and module routing declarations.
+- `taxonomy/`: domain/subdomain registry, six collections, cross-cutting capabilities, relationships, module routing declarations, and the Mental Health Issues & Conditions catalogue.
 - `sources/`: governed source registry. Register sources only after rights and review requirements are met.
-- `schemas/`: JSON Schemas for source records and retrieval-ready item metadata.
+- `schemas/`: JSON Schemas for source records, retrieval-ready item metadata, and structured mental-health issue records.
 - `governance/`: evidence, clinical/safety review, and lifecycle requirements.
 - `ingestion/` and `retrieval/`: implementation guidance and known limitations for the local service.
 - `tests/`: taxonomy and metadata contract tests.
@@ -20,6 +20,16 @@ Machine-readable files use JSON, matching the repository's existing contract con
 3. **Knowledge retrieval** is implemented as keyword retrieval with optional, operator-configured local embeddings. The module mappings remain routing declarations, not live module integrations.
 4. **PAMHA-Core** is model/training infrastructure. Taxonomy or retrieved knowledge is not fed into model training unless separately authorized, reviewed, and explicitly configured.
 5. **PAMHA modules** apply relevant knowledge only within their capabilities, consent, safety policy, and limitations.
+
+## Mental Health Issues & Conditions taxonomy
+
+The taxonomy is an additive domain in the existing registry: 15 category subdomains contain 83 issue titles. The 20 additional flat-list titles are retained separately as listing labels, with explicit links to related canonical taxonomy entries. Clinical conditions, topics, identity topics, professional/medico-legal services, assessments, and support-information labels have distinct record types; a relationship does not assert clinical equivalence. No supplied title explicitly identifies a medico-legal service.
+
+The catalogue in `taxonomy/mental_health_issues_conditions.json` is taxonomy-only and carries no source-provenance metadata. Its intended future purpose is to organize evidence-based, clinically reviewed education and support for understanding, coping, prevention where supported, recovery, and appropriate referral. The catalogue itself contains labels, not clinical guidance or outcome guarantees, and remains pending clinical review. Its authenticated read-only taxonomy endpoint is `/v1/knowledge/taxonomy/mental-health-issues`. The endpoint does not retrieve clinical education and its existence does not approve any record. Source provenance and rights review remain mandatory for corpus documents and substantive knowledge items.
+
+`schemas/mental-health-issue-record.schema.json` defines the record fields available for later evidence-backed completion, including aliases, clinical references, review assignment/status, approval time, review schedule, version history, and escalation/referral fields. Taxonomy-only records omit provenance; any non-taxonomy clinical record must include source provenance. Clinical fields are intentionally unpopulated. This is not a clinically complete domain or a source-registry entry.
+
+The taxonomy version is 1.2.0. No database migration, corpus ingestion, tokenizer fitting, model training, or clinical approval is included. See the [architecture and migration note](../docs/PAMHA_KNOWLEDGE_ARCHITECTURE.md#mental-health-issues--conditions-taxonomy-integration).
 
 ## Local implementation
 

@@ -1,5 +1,5 @@
 {
-  "taxonomy_version": "1.1.0",
+  "taxonomy_version": "1.2.0",
   "domains": [
     {
       "id": "psychology",
@@ -240,6 +240,18 @@
       },
       "keywords": ["research", "evidence", "clinical studies", "methodology", "validation"],
       "applicable_populations": ["professionals", "researchers", "caregivers", "adolescents", "adults", "older_adults"]
+    },
+    {
+      "id": "mental_health_issues_conditions",
+      "name": "Mental Health Issues & Conditions",
+      "family": "clinical_scientific",
+      "description": "Organizes mental-health topics and future evidence-based knowledge to help users understand issues, develop coping strategies, reduce risks where supported, support recovery, and find appropriate professional care. Taxonomy labels are not clinical knowledge or diagnoses, and no outcome is guaranteed.",
+      "scope": {
+        "includes": ["Versioned topic taxonomy and terminology relationships", "Future separately researched and clinically governed education, coping, prevention, recovery, and referral resources"],
+        "excludes": ["Diagnosis from user activity", "Unreviewed clinical advice", "Service or assessment labels treated as conditions", "Guaranteed prevention, cure, or recovery claims"]
+      },
+      "keywords": ["mental health conditions", "mental health issues", "clinical topics", "services", "assessments"],
+      "applicable_populations": ["not_assessed"]
     }
   ]
 }

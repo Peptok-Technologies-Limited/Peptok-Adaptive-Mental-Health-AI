@@ -1,4 +1,4 @@
-"""Provenance-preserving, in-memory longitudinal wellbeing state prototype."""
+"""Provenance-preserving longitudinal wellbeing state services."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from enum import Enum
 from typing import Protocol
 
 from ..integration import TenantPrincipal, authorize_tenant
+from ..intelligence.contracts import EngineConsentVerifier as StateConsentVerifier
 
 DATA_PURPOSE_LONGITUDINAL_STATE = "pamha.longitudinal_state"
 STATE_WRITE_SCOPE = "state:observations:write"
@@ -39,13 +40,6 @@ class RetractionReason(str, Enum):
 	CORRECTED = "corrected"
 	WITHDRAWN = "withdrawn"
 	REMOVED_BY_REQUEST = "removed_by_request"
-
-
-class StateConsentVerifier(Protocol):
-	def is_authorized(
-		self, tenant_id: str, subject_ref: str, consent_ref: str, purpose: str,
-	) -> bool:
-		...
 
 
 def _opaque(value: object, name: str, *, maximum: int = 160) -> str:
@@ -153,20 +147,99 @@ class StateSnapshot:
 		object.__setattr__(self, "as_of", _aware(self.as_of, "as_of"))
 
 
-class LongitudinalStateModel:
-	"""Small in-memory event store and deterministic projection.
+class StateRepository(Protocol):
+	def add_observation(self, observation: StateObservation) -> None: ...
+	def observation(
+		self, tenant_id: str, subject_ref: str, observation_id: str,
+	) -> StateObservation | None: ...
+	def observations(self, tenant_id: str, subject_ref: str) -> tuple[StateObservation, ...]: ...
+	def add_retraction(self, event: StateRetraction) -> None: ...
+	def retractions(self, tenant_id: str, subject_ref: str) -> tuple[StateRetraction, ...]: ...
+	def delete_subject(self, tenant_id: str, subject_ref: str) -> int: ...
 
-	This implementation is a research prototype, not durable production storage.
-	The caller supplies trusted tenant identity and a purpose-specific consent
-	verifier. Reported and inferred evidence remain separate in all projections.
+
+class InMemoryStateRepository:
+	"""Default process-local repository retained for compatibility and tests."""
+
+	def __init__(self) -> None:
+		self._observations: dict[tuple[str, str], list[StateObservation]] = {}
+		self._retractions: dict[tuple[str, str], list[StateRetraction]] = {}
+
+	def add_observation(self, observation: StateObservation) -> None:
+		key = (observation.tenant_id, observation.subject_ref)
+		records = self._observations.setdefault(key, [])
+		existing = next(
+			(item for item in records if item.observation_id == observation.observation_id),
+			None,
+		)
+		if existing is not None:
+			if existing != observation:
+				raise ValueError("observation_id already exists with different content")
+			return
+		records.append(observation)
+
+	def observation(
+		self, tenant_id: str, subject_ref: str, observation_id: str,
+	) -> StateObservation | None:
+		return next(
+			(
+				item for item in self._observations.get((tenant_id, subject_ref), ())
+				if item.observation_id == observation_id
+			),
+			None,
+		)
+
+	def observations(self, tenant_id: str, subject_ref: str) -> tuple[StateObservation, ...]:
+		return tuple(self._observations.get((tenant_id, subject_ref), ()))
+
+	def add_retraction(self, event: StateRetraction) -> None:
+		key = (event.tenant_id, event.subject_ref)
+		records = self._retractions.setdefault(key, [])
+		if any(item.observation_id == event.observation_id for item in records):
+			raise ValueError("Observation has already been retracted")
+		if any(
+			item.event_id == event.event_id
+			for (tenant_id, _), tenant_records in self._retractions.items()
+			if tenant_id == event.tenant_id
+			for item in tenant_records
+		):
+			raise ValueError("Retraction event_id must be unique within the tenant")
+		records.append(event)
+
+	def retractions(self, tenant_id: str, subject_ref: str) -> tuple[StateRetraction, ...]:
+		return tuple(self._retractions.get((tenant_id, subject_ref), ()))
+
+	def delete_subject(self, tenant_id: str, subject_ref: str) -> int:
+		key = (tenant_id, subject_ref)
+		deleted = len(self._observations.pop(key, ()))
+		deleted += len(self._retractions.pop(key, ()))
+		return deleted
+
+
+class LongitudinalStateModel:
+	"""Consent-gated event service and deterministic projection.
+
+	The default is process-local for backwards compatibility. Supply a durable
+	repository for persistence; production requires an encrypted, access-isolated
+	database backend. Reported and inferred evidence remain separate.
 	"""
 
-	def __init__(self, consent_verifier: StateConsentVerifier):
+	def __init__(
+		self,
+		consent_verifier: StateConsentVerifier,
+		repository: StateRepository | None = None,
+	):
 		if not callable(getattr(consent_verifier, "is_authorized", None)):
 			raise ValueError("consent_verifier must implement is_authorized")
 		self.consent_verifier = consent_verifier
-		self._observations: dict[tuple[str, str], list[StateObservation]] = {}
-		self._retractions: dict[tuple[str, str], list[StateRetraction]] = {}
+		if repository is None:
+			repository = InMemoryStateRepository()
+		if not all(callable(getattr(repository, name, None)) for name in (
+			"add_observation", "observation", "observations",
+			"add_retraction", "retractions", "delete_subject",
+		)):
+			raise ValueError("repository must implement the StateRepository contract")
+		self.repository = repository
 
 	def record(self, principal: TenantPrincipal, observation: StateObservation) -> None:
 		if not isinstance(observation, StateObservation):
@@ -178,14 +251,7 @@ class LongitudinalStateModel:
 		now = datetime.now(timezone.utc)
 		if observation.observed_at > now or observation.recorded_at > now:
 			raise ValueError("Observation timestamps must not be in the future")
-		key = (principal.tenant_id, observation.subject_ref)
-		records = self._observations.setdefault(key, [])
-		existing = next((item for item in records if item.observation_id == observation.observation_id), None)
-		if existing is not None:
-			if existing != observation:
-				raise ValueError("observation_id already exists with different content")
-			return
-		records.append(observation)
+		self.repository.add_observation(observation)
 
 	def retract(
 		self, principal: TenantPrincipal, event: StateRetraction,
@@ -196,22 +262,14 @@ class LongitudinalStateModel:
 		self._require_consent(principal.tenant_id, event.subject_ref, event.consent_ref)
 		if event.retracted_at > datetime.now(timezone.utc):
 			raise ValueError("retracted_at must not be in the future")
-		key = (principal.tenant_id, event.subject_ref)
-		records = self._observations.get(key, [])
-		observation = next(
-			(item for item in records if item.observation_id == event.observation_id),
-			None,
+		observation = self.repository.observation(
+			principal.tenant_id, event.subject_ref, event.observation_id,
 		)
 		if observation is None or observation.consent_ref != event.consent_ref:
 			raise ValueError("Retraction must reference an observation under the same consent")
-		retractions = self._retractions.setdefault(key, [])
-		if any(item.observation_id == event.observation_id for item in retractions):
-			raise ValueError("Observation has already been retracted")
-		if any(item.event_id == event.event_id for item in retractions):
-			raise ValueError("Retraction event_id must be unique")
 		if event.retracted_at < observation.recorded_at:
 			raise ValueError("Retraction must not precede the observation record")
-		retractions.append(event)
+		self.repository.add_retraction(event)
 
 	def snapshot(
 		self, principal: TenantPrincipal, tenant_id: str, subject_ref: str,
@@ -224,14 +282,15 @@ class LongitudinalStateModel:
 		cutoff = _aware(as_of or datetime.now(timezone.utc), "as_of")
 		if cutoff > datetime.now(timezone.utc):
 			raise ValueError("as_of must not be in the future")
-		key = (tenant_id, subject_ref)
+		observations = self.repository.observations(tenant_id, subject_ref)
+		retractions = self.repository.retractions(tenant_id, subject_ref)
 		retracted = {
-			event.observation_id for event in self._retractions.get(key, ())
+			event.observation_id for event in retractions
 			if event.consent_ref == consent_ref and event.retracted_at <= cutoff
 		}
 		history = tuple(sorted(
 			(
-				item for item in self._observations.get(key, ())
+				item for item in observations
 				if item.consent_ref == consent_ref
 				and item.recorded_at <= cutoff
 				and item.observed_at <= cutoff
@@ -271,10 +330,9 @@ class LongitudinalStateModel:
 		self, principal: TenantPrincipal, tenant_id: str, subject_ref: str,
 	) -> int:
 		authorize_tenant(principal, tenant_id, STATE_ERASE_SCOPE)
-		key = (tenant_id, _opaque(subject_ref, "subject_ref"))
-		deleted = len(self._observations.pop(key, ()))
-		deleted += len(self._retractions.pop(key, ()))
-		return deleted
+		return self.repository.delete_subject(
+			tenant_id, _opaque(subject_ref, "subject_ref"),
+		)
 
 	def _require_consent(
 		self, tenant_id: str, subject_ref: str, consent_ref: str,
@@ -291,13 +349,15 @@ class LongitudinalStateModel:
 
 __all__ = [
 	"DATA_PURPOSE_LONGITUDINAL_STATE",
-	"EvidenceClass",
-	"LongitudinalStateModel",
-	"RetractionReason",
 	"STATE_ERASE_SCOPE",
 	"STATE_READ_SCOPE",
 	"STATE_WRITE_SCOPE",
+	"EvidenceClass",
+	"InMemoryStateRepository",
+	"LongitudinalStateModel",
+	"RetractionReason",
 	"StateObservation",
+	"StateRepository",
 	"StateRetraction",
 	"StateSnapshot",
 ]

@@ -1,0 +1,156 @@
+{
+  "catalog_version": "v1",
+  "api_version": "v1",
+  "scope_note": "Scopes are service-level references; the exact scope required depends on the route and operation.",
+  "services": [
+    {
+      "service_id": "assessments",
+      "name": "Assessment API",
+      "status": "reference_available",
+      "required_services": ["assessments"],
+      "route_prefixes": ["/v1/assessments"],
+      "scopes": ["assessments:submit"],
+      "description": "Submits explicitly enabled, structured platform signals to the assessment processor.",
+      "limitations": ["Outputs depend on the injected processor; this route does not itself provide clinical assessment."]
+    },
+    {
+      "service_id": "engines",
+      "name": "PAMHA Intelligence Engine APIs",
+      "status": "reference_available",
+      "required_services": ["engines"],
+      "route_prefixes": ["/v1/engines", "/v1/engine-openapi.json"],
+      "scopes": ["engine-specific; see the configured OpenAPI contract"],
+      "description": "Composes the ten authenticated backend intelligence services under the shared versioned engine contract.",
+      "limitations": ["All ten services must be configured; engine-specific model, clinical, risk, and enterprise providers remain deployment requirements."]
+    },
+    {
+      "service_id": "conversation",
+      "name": "Conversation API",
+      "status": "integration_boundary",
+      "required_services": ["knowledge"],
+      "route_prefixes": ["/v1/knowledge/conversations"],
+      "scopes": ["knowledge:read", "knowledge:answer", "knowledge:redistribute", "knowledge:admin", "knowledge:review", "knowledge:audit"],
+      "description": "Stateless text conversation over caller-provided history, including voice transcripts.",
+      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, and generator are required; crisis detection is not provided."]
+    },
+    {
+      "service_id": "emotion",
+      "name": "Emotion API",
+      "status": "integration_boundary",
+      "required_services": ["engines"],
+      "route_prefixes": ["/v1/engines/emotional_intelligence/interpretations"],
+      "scopes": ["emotion:interpret"],
+      "description": "Provider-gated emotional signal interpretation through the Emotional Intelligence Engine.",
+      "limitations": ["A trusted provider is required; outputs are not diagnoses or clinically validated assessments."]
+    },
+    {
+      "service_id": "enterprise",
+      "name": "Enterprise API",
+      "status": "integration_boundary",
+      "required_services": ["engines"],
+      "route_prefixes": ["/v1/engines/enterprise_intelligence/insights"],
+      "scopes": ["enterprise:aggregate"],
+      "description": "Role-gated, tenant-scoped aggregate insights through the Enterprise Intelligence Engine.",
+      "limitations": ["A trusted aggregate provider and privacy review are required; minimum cohort suppression alone does not guarantee anonymity."]
+    },
+    {
+      "service_id": "insights",
+      "name": "Insight API",
+      "status": "reference_available",
+      "required_services": ["insights"],
+      "route_prefixes": ["/v1/insights"],
+      "scopes": ["insights:generate"],
+      "description": "Generates descriptive reports from authorized structured observations.",
+      "limitations": ["The deterministic reference engine does not analyze raw journal text or establish clinical conclusions."]
+    },
+    {
+      "service_id": "knowledge",
+      "name": "Knowledge API",
+      "status": "reference_available",
+      "required_services": ["knowledge"],
+      "route_prefixes": ["/v1/knowledge", "/v1/admin/knowledge"],
+      "scopes": ["knowledge:read", "knowledge:answer"],
+      "description": "Provides governed taxonomy, knowledge retrieval, and optional guarded answer routes.",
+      "limitations": ["Clinical safety and generation providers are injected; taxonomy is not clinical advice."]
+    },
+    {
+      "service_id": "recommendations",
+      "name": "Recommendation API",
+      "status": "reference_available",
+      "required_services": ["recommendations"],
+      "route_prefixes": ["/v1/recommendations"],
+      "scopes": [
+        "recommendations:intelligence:generate",
+        "recommendations:intelligence:read",
+        "recommendations:intelligence:history",
+        "recommendations:intelligence:preferences:read",
+        "recommendations:intelligence:preferences:write",
+        "recommendations:intelligence:dismiss",
+        "recommendations:intelligence:explain",
+        "recommendations:feedback:write",
+        "recommendations:evaluation:events:write",
+        "recommendations:evaluation:reports:read",
+        "recommendations:operations:metrics:read",
+        "recommendations:content:read",
+        "recommendations:content:write",
+        "recommendations:content:review",
+        "recommendations:content:rights:review",
+        "recommendations:content:source:verify",
+        "recommendations:coping:read",
+        "recommendations:coping:write",
+        "recommendations:professionals:read",
+        "recommendations:professionals:write",
+        "recommendations:professionals:verification:import",
+        "recommendations:referrals:write",
+        "recommendations:groups:read",
+        "recommendations:groups:write",
+        "recommendations:groups:moderate",
+        "recommendations:audit:read",
+        "recommendations:privacy:erase",
+        "recommendations:safety:escalate"
+      ],
+      "description": "Provides scoped wellness recommendations and related content, coping, and professional-service routes.",
+      "limitations": ["Availability depends on configured providers, catalogs, tenant policy, and consent."]
+    },
+    {
+      "service_id": "safety",
+      "name": "Safety API",
+      "status": "integration_boundary",
+      "required_services": [],
+      "route_prefixes": [],
+      "scopes": [],
+      "description": "Safety integration consumes trusted externally issued assessments and can withhold or route through a host workflow.",
+      "limitations": ["No PAMHA-hosted crisis detector, emergency contact service, or standalone Safety API is implemented."]
+    },
+    {
+      "service_id": "screening",
+      "name": "Screening API",
+      "status": "not_implemented",
+      "required_services": [],
+      "route_prefixes": [],
+      "scopes": [],
+      "description": "Future governed workflows around validated screening instruments.",
+      "limitations": ["No screening endpoint or validated instrument workflow is available."]
+    },
+    {
+      "service_id": "scores",
+      "name": "Wellbeing Assessment API",
+      "status": "reference_available",
+      "required_services": ["scores"],
+      "route_prefixes": ["/v1/scores"],
+      "scopes": ["scores:calculate", "scores:history:read", "scores:history:delete"],
+      "description": "Calculates provisional deterministic wellbeing scores from self-reported structured indicators.",
+      "limitations": ["The prototype is not a validated psychometric or clinical instrument."]
+    },
+    {
+      "service_id": "therapist",
+      "name": "Professional Assistance API",
+      "status": "reference_available",
+      "required_services": ["verification", "recommendations"],
+      "route_prefixes": ["/v1/verifications", "/v1/recommendations/professionals"],
+      "scopes": ["verifications:submit", "verifications:monitor", "recommendations:professionals:read"],
+      "description": "Supports provider-backed professional claim verification and professional-service discovery routes.",
+      "limitations": ["Verification is provider-backed and does not guarantee suitability, clinical quality, or a final professional approval."]
+    }
+  ]
+}

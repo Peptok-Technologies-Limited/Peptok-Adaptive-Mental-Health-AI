@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAMHA mental-health issue knowledge record",
+  "description": "Structured record contract. Taxonomy imports may omit clinical fields until independently researched and reviewed.",
+  "type": "object",
+  "required": ["item_id", "canonical_name", "alternative_names", "category_id", "record_type", "knowledge_status", "clinical_review_status", "knowledge_version"],
+  "properties": {
+    "item_id": {"type": "string", "minLength": 1},
+    "canonical_name": {"type": "string", "minLength": 1},
+    "alternative_names": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "category_id": {"type": "string", "minLength": 1},
+    "subcategory_id": {"type": ["string", "null"]},
+    "record_type": {"enum": ["condition", "topic", "identity_topic", "service", "professional_service", "medico_legal_service", "assessment", "support_information"]},
+    "knowledge_status": {"enum": ["taxonomy_only", "draft", "pending_review", "approved", "restricted", "rejected", "withdrawn"]},
+    "definition": {"type": ["string", "null"]},
+    "overview": {"type": ["string", "null"]},
+    "common_signs_and_symptoms": {"type": "array", "items": {"type": "string"}},
+    "common_experiences": {"type": "array", "items": {"type": "string"}},
+    "contributing_factors": {"type": "array", "items": {"type": "string"}},
+    "risk_factors": {"type": "array", "items": {"type": "string"}},
+    "impact_on_everyday_life": {"type": ["string", "null"]},
+    "related_conditions_and_differentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item_id", "relationship"],
+        "properties": {
+          "item_id": {"type": "string", "minLength": 1},
+          "relationship": {"type": "string", "minLength": 1},
+          "description": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "evidence_based_support_approaches": {"type": "array", "items": {"type": "string"}},
+    "treatment_approaches": {"type": "array", "items": {"type": "string"}},
+    "relevant_wellness_exercises_and_tools": {"type": "array", "items": {"type": "string"}},
+    "relevant_therapist_specialisations": {"type": "array", "items": {"type": "string"}},
+    "referral_guidance": {"type": ["string", "null"]},
+    "urgent_escalation_considerations": {"type": ["string", "null"]},
+    "age_applicability": {"type": "array", "uniqueItems": true, "items": {"enum": ["children", "adolescents", "adults", "older_adults", "not_assessed"]}},
+    "clinical_references": {"type": "array", "items": {"type": "string"}},
+    "last_reviewed_date": {"type": ["string", "null"], "format": "date"},
+    "provenance_ref": {"type": "string", "minLength": 1},
+    "source_provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "source_url", "source_locator", "source_role"],
+        "properties": {
+          "source_id": {"type": "string", "minLength": 1},
+          "source_url": {"type": "string", "format": "uri"},
+          "source_locator": {"type": ["string", "null"]},
+          "source_role": {"const": "clinical_reference"},
+          "accessed_on": {"type": ["string", "null"], "format": "date"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "clinical_review_status": {"enum": ["pending", "approved", "restricted", "rejected", "withdrawn"]},
+    "clinical_review": {
+      "type": "object",
+      "required": ["status", "assigned_reviewer", "approval_timestamp", "last_reviewed_on", "review_due_on", "expires_on", "revoked_on"],
+      "properties": {
+        "status": {"enum": ["pending", "approved", "restricted", "rejected", "withdrawn"]},
+        "assigned_reviewer": {"type": ["string", "null"]},
+        "approval_timestamp": {"type": ["string", "null"], "format": "date-time"},
+        "last_reviewed_on": {"type": ["string", "null"], "format": "date"},
+        "review_due_on": {"type": ["string", "null"], "format": "date"},
+        "expires_on": {"type": ["string", "null"], "format": "date"},
+        "revoked_on": {"type": ["string", "null"], "format": "date"},
+        "review_notes_ref": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "knowledge_version": {"type": "string", "minLength": 1},
+    "supersedes_item_id": {"type": ["string", "null"]},
+    "correction_of_item_id": {"type": ["string", "null"]},
+    "correction_reason": {"type": ["string", "null"]},
+    "version_history": {"type": "array", "items": {"type": "string"}}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"knowledge_status": {"const": "taxonomy_only"}},
+        "required": ["knowledge_status"]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["provenance_ref"]},
+            {"required": ["source_provenance"]}
+          ]
+        }
+      },
+      "else": {
+        "required": ["provenance_ref", "source_provenance"]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

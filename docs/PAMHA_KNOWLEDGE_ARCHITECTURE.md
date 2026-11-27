@@ -8,7 +8,7 @@ PAMHA-Core model training, the governed knowledge corpus, retrieval infrastructu
 
 ## Taxonomy
 
-The 20 domain IDs, descriptions, scope boundaries, keywords, and applicable populations are maintained in [`domains.json`](../knowledge/taxonomy/domains.json). Subdomain definitions are in [`subdomains.json`](../knowledge/taxonomy/subdomains.json); typed relationships are in [`domain_relationships.json`](../knowledge/taxonomy/domain_relationships.json). Identifiers are stable machine interfaces: do not rename or repurpose an ID without a taxonomy version change and migration.
+The 21 domain IDs, descriptions, scope boundaries, keywords, and applicable populations are maintained in [`domains.json`](../knowledge/taxonomy/domains.json). Subdomain definitions are in [`subdomains.json`](../knowledge/taxonomy/subdomains.json); typed relationships are in [`domain_relationships.json`](../knowledge/taxonomy/domain_relationships.json). Identifiers are stable machine interfaces: do not rename or repurpose an ID without a taxonomy version change and migration.
 
 | Collection | Coverage |
 | --- | --- |
@@ -17,7 +17,7 @@ The 20 domain IDs, descriptions, scope boundaries, keywords, and applicable popu
 | Therapeutic and Professional Knowledge | Psychotherapy/counselling, trauma, dependencies, ethics, treatments |
 | Assessment and Measurement Knowledge | Mental-health assessment and screening |
 | Safety and Crisis Knowledge | Crisis intervention, safeguarding, clinical pathways, professional ethics |
-| Cultural and Contextual Knowledge | Cross-cutting cultural, linguistic, developmental, geographic, and socioeconomic context across all 20 domains |
+| Cultural and Contextual Knowledge | Cross-cutting cultural, linguistic, developmental, geographic, and socioeconomic context across all 21 domains |
 
 Collection membership is intentionally overlapping. The eight target cross-cutting intelligence capabilities are represented in [`capabilities.json`](../knowledge/taxonomy/capabilities.json), alongside evidence governance as a separate supporting capability; none is an additional subject domain. Taxonomy declarations do not mean the computational capability is implemented.
 
@@ -35,9 +35,38 @@ The checked-in [`source registry`](../knowledge/sources/source_registry.json) re
 
 The local implementation uses the existing document extractors and data-cleaning helpers, preserves originals in a tenant-derived directory, screens extracted text for known PII/sensitive patterns, and stores review-pending knowledge items. The SQLite FTS5 index powers keyword retrieval. Optional sentence-transformer embeddings can be enabled with an operator-provided local model; semantic quality and model rights are not verified by code. Retrieval applies source/item rights, current-review, population, geography, language, and purpose filters before returning provenance. These safeguards are not a complete privacy classifier or a clinically validated quality system.
 
-The API is exposed through `pamha_core.knowledge.api.create_wsgi_app` and requires an authenticator callback that returns an existing `TenantPrincipal`. Routes cover taxonomy, search, optional guarded answer generation, source/document administration, reviews, updates, withdrawals, reprocessing, and audit events. Callers must provide actual credential verification and production deployment controls. See the [ingestion guide](../knowledge/ingestion/README.md) and [retrieval guide](../knowledge/retrieval/README.md).
+The API is exposed through `pamha_core.knowledge.api.create_wsgi_app` and requires an authenticator callback that returns an existing `TenantPrincipal`. Routes cover taxonomy, search, optional guarded answer generation, stateless text/transcript conversations, source/document administration, reviews, updates, withdrawals, reprocessing, and audit events. Callers must provide actual credential verification and production deployment controls. See the [ingestion guide](../knowledge/ingestion/README.md) and [retrieval guide](../knowledge/retrieval/README.md).
 
-The RAG boundary injects a safety gate and generator and abstains when either safety or approved evidence is unavailable. It checks generated citation IDs against retrieved chunks, but it does not assess whether a statement is clinically valid, detect crises, or replace PAMHA-Safety, human review, or emergency services. Knowledge retrieval is implemented as a foundation, not a validated reasoning capability. Cultural/linguistic, developmental, personalization, longitudinal, conversational, safety/risk, and recommendation computations remain unimplemented here; taxonomy declarations alone do not provide them.
+The RAG boundary injects a safety gate and generator and abstains when either safety or approved evidence is unavailable. Safety assessment runs before retrieval and generation. It checks generated citation IDs against retrieved chunks, but it does not assess whether a statement is clinically valid, detect crises, or replace PAMHA-Safety, human review, or emergency services. The conversation endpoint accepts caller-provided history without retaining it and supports voice transcripts only; it is hosted by the knowledge WSGI app, not mounted in `pamha_core.inference.service.create_app`. No deployment wiring currently connects that endpoint to the active model or supplies validated safety and escalation providers. Knowledge retrieval is implemented as a foundation, not a validated reasoning capability. Cultural/linguistic, developmental, personalization, longitudinal, conversational, safety/risk, and recommendation computations remain unimplemented here; taxonomy declarations alone do not provide them.
+
+## Mental Health Issues & Conditions taxonomy integration
+
+### Architecture audit
+
+- The existing `knowledge/` contract is the authoritative domain taxonomy and governance layer. The new domain extends it; it does not introduce another knowledge store.
+- `KnowledgeRepository` uses existing document extraction and cleaning helpers, stores separately from model-training corpora, and routes content through source/item review.
+- The source and retrieval-item contracts are `source.schema.json` and `knowledge-item.schema.json`; the separate local store is tenant-scoped SQLite. No production clinical content is checked into the corpus.
+- Retrieval uses SQLite FTS5 keyword search and optional operator-provided local embeddings. There is no hosted vector database in this implementation.
+- Returned chunks preserve item/source versions, source locator, and attribution. Retrieval rechecks current rights and clinical/item approval; pending or unreviewed items are not eligible.
+- Human source/item review operations exist in the authenticated knowledge API. Approval applies to a reviewed version; the API does not provide crisis detection or clinical validation.
+- The existing API supports taxonomy, search, guarded answer generation, and review/administration routes. The added `/v1/knowledge/taxonomy/mental-health-issues` endpoint exposes taxonomy labels only; it is not an educational content retrieval endpoint.
+- Corpus preparation and tokenizer fitting use separate governance paths. This taxonomy change does not authorize corpus ingestion or training. Existing purpose-specific three-authority controls remain applicable to training-corpus activities and are not bypassed or satisfied by this taxonomy import.
+
+### Imported hierarchy and records
+
+`Mental Health Knowledge` > `Mental Health Issues & Conditions` > 15 category subdomains. The imported source taxonomy contains 83 individual issue titles. The source page's 20 additional flat-list titles are maintained as separate `listing_labels`, linked to canonical issue IDs with typed relationships. This preserves exact repeated labels and similar-but-not-equivalent service titles without multiplying canonical issue records.
+
+Each issue record carries a stable ID, canonical title, category ID, title aliases where present in the supplied catalogue, a type distinguishing conditions, topics, identity topics, services (including professional and medico-legal), assessments, and support information, taxonomy-only status, and pending clinical review. Taxonomy records intentionally contain no source-provenance metadata. No supplied title explicitly identifies a medico-legal service. `mental-health-issue-record.schema.json` defines the structured fields for future research, including definitions, symptoms, experiences, factors, impact, relationships/differentials, evidence and treatment approaches, wellness tools, specialisations, referrals, escalation, age applicability, clinical references, source provenance for non-taxonomy records, review assignments/timestamps/schedules, revocation, and version history. Corpus item schemas continue to require source references; missing clinical fields remain unpopulated and titles are not used to infer clinical facts.
+
+### Version and migration report: 1.1.0 to 1.2.0
+
+- Added the `mental_health_issues_conditions` domain, its 15 stable category subdomain IDs, and a typed relationship to the existing `clinical_mental_health` domain.
+- Added the new domain to existing clinical-scientific and cross-cutting contextual collections. Existing domain and item IDs remain unchanged.
+- Added the source-title taxonomy catalogue and validated structured-record schema. Listing-label duplicates remain explicit as labels and point to existing issue records; they do not become duplicate conditions.
+- Added an authenticated taxonomy-only API endpoint and exposed subdomains through the existing domains response.
+- No SQLite migration is required: no persisted knowledge-item or document schema changed, and no catalog item was inserted into a tenant corpus or retrieval index.
+- The source registry remains empty. No clinical article content, clinical references, treatment guidance, or claims were imported. Taxonomy-only records have no source provenance; any future corpus material must retain source provenance and receive the existing rights and clinical reviews. This is not clinically complete or approved knowledge.
+- No corpus ingestion, tokenizer fitting, model training, serving infrastructure, or existing knowledge content was changed.
 
 ## Validation and change control
 

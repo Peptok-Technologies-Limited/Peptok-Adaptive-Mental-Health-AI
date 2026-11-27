@@ -82,8 +82,10 @@ class TaxonomyRegistry:
 	relationships: tuple[dict[str, Any], ...]
 	sources: dict[str, dict[str, Any]]
 	modules: dict[str, dict[str, Any]]
+	issue_catalog: dict[str, Any]
 	item_validator: Draft202012Validator
 	source_validator: Draft202012Validator
+	issue_record_validator: Draft202012Validator
 
 	@classmethod
 	def load(cls, knowledge_dir: str | Path) -> TaxonomyRegistry:
@@ -94,11 +96,16 @@ class TaxonomyRegistry:
 		capability_file = _read_json(root / "taxonomy" / "capabilities.json")
 		relationship_file = _read_json(root / "taxonomy" / "domain_relationships.json")
 		module_file = _read_json(root / "taxonomy" / "module_mappings.json")
+		issue_catalog = _read_json(root / "taxonomy" / "mental_health_issues_conditions.json")
 		source_file = _read_json(root / "sources" / "source_registry.json")
 		item_schema = _read_json(root / "schemas" / "knowledge-item.schema.json")
 		source_schema = _read_json(root / "schemas" / "source.schema.json")
+		issue_record_schema = _read_json(root / "schemas" / "mental-health-issue-record.schema.json")
 		item_validator = Draft202012Validator(item_schema, format_checker=FormatChecker())
 		source_validator = Draft202012Validator(source_schema, format_checker=FormatChecker())
+		issue_record_validator = Draft202012Validator(
+			issue_record_schema, format_checker=FormatChecker(),
+		)
 
 		domains = _require_unique_ids(domain_file.get("domains", []), "domain")
 		subdomains = _require_unique_ids(subdomain_file.get("subdomains", []), "subdomain")
@@ -138,14 +145,22 @@ class TaxonomyRegistry:
 				if capability_id not in capabilities:
 					raise ValueError(f"Unknown capability in module {module['id']}: {capability_id}")
 
+		_validate_issue_catalog(
+			issue_catalog, domains, subdomains, issue_record_validator,
+		)
+
 		return cls(
 			domains, subdomains, collections, capabilities, tuple(relationships), sources, modules,
-			item_validator, source_validator,
+			issue_catalog, item_validator, source_validator, issue_record_validator,
 		)
 
 	def validate_source(self, source: dict[str, Any]) -> None:
 		"""Validate source metadata against the versioned schema."""
 		_validate_schema(self.source_validator, source, "Knowledge source")
+
+	def validate_issue_record(self, record: dict[str, Any]) -> None:
+		"""Validate a structured condition-domain record without implying clinical approval."""
+		_validate_schema(self.issue_record_validator, record, "Mental-health issue record")
 
 	def validate_item(self, item: dict[str, Any]) -> None:
 		"""Validate required item metadata and preserve source/taxonomy provenance."""
@@ -221,3 +236,101 @@ def _validate_schema(
 		error = errors[0]
 		location = ".".join(str(part) for part in error.absolute_path) or "<root>"
 		raise ValueError(f"{label} schema validation failed at {location}: {error.message}")
+
+
+def _validate_issue_catalog(
+	catalog: dict[str, Any],
+	domains: dict[str, dict[str, Any]],
+	subdomains: dict[str, dict[str, Any]],
+	record_validator: Draft202012Validator,
+) -> None:
+	if not isinstance(catalog.get("catalogue_version"), str) or not catalog["catalogue_version"].strip():
+		raise ValueError("Mental-health issue catalogue requires a catalogue_version")
+	domain_id = catalog.get("domain_id")
+	if domain_id not in domains:
+		raise ValueError(f"Unknown domain for mental-health issue catalogue: {domain_id}")
+	if catalog.get("status") != "taxonomy_only":
+		raise ValueError("Mental-health issue catalogue must remain taxonomy_only")
+	knowledge_domain = catalog.get("knowledge_domain")
+	if (not isinstance(knowledge_domain, dict)
+			or knowledge_domain.get("id") != "mental_health_knowledge"
+			or knowledge_domain.get("name") != "Mental Health Knowledge"):
+		raise ValueError("Mental-health issue catalogue requires the Mental Health Knowledge root")
+	categories = _require_unique_ids(catalog.get("categories", []), "issue category")
+	issue_ids: dict[str, dict[str, Any]] = {}
+	canonical_names: set[str] = set()
+	for category_id, category in categories.items():
+		subdomain = subdomains.get(category_id)
+		if subdomain is None or subdomain.get("domain_id") != domain_id:
+			raise ValueError(f"Issue category {category_id} is not a subdomain of {domain_id}")
+		if not isinstance(category.get("name"), str) or not category["name"].strip():
+			raise ValueError(f"Issue category {category_id} requires a name")
+		if category["name"] != subdomain["name"]:
+			raise ValueError(f"Issue category {category_id} must match its registered subdomain name")
+		issues = category.get("issues")
+		if not isinstance(issues, list):
+			raise ValueError(f"Issue category {category_id} requires an issues list")
+		for issue in issues:
+			if not isinstance(issue, dict):
+				raise ValueError(f"Issue category {category_id} entries must be objects")
+			item_id = issue.get("id")
+			canonical_name = issue.get("canonical_name")
+			if not isinstance(item_id, str) or not item_id.strip():
+				raise ValueError(f"Issue category {category_id} entries require a non-empty id")
+			if item_id in issue_ids:
+				raise ValueError(f"Duplicate mental-health issue id: {item_id}")
+			if not isinstance(canonical_name, str) or not canonical_name.strip():
+				raise ValueError(f"Mental-health issue {item_id} requires a canonical_name")
+			normalized_name = canonical_name.casefold()
+			if normalized_name in canonical_names:
+				raise ValueError(f"Duplicate mental-health issue title: {canonical_name}")
+			canonical_names.add(normalized_name)
+			record = {
+				"item_id": item_id,
+				"canonical_name": canonical_name,
+				"alternative_names": issue.get("alternative_names", []),
+				"category_id": category_id,
+				"subcategory_id": None,
+				"record_type": issue.get("record_type"),
+				"knowledge_status": "taxonomy_only",
+				"clinical_review_status": "pending",
+				"clinical_review": {
+					"status": "pending",
+					"assigned_reviewer": None,
+					"approval_timestamp": None,
+					"last_reviewed_on": None,
+					"review_due_on": None,
+					"expires_on": None,
+					"revoked_on": None,
+					"review_notes_ref": None,
+				},
+				"knowledge_version": catalog.get("catalogue_version"),
+			}
+			_validate_schema(record_validator, record, "Mental-health issue record")
+			issue.clear()
+			issue.update(record)
+			issue_ids[item_id] = issue
+
+	listing_labels = _require_unique_ids(catalog.get("listing_labels", []), "listing label")
+	allowed_record_types = {
+		"condition", "topic", "identity_topic", "service", "professional_service",
+		"medico_legal_service", "assessment", "support_information",
+	}
+	allowed_label_relationships = {
+		"service_for", "expanded_label_for", "alternative_title_for",
+		"assessment_for", "same_title_as",
+	}
+	for label_id, label in listing_labels.items():
+		if not isinstance(label.get("title"), str) or not label["title"].strip():
+			raise ValueError(f"Listing label {label_id} requires a title")
+		if label.get("record_type") not in allowed_record_types:
+			raise ValueError(f"Listing label {label_id} has an unsupported record_type")
+		related_ids = _require_string_list(
+			label.get("related_issue_ids"), f"listing label {label_id}.related_issue_ids",
+			non_empty=True,
+		)
+		for related_id in related_ids:
+			if related_id not in issue_ids:
+				raise ValueError(f"Listing label {label_id} references unknown issue {related_id}")
+		if label.get("relationship") not in allowed_label_relationships:
+			raise ValueError(f"Listing label {label_id} requires an explicit relationship")

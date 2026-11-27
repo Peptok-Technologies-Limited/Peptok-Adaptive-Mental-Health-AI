@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
+from ...intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ...integration import TenantPrincipal
 
 DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION = "pamha.recommendations.personalization"
@@ -323,10 +324,6 @@ class RankingConfiguration:
 			repeat_exclusion_days=data.get("repeat_exclusion_days", 30),
 			high_relevance_threshold=data.get("high_relevance_threshold", 0.75),
 		)
-
-
-class ConsentVerifier(Protocol):
-	def is_authorized(self, tenant_id: str, subject_ref: str, consent_ref: str, purpose: str) -> bool: ...
 
 
 class ContextSource(Protocol):
