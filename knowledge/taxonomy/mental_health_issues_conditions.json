@@ -1,0 +1,209 @@
+{
+  "catalogue_version": "1.0.0",
+  "domain_id": "mental_health_issues_conditions",
+  "knowledge_domain": {
+    "id": "mental_health_knowledge",
+    "name": "Mental Health Knowledge"
+  },
+  "title": "Mental Health Issues & Conditions",
+  "status": "taxonomy_only",
+  "intended_use": "Organize future evidence-based and clinically reviewed educational support that may help users understand these topics, build coping strategies, reduce risks where evidence supports prevention, support recovery, and find appropriate professional care.",
+  "scope_note": "This catalogue contains taxonomy labels only; it is not clinical guidance, diagnosis, treatment, or a guarantee that a user can prevent or overcome a condition.",
+  "categories": [
+    {
+      "id": "academic_student_support",
+      "name": "Academic and Student Support",
+      "issues": [
+        {"id": "reports-for-students-with-mental-health-difficulties", "canonical_name": "Reports for Students with Mental Health Difficulties", "record_type": "professional_service"}
+      ]
+    },
+    {
+      "id": "addictions_compulsive_behaviours",
+      "name": "Addictions and Compulsive Behaviours",
+      "issues": [
+        {"id": "addictions-treatment", "canonical_name": "Addictions Treatment", "record_type": "service"},
+        {"id": "alcohol-addiction-treatment", "canonical_name": "Alcohol Addiction Treatment", "record_type": "service"},
+        {"id": "binge-drinking", "canonical_name": "Binge Drinking", "record_type": "topic"},
+        {"id": "gambling-addiction", "canonical_name": "Gambling Addiction", "record_type": "topic"},
+        {"id": "pornography-addiction-treatment", "canonical_name": "Pornography Addiction Treatment", "record_type": "service"},
+        {"id": "sex-addiction", "canonical_name": "Sex Addiction", "record_type": "topic"},
+        {"id": "smoking-cessation", "canonical_name": "Smoking Cessation", "record_type": "service"},
+        {"id": "substance-abuse", "canonical_name": "Substance Abuse", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "anger_impulse_behavioural_disorders",
+      "name": "Anger, Impulse and Behavioural Disorders",
+      "issues": [
+        {"id": "anger-management", "canonical_name": "Anger Management", "record_type": "service"},
+        {"id": "impulse-control-disorders", "canonical_name": "Impulse control disorders", "record_type": "topic"},
+        {"id": "limerence", "canonical_name": "Limerence", "record_type": "topic"},
+        {"id": "trichotillomania-treatment", "canonical_name": "Trichotillomania Treatment", "record_type": "service"}
+      ]
+    },
+    {
+      "id": "anxiety_stress_related_conditions",
+      "name": "Anxiety and Stress-Related Conditions",
+      "issues": [
+        {"id": "anxiety", "canonical_name": "Anxiety", "record_type": "topic"},
+        {"id": "depersonalisation-derealisation-dpdr", "canonical_name": "Depersonalisation and Derealisation (DPDR)", "record_type": "topic", "alternative_names": ["DPDR"]},
+        {"id": "fear-of-public-speaking", "canonical_name": "Fear of Public Speaking", "record_type": "topic"},
+        {"id": "generalised-anxiety-disorder-gad", "canonical_name": "Generalised Anxiety Disorder (GAD)", "record_type": "condition", "alternative_names": ["GAD"]},
+        {"id": "health-anxiety", "canonical_name": "Health anxiety", "record_type": "topic"},
+        {"id": "panic-attacks", "canonical_name": "Panic Attacks", "record_type": "topic"},
+        {"id": "perfectionism", "canonical_name": "Perfectionism", "record_type": "topic"},
+        {"id": "phobias", "canonical_name": "Phobias", "record_type": "topic"},
+        {"id": "social-anxiety", "canonical_name": "Social Anxiety", "record_type": "topic"},
+        {"id": "stress", "canonical_name": "Stress", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "eating_body_image_disorders",
+      "name": "Eating and Body Image Disorders",
+      "issues": [
+        {"id": "anorexia", "canonical_name": "Anorexia", "record_type": "topic"},
+        {"id": "binge-eating-disorder", "canonical_name": "Binge Eating Disorder", "record_type": "condition"},
+        {"id": "body-dysmorphic-disorder", "canonical_name": "Body Dysmorphic Disorder", "record_type": "condition"},
+        {"id": "bulimia-treatment", "canonical_name": "Bulimia Treatment", "record_type": "service"},
+        {"id": "eating-disorders", "canonical_name": "Eating Disorders", "record_type": "topic"},
+        {"id": "weight-loss", "canonical_name": "Weight Loss", "record_type": "service"}
+      ]
+    },
+    {
+      "id": "grief_loss_bereavement",
+      "name": "Grief, Loss and Bereavement",
+      "issues": [
+        {"id": "bereavement", "canonical_name": "Bereavement", "record_type": "topic"},
+        {"id": "grief", "canonical_name": "Grief", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "lgbtq_identity",
+      "name": "LGBTQ+ and Identity",
+      "issues": [
+        {"id": "lgbt", "canonical_name": "LGBT", "record_type": "identity_topic"}
+      ]
+    },
+    {
+      "id": "mood_personality_disorders",
+      "name": "Mood and Personality Disorders",
+      "issues": [
+        {"id": "bipolar-disorder", "canonical_name": "Bipolar Disorder", "record_type": "condition"},
+        {"id": "borderline-personality-disorder-bpd", "canonical_name": "Borderline Personality Disorder (BPD)", "record_type": "condition", "alternative_names": ["BPD"]},
+        {"id": "mood-related-difficulties", "canonical_name": "Mood Related Difficulties", "record_type": "topic"},
+        {"id": "narcissistic-personality-disorder", "canonical_name": "Narcissistic Personality Disorder", "record_type": "condition"},
+        {"id": "paranoid-personality-disorder", "canonical_name": "Paranoid personality disorder", "record_type": "condition"},
+        {"id": "personality-disorders-pd", "canonical_name": "Personality Disorders (PD)", "record_type": "topic", "alternative_names": ["PD"]}
+      ]
+    },
+    {
+      "id": "neurodevelopmental_learning_disorders",
+      "name": "Neurodevelopmental and Learning Disorders",
+      "issues": [
+        {"id": "adhd-add", "canonical_name": "ADHD/ADD", "record_type": "topic", "alternative_names": ["ADD/ADHD"]},
+        {"id": "autism-spectrum-disorder-asd", "canonical_name": "Autism Spectrum Disorder (ASD)", "record_type": "condition", "alternative_names": ["ASD"]},
+        {"id": "dyscalculia-assessment", "canonical_name": "Dyscalculia Assessment", "record_type": "assessment"},
+        {"id": "dysgraphia-assessment", "canonical_name": "Dysgraphia Assessment", "record_type": "assessment"},
+        {"id": "dyslexia", "canonical_name": "Dyslexia", "record_type": "topic"},
+        {"id": "learning-difficulties", "canonical_name": "Learning difficulties", "record_type": "topic"},
+        {"id": "neurobehavioral-disorders-treatment", "canonical_name": "Neurobehavioral Disorders Treatment", "record_type": "service"}
+      ]
+    },
+    {
+      "id": "other_psychological_conditions",
+      "name": "Other Psychological Conditions",
+      "issues": [
+        {"id": "dementia-assessment", "canonical_name": "Dementia Assessment", "record_type": "assessment"},
+        {"id": "dissociation", "canonical_name": "Dissociation", "record_type": "topic"},
+        {"id": "selective-mutism", "canonical_name": "Selective Mutism", "record_type": "condition"},
+        {"id": "seasonal-affective-disorder-sad", "canonical_name": "Seasonal Affective Disorder (SAD)", "record_type": "condition", "alternative_names": ["SAD"]},
+        {"id": "psychosomatic-symptoms", "canonical_name": "Psychosomatic Symptoms", "record_type": "topic"},
+        {"id": "physical-conditions-treatment", "canonical_name": "Physical conditions treatment", "record_type": "service"},
+        {"id": "codependency", "canonical_name": "Codependency", "record_type": "topic"},
+        {"id": "depression", "canonical_name": "Depression", "record_type": "topic"},
+        {"id": "developmental-disorders", "canonical_name": "Developmental disorders", "record_type": "topic"},
+        {"id": "dissociative-identity-disorder-did", "canonical_name": "Dissociative Identity Disorder (DID)", "record_type": "condition", "alternative_names": ["DID"]},
+        {"id": "distress-crisis-information", "canonical_name": "Distress & Crisis information", "record_type": "support_information"},
+        {"id": "obsessive-compulsive-disorders", "canonical_name": "Obsessive Compulsive Disorders", "record_type": "topic"},
+        {"id": "pain-management", "canonical_name": "Pain Management", "record_type": "service"},
+        {"id": "post-natal-depression-pnd", "canonical_name": "Post Natal Depression (PND)", "record_type": "topic", "alternative_names": ["PND"]},
+        {"id": "tics-and-tourettes-syndrome", "canonical_name": "Tics And Tourette’s Syndrome", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "psychotic_severe_mental_health_conditions",
+      "name": "Psychotic and Severe Mental Health Conditions",
+      "issues": [
+        {"id": "paranoia-schizophrenia-psychosis", "canonical_name": "Paranoia, Schizophrenia and Psychosis", "record_type": "topic"},
+        {"id": "munchausen-syndrome", "canonical_name": "Munchausen Syndrome", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "self_esteem_emotional_issues",
+      "name": "Self-esteem and Emotional Issues",
+      "issues": [
+        {"id": "emotional-difficulties", "canonical_name": "Emotional difficulties", "record_type": "topic"},
+        {"id": "jealousy", "canonical_name": "Jealousy", "record_type": "topic"},
+        {"id": "narcissistic-abuse", "canonical_name": "Narcissistic Abuse", "record_type": "topic"},
+        {"id": "self-harm", "canonical_name": "Self Harm", "record_type": "topic"},
+        {"id": "self-esteem-related-issues", "canonical_name": "Self-esteem related issues", "record_type": "topic"},
+        {"id": "shame", "canonical_name": "Shame", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "sexual_health_relationship_issues",
+      "name": "Sexual Health and Relationship Issues",
+      "issues": [
+        {"id": "erectile-dysfunction-treatment", "canonical_name": "Erectile dysfunction treatment", "record_type": "service"},
+        {"id": "gender-dysphoria-transgender-issues", "canonical_name": "Gender Dysphoria and Transgender Issues", "record_type": "identity_topic"},
+        {"id": "infidelity", "canonical_name": "Infidelity", "record_type": "topic"},
+        {"id": "loss-of-libido", "canonical_name": "Loss of Libido", "record_type": "topic"},
+        {"id": "premature-ejaculation-pe", "canonical_name": "Premature Ejaculation (PE)", "record_type": "topic", "alternative_names": ["PE"]},
+        {"id": "psychosexual-disorders", "canonical_name": "Psychosexual Disorders", "record_type": "topic"},
+        {"id": "relationship-break-up", "canonical_name": "Relationship Break up", "record_type": "topic"},
+        {"id": "relationship-issues", "canonical_name": "Relationship Issues", "record_type": "topic"},
+        {"id": "sexual-abuse-rape", "canonical_name": "Sexual Abuse / Rape", "record_type": "support_information"},
+        {"id": "vaginismus-treatment", "canonical_name": "Vaginismus Treatment", "record_type": "service"}
+      ]
+    },
+    {
+      "id": "sleep_fatigue",
+      "name": "Sleep and Fatigue",
+      "issues": [
+        {"id": "chronic-fatigue-syndrome", "canonical_name": "Chronic Fatigue Syndrome", "record_type": "topic"},
+        {"id": "insomnia", "canonical_name": "Insomnia", "record_type": "topic"},
+        {"id": "sleep-disorders", "canonical_name": "Sleep Disorders", "record_type": "topic"}
+      ]
+    },
+    {
+      "id": "trauma_ptsd",
+      "name": "Trauma and PTSD",
+      "issues": [
+        {"id": "post-traumatic-stress-disorder-ptsd", "canonical_name": "Post Traumatic Stress Disorder (PTSD)", "record_type": "condition", "alternative_names": ["PTSD"]},
+        {"id": "psychological-treatment-for-medical-trauma", "canonical_name": "Psychological Treatment for Medical Trauma", "record_type": "service"}
+      ]
+    }
+  ],
+  "listing_labels": [
+    {"id": "anxiety-treatment", "title": "Anxiety Treatment", "record_type": "service", "related_issue_ids": ["anxiety"], "relationship": "service_for"},
+    {"id": "generalised-anxiety-disorder-gad-worry", "title": "Generalised Anxiety Disorder (GAD)/ Worry", "record_type": "topic", "related_issue_ids": ["generalised-anxiety-disorder-gad"], "relationship": "expanded_label_for"},
+    {"id": "obsessive-compulsive-disorder-treatment", "title": "Obsessive Compulsive Disorder Treatment", "record_type": "service", "related_issue_ids": ["obsessive-compulsive-disorders"], "relationship": "service_for"},
+    {"id": "post-traumatic-stress-disorder-ptsd-and-trauma", "title": "Post Traumatic Stress Disorder (PTSD) and Trauma", "record_type": "topic", "related_issue_ids": ["post-traumatic-stress-disorder-ptsd"], "relationship": "expanded_label_for"},
+    {"id": "sexual-abuse-and-rape", "title": "Sexual Abuse & Rape", "record_type": "support_information", "related_issue_ids": ["sexual-abuse-rape"], "relationship": "alternative_title_for"},
+    {"id": "stress-management", "title": "Stress Management", "record_type": "service", "related_issue_ids": ["stress"], "relationship": "service_for"},
+    {"id": "depression-treatment", "title": "Depression Treatment", "record_type": "service", "related_issue_ids": ["depression"], "relationship": "service_for"},
+    {"id": "bipolar-disorder-treatment", "title": "Bipolar Disorder Treatment", "record_type": "service", "related_issue_ids": ["bipolar-disorder"], "relationship": "service_for"},
+    {"id": "postnatal-depression-treatment", "title": "Postnatal Depression Treatment", "record_type": "service", "related_issue_ids": ["post-natal-depression-pnd"], "relationship": "service_for"},
+    {"id": "attention-deficit-disorder-add-adhd-assessments-information", "title": "Attention Deficit Disorder ADD/ADHD – Assessments and Information", "record_type": "assessment", "related_issue_ids": ["adhd-add"], "relationship": "assessment_for"},
+    {"id": "autism-spectrum-disorder-asd", "title": "Autism Spectrum Disorder (ASD)", "record_type": "condition", "related_issue_ids": ["autism-spectrum-disorder-asd"], "relationship": "same_title_as"},
+    {"id": "grief-and-loss-therapy", "title": "Grief and loss Therapy", "record_type": "professional_service", "related_issue_ids": ["grief", "bereavement"], "relationship": "service_for"},
+    {"id": "relationship-breakup", "title": "Relationship Breakup", "record_type": "topic", "related_issue_ids": ["relationship-break-up"], "relationship": "alternative_title_for"},
+    {"id": "lgbt-counselling", "title": "LGBT Counselling", "record_type": "professional_service", "related_issue_ids": ["lgbt"], "relationship": "service_for"},
+    {"id": "anger-management-counselling", "title": "Anger Management Counselling", "record_type": "professional_service", "related_issue_ids": ["anger-management"], "relationship": "service_for"},
+    {"id": "impulse-control-disorders", "title": "Impulse control disorders", "record_type": "topic", "related_issue_ids": ["impulse-control-disorders"], "relationship": "same_title_as"},
+    {"id": "eating-disorders", "title": "Eating Disorders", "record_type": "topic", "related_issue_ids": ["eating-disorders"], "relationship": "same_title_as"},
+    {"id": "insomnia-treatment", "title": "Insomnia Treatment", "record_type": "service", "related_issue_ids": ["insomnia"], "relationship": "service_for"},
+    {"id": "psychological-treatment-for-medical-trauma", "title": "Psychological Treatment for Medical Trauma", "record_type": "professional_service", "related_issue_ids": ["psychological-treatment-for-medical-trauma"], "relationship": "service_for"},
+    {"id": "weight-loss", "title": "Weight Loss", "record_type": "service", "related_issue_ids": ["weight-loss"], "relationship": "same_title_as"}
+  ]
+}

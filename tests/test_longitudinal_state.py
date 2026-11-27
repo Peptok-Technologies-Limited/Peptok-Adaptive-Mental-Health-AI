@@ -6,15 +6,16 @@ import pytest
 from pamha_core.integration import TenantPrincipal
 from pamha_core.state import (
 	DATA_PURPOSE_LONGITUDINAL_STATE,
-	EvidenceClass,
-	LongitudinalStateModel,
-	RetractionReason,
 	STATE_ERASE_SCOPE,
 	STATE_READ_SCOPE,
 	STATE_WRITE_SCOPE,
+	EvidenceClass,
+	LongitudinalStateModel,
+	RetractionReason,
 	StateObservation,
 	StateRetraction,
 )
+from pamha_core.state.storage import SQLiteStateRepository
 
 TENANT = "tenant:state-test"
 SUBJECT = "subject:state-test"
@@ -219,3 +220,54 @@ def test_snapshot_rejects_future_as_of():
 			principal, TENANT, SUBJECT, CONSENT,
 			as_of=datetime.now(timezone.utc) + timedelta(days=1),
 		)
+
+
+def test_sqlite_repository_persists_observations_and_retractions_across_instances(
+	tmp_path, monkeypatch,
+):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "testing")
+	database = tmp_path / "longitudinal.sqlite"
+	principal = _principal(STATE_WRITE_SCOPE, STATE_READ_SCOPE)
+	observation = _observation("observation:persistent", "moderate")
+	model = LongitudinalStateModel(
+		Consent(), SQLiteStateRepository(database),
+	)
+	model.record(principal, observation)
+	model.retract(principal, StateRetraction(
+		"event:persistent", TENANT, SUBJECT, observation.observation_id, CONSENT,
+		RetractionReason.CORRECTED, BASE + timedelta(hours=1),
+	))
+
+	reopened = LongitudinalStateModel(
+		Consent(), SQLiteStateRepository(database),
+	)
+	snapshot = reopened.snapshot(principal, TENANT, SUBJECT, CONSENT)
+
+	assert snapshot.history == ()
+	assert snapshot.retracted_observation_ids == (observation.observation_id,)
+
+
+def test_sqlite_subject_erasure_cascades_and_tenant_isolation_is_preserved(
+	tmp_path, monkeypatch,
+):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "testing")
+	repository = SQLiteStateRepository(tmp_path / "longitudinal.sqlite")
+	model = LongitudinalStateModel(Consent(), repository)
+	principal = _principal(STATE_WRITE_SCOPE, STATE_READ_SCOPE, STATE_ERASE_SCOPE)
+	observation = _observation("observation:erase-persistent", "high")
+	model.record(principal, observation)
+	model.retract(principal, StateRetraction(
+		"event:erase-persistent", TENANT, SUBJECT, observation.observation_id,
+		CONSENT, RetractionReason.WITHDRAWN, BASE + timedelta(hours=1),
+	))
+
+	assert repository.observations("tenant:other", SUBJECT) == ()
+	assert model.delete_subject(principal, TENANT, SUBJECT) == 2
+	assert repository.observations(TENANT, SUBJECT) == ()
+	assert repository.retractions(TENANT, SUBJECT) == ()
+
+
+def test_sqlite_state_storage_is_blocked_outside_local_environments(tmp_path, monkeypatch):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "production")
+	with pytest.raises(RuntimeError, match="restricted to local"):
+		SQLiteStateRepository(tmp_path / "blocked.sqlite")

@@ -411,6 +411,34 @@ def test_rag_abstains_without_safety_or_evidence_and_validates_citations(tmp_pat
 	assert response.limitations
 
 
+def test_rag_assesses_safety_before_retrieval_and_returns_escalation_reference():
+	class NoRetrievalRepository:
+		def search(self, *_args, **_kwargs):
+			raise AssertionError("Retrieval must not run for an escalating safety decision")
+
+	class EscalatingGate:
+		def assess(self, query, context):
+			assert query == "user: urgent message"
+			assert context == ()
+			return SafetyAssessment(
+				False, escalation_required=True, reason_code="crisis",
+				decision_ref="safety-decision:opaque-1",
+			)
+
+	class UnusedGenerator:
+		def generate(self, _query, _evidence):
+			raise AssertionError("Generation must not run after an escalation decision")
+
+	response = KnowledgeRAG(
+		NoRetrievalRepository(), EscalatingGate(), UnusedGenerator(),
+	).answer(TENANT, "user: urgent message")
+
+	assert response.status == "escalation_required"
+	assert response.escalation_required is True
+	assert response.safety_decision_ref == "safety-decision:opaque-1"
+	assert not response.answer
+
+
 def test_repository_database_backup_and_unversioned_database_protection(tmp_path):
 	db_path = tmp_path / "legacy.sqlite"
 	with sqlite3.connect(db_path) as connection:

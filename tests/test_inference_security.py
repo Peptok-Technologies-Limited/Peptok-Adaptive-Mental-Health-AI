@@ -1,3 +1,5 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -5,6 +7,7 @@ import pytest
 from pamha_core.inference.security import (
     AccessPolicy,
     AuthorizationService,
+    InferenceCapacityError,
     Principal,
     RequestGuard,
     SecureGenerationRequest,
@@ -190,3 +193,96 @@ def test_secure_service_enforces_tenant_scope_and_quota():
     guard.verify(principal, request)
     with pytest.raises(PermissionError):
         guard.verify(principal, request)
+
+
+def test_request_guard_bounds_concurrent_inference_and_releases_slots():
+    manager = TenantManager()
+    manager.register_tenant(
+        "tenant-a",
+        name="Tenant A",
+        permissions={"inference:generate"},
+        model_access={"pamha-core"},
+    )
+    principal = Principal(
+        tenant_id="tenant-a",
+        subject="alice",
+        permissions=("inference:generate",),
+    )
+    request = SecureGenerationRequest(
+        model_id="pamha-core",
+        model_version="1.0.0",
+        prompt="hello",
+        tenant_id="tenant-a",
+        principal=principal,
+    )
+    guard = RequestGuard(
+        manager,
+        TenantQuota(
+            max_concurrent_requests=1,
+            queue_capacity=1,
+            timeout_seconds=0.01,
+        ),
+    )
+
+    def attempt_second_request():
+        with guard.admit(principal, request):
+            pytest.fail("A second request exceeded the tenant concurrency limit")
+
+    with guard.admit(principal, request), pytest.raises(
+        InferenceCapacityError, match="timed out",
+    ):
+        attempt_second_request()
+
+    with guard.admit(principal, request):
+        pass
+
+
+def test_request_guard_rejects_requests_when_the_tenant_queue_is_full():
+    manager = TenantManager()
+    manager.register_tenant(
+        "tenant-a",
+        name="Tenant A",
+        permissions={"inference:generate"},
+        model_access={"pamha-core"},
+    )
+    principal = Principal(
+        tenant_id="tenant-a",
+        subject="alice",
+        permissions=("inference:generate",),
+    )
+    request = SecureGenerationRequest(
+        model_id="pamha-core",
+        model_version="1.0.0",
+        prompt="hello",
+        tenant_id="tenant-a",
+        principal=principal,
+    )
+    guard = RequestGuard(
+        manager,
+        TenantQuota(
+            max_concurrent_requests=1,
+            queue_capacity=1,
+            timeout_seconds=1.0,
+        ),
+    )
+
+    def queued_request():
+        with guard.admit(principal, request):
+            return True
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with guard.admit(principal, request):
+            queued = executor.submit(queued_request)
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                with guard._condition:
+                    if guard._waiting.get(principal.tenant_id, 0) == 1:
+                        break
+                time.sleep(0.001)
+            assert guard._waiting.get(principal.tenant_id, 0) == 1
+            with pytest.raises(
+                InferenceCapacityError, match="queue is full",
+            ), guard.admit(principal, request):
+                pytest.fail("A request entered beyond the tenant queue capacity")
+
+        assert queued.result(timeout=1.0) is True

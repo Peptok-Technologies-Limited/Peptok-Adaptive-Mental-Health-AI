@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
+import time
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 
 def _utc_now() -> datetime:
@@ -151,14 +155,19 @@ class TenantQuota:
 class QuotaTracker:
     window_seconds: int = 60
     _bucket: dict[str, list[datetime]] = field(default_factory=dict)
+    _lock: Any = field(default_factory=threading.RLock, init=False, repr=False)
 
     def check(self, tenant_id: str, quota: TenantQuota) -> None:
-        now = _utc_now()
-        window = [timestamp for timestamp in self._bucket.get(tenant_id, []) if (now - timestamp).total_seconds() <= self.window_seconds]
-        if len(window) >= quota.max_requests_per_minute:
-            raise PermissionError(f"tenant {tenant_id} exceeded request quota")
-        window.append(now)
-        self._bucket[tenant_id] = window
+        with self._lock:
+            now = _utc_now()
+            window = [
+                timestamp for timestamp in self._bucket.get(tenant_id, [])
+                if (now - timestamp).total_seconds() <= self.window_seconds
+            ]
+            if len(window) >= quota.max_requests_per_minute:
+                raise PermissionError(f"tenant {tenant_id} exceeded request quota")
+            window.append(now)
+            self._bucket[tenant_id] = window
 
 
 class TenantManager:
@@ -424,6 +433,9 @@ class RequestGuard:
         self.tenant_manager = tenant_manager
         self.quota = quota or TenantQuota()
         self.tracker = QuotaTracker()
+        self._condition = threading.Condition()
+        self._active: dict[str, int] = {}
+        self._waiting: dict[str, int] = {}
 
     def verify(self, principal: Principal, request: SecureGenerationRequest) -> None:
         tenant = self.tenant_manager.tenants.get(principal.tenant_id)
@@ -437,11 +449,53 @@ class RequestGuard:
             raise PermissionError(f"tenant {principal.tenant_id} cannot access model {request.model_id}")
         self.tracker.check(principal.tenant_id, self.quota)
 
+    @contextmanager
+    def admit(
+        self, principal: Principal, request: SecureGenerationRequest,
+    ) -> Iterator[None]:
+        """Verify policy and hold one bounded per-tenant execution slot."""
+        self.verify(principal, request)
+        tenant_id = principal.tenant_id
+        deadline = time.monotonic() + self.quota.timeout_seconds
+        with self._condition:
+            if self._active.get(tenant_id, 0) >= self.quota.max_concurrent_requests:
+                if self._waiting.get(tenant_id, 0) >= self.quota.queue_capacity:
+                    raise InferenceCapacityError("tenant inference queue is full")
+                self._waiting[tenant_id] = self._waiting.get(tenant_id, 0) + 1
+                try:
+                    while self._active.get(tenant_id, 0) >= self.quota.max_concurrent_requests:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise InferenceCapacityError("tenant inference queue wait timed out")
+                        self._condition.wait(remaining)
+                finally:
+                    waiting = self._waiting[tenant_id] - 1
+                    if waiting:
+                        self._waiting[tenant_id] = waiting
+                    else:
+                        self._waiting.pop(tenant_id, None)
+            self._active[tenant_id] = self._active.get(tenant_id, 0) + 1
+        try:
+            yield
+        finally:
+            with self._condition:
+                active = self._active[tenant_id] - 1
+                if active:
+                    self._active[tenant_id] = active
+                else:
+                    self._active.pop(tenant_id, None)
+                self._condition.notify_all()
+
+
+class InferenceCapacityError(RuntimeError):
+	"""The bounded per-tenant inference admission queue cannot accept the request."""
+
 
 __all__ = [
     "AccessPolicy",
     "AuthorizationDecision",
     "AuthorizationService",
+    "InferenceCapacityError",
     "Principal",
     "QuotaTracker",
     "RequestGuard",

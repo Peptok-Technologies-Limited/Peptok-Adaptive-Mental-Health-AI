@@ -1,11 +1,16 @@
 import io
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from pamha_core.inference import (
+    GenerationRequest,
     GenerationResult,
     HealthChecker,
+    InferenceContext,
     MetricsRegistry,
     Principal,
+    RegistryInferenceService,
     RequestGuard,
     TenantManager,
     TenantQuota,
@@ -65,7 +70,7 @@ def _call(app, *, path="/v1/generations", method="POST", payload=None, key="vali
     return captured, response
 
 
-def _app(*, quota=None):
+def _app(*, quota=None, engine=None):
     tenant_manager = TenantManager()
     tenant_manager.register_tenant(
         "tenant-a",
@@ -83,7 +88,7 @@ def _app(*, quota=None):
     health = HealthChecker()
     health.set_model_status("pamha-core", "active", required=True)
     app = create_inference_wsgi_app(
-        DummyEngine(),
+        engine or DummyEngine(),
         DummyManager(),
         lambda raw: principal if raw == "valid" else None,
         guard,
@@ -109,6 +114,43 @@ def test_wsgi_generation_authenticates_authorizes_and_returns_no_prompt_metrics(
     assert result["output_tokens"] == 1
     assert result["request_id"] == status["headers"]["X-Request-ID"]
     assert "private text" not in metrics.render_prometheus()
+
+
+def test_internal_inference_contract_uses_shared_registry_gateway():
+    tenant_manager = TenantManager()
+    tenant_manager.register_tenant(
+        "tenant-a",
+        name="Tenant A",
+        permissions={"inference:generate"},
+        model_access={"pamha-core"},
+    )
+    principal = Principal(
+        tenant_id="tenant-a",
+        subject="reasoning-service",
+        permissions=("inference:generate",),
+    )
+    service = RegistryInferenceService(
+        DummyEngine(),
+        DummyManager(),
+        RequestGuard(tenant_manager),
+    )
+
+    result = service.generate(
+        InferenceContext(
+            principal=principal,
+            request_id="internal-request-1",
+            caller="mental_health_reasoning",
+            purpose="mental_health_reasoning",
+        ),
+        GenerationRequest(
+            prompt="evidence-bound internal request",
+            model_id="pamha-core",
+            model_version="1.0.0",
+        ),
+    )
+
+    assert result.model_id == "pamha-core"
+    assert result.text == "evidence-bound internal request generated"
 
 
 def test_wsgi_rejects_bad_auth_model_access_and_generation_over_limit():
@@ -160,6 +202,55 @@ def test_wsgi_applies_per_tenant_process_local_rate_limit():
     assert first_status["status"].startswith("200")
     assert second_status["status"].startswith("429")
     assert json.loads(second_body)["error"] == "request_limit_exceeded"
+
+
+def test_wsgi_returns_429_when_tenant_concurrency_limit_is_reached():
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingEngine(DummyEngine):
+        def generate(self, prompt, *, model_id, model_version, manager, options):
+            started.set()
+            if not release.wait(timeout=2):
+                raise TimeoutError("test generation was not released")
+            return super().generate(
+                prompt,
+                model_id=model_id,
+                model_version=model_version,
+                manager=manager,
+                options=options,
+            )
+
+    app, _ = _app(
+        quota=TenantQuota(
+            max_requests_per_minute=60,
+            max_concurrent_requests=1,
+            max_prompt_tokens=100,
+            max_generation_tokens=100,
+            queue_capacity=1,
+            timeout_seconds=0.02,
+        ),
+        engine=BlockingEngine(),
+    )
+    payload = {
+        "model_id": "pamha-core",
+        "model_version": "1.0.0",
+        "prompt": "hello",
+        "options": {"max_new_tokens": 1},
+    }
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(_call, app, payload=payload)
+        try:
+            assert started.wait(timeout=1)
+            second_status, second_body = _call(app, payload=payload)
+            assert second_status["status"].startswith("429")
+            assert json.loads(second_body)["error"] == "request_limit_exceeded"
+        finally:
+            release.set()
+        first_status, _ = first.result(timeout=2)
+
+    assert first_status["status"].startswith("200")
 
 
 def test_wsgi_rejects_nonstandard_json_numbers_and_duplicate_keys():

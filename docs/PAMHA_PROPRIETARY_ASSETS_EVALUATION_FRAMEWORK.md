@@ -44,7 +44,7 @@ readiness or clinical-validation finding.
 
 | Existing component | What is present | What is not established |
 |---|---|---|
-| **Score / longitudinal history** | Deterministic indicator normalization and aggregation; direct-report-only scoring; coverage and missing-data status; tenant- and consent-scoped score history; comparison to the prior score with matching period/methodology. A separate in-memory versioned State Model prototype preserves evidence classes and retractions. See [`score/engine.py`](../src/pamha_core/score/engine.py), [`score/service.py`](../src/pamha_core/score/service.py), [`state/__init__.py`](../src/pamha_core/state/__init__.py), and [`test_longitudinal_state.py`](../tests/test_longitudinal_state.py). | No validated psychometric instrument, persistent state store, probability calibration, or evidence that a score is wellbeing truth, a clinical state, or an outcome; `coverage_confidence` is explicitly a coverage proxy. |
+| **Score / longitudinal history** | Deterministic indicator normalization and aggregation; direct-report-only scoring; coverage and missing-data status; tenant- and consent-scoped score history; comparison to the prior score with matching period/methodology. The State Model supports in-memory operation and an opt-in tenant-scoped SQLite repository for local development/testing, preserving evidence classes and retractions. See [`score/engine.py`](../src/pamha_core/score/engine.py), [`score/service.py`](../src/pamha_core/score/service.py), [`state/__init__.py`](../src/pamha_core/state/__init__.py), [`state/storage.py`](../src/pamha_core/state/storage.py), and [`test_longitudinal_state.py`](../tests/test_longitudinal_state.py). | No validated psychometric instrument, production-grade encrypted/access-isolated state store, probability calibration, or evidence that a score is wellbeing truth, a clinical state, or an outcome; `coverage_confidence` is explicitly a coverage proxy. |
 | **Insights / temporal descriptions** | Deterministic comparisons of structured observations across time windows; evidence references and direct/inferred labels; minimum observation-day rules; explicit non-causal limitations. See [`insights/engine.py`](../src/pamha_core/insights/engine.py) and [`test_insights.py`](../tests/test_insights.py). | No raw-text analysis or PAMHA Safety integration; inferred topics are supplied by another component; trends do not establish clinical change or causes; no prospective validity or calibration evidence. |
 | **Support catalogue and matching** | Four support pillars, eligibility metadata, candidate generation, consent-aware context collection, deterministic explainable factor matching, diversity and repeat filters. See [`PAMHA_RECOMMENDATION_FRAMEWORK.md`](PAMHA_RECOMMENDATION_FRAMEWORK.md), [`recommendations/intelligence/engine.py`](../src/pamha_core/recommendations/intelligence/engine.py), and [`recommendations/intelligence/ranking.py`](../src/pamha_core/recommendations/intelligence/ranking.py). | Ranking is heuristic and uncalibrated; relevance is not clinical fit or effectiveness; live integration with PAMHA-Safety and PAMHA-Verify is not established. |
 | **Feedback / adaptation** | Versioned feedback records, consent checks, recommendation history, preferences, and exclusion of recently dismissed/not-helpful resources. See [`recommendations/models.py`](../src/pamha_core/recommendations/models.py), [`recommendations/services.py`](../src/pamha_core/recommendations/services.py), and [`recommendations/intelligence/engine.py`](../src/pamha_core/recommendations/intelligence/engine.py). | Positive feedback is not shown to update ranking or a validated user model. Negative feedback currently influences repetition exclusion; that is not evidence of feedback-driven uplift. No controlled comparison or outcome evidence exists. |
@@ -394,12 +394,14 @@ destinations, and production persistence remain external decisions.
   semantics; retention/deletion propagation; whether the model stores derived
   values or source references only; version and migration strategy.
 - **Current prototype:** [`LongitudinalStateModel`](../src/pamha_core/state/__init__.py)
-  provides consent-checked, tenant-scoped in-memory observations and
-  retractions; separates reported, preference, platform, inferred, and
-  professional evidence; keeps inferred confidence optional and explicitly
-  uncalibrated unless independently validated; and builds time-bounded
-  snapshots.
-- **Remaining tasks:** define persistent, versioned state events/snapshots; keep direct
+  provides consent-checked, tenant-scoped observations and retractions;
+  [`SQLiteStateRepository`](../src/pamha_core/state/storage.py) provides
+  durable local-only persistence for development/testing. It separates
+  reported, preference, platform, inferred, and professional evidence; keeps
+  inferred confidence optional and explicitly uncalibrated unless independently
+  validated; and builds time-bounded snapshots.
+- **Remaining tasks:** define versioned production migrations and an encrypted,
+  access-isolated database backend; keep direct
   reports, preferences, platform observations, inferences, and professional
   evidence distinct; implement temporal ordering, uncertainty/missingness,
   consent withdrawal, corrections and deletion; expose only minimized
@@ -408,9 +410,10 @@ destinations, and production persistence remain external decisions.
   tests and then a separately approved, sufficiently powered held-out
   longitudinal dataset. No claims of prediction or clinical validity absent
   prospective evidence.
-- **Current status:** typed prototype and synthetic tests exist; durable
-  persistence, validated methodology, calibration, privacy lifecycle
-  operations, and independent longitudinal evidence remain outstanding.
+- **Current status:** typed prototype, local SQLite persistence, and synthetic
+  tests exist; production persistence, validated methodology, calibration,
+  privacy lifecycle operations, and independent longitudinal evidence remain
+  outstanding.
 
 ### Stage 3 — Validate Support Matching
 

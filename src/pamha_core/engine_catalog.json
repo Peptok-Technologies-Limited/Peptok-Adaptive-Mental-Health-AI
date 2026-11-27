@@ -1,0 +1,282 @@
+{
+  "catalog_version": "v1",
+  "architecture": "modular_backend_intelligence",
+  "systems": [
+    {
+      "system_id": "mental_health_knowledge",
+      "name": "Mental Health Knowledge Engine",
+      "maturity": "experimental",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.knowledge",
+        "pamha_core.knowledge",
+        "knowledge.taxonomy"
+      ],
+      "related_packages": [],
+      "responsibilities": [
+        "Govern structured psychological and clinical knowledge, terminology, evidence, and typed relationships.",
+        "Provide permissioned retrieval with provenance, version, review status, and limitations.",
+        "Support independent knowledge validation, correction, and withdrawal."
+      ],
+      "current_routes": ["/v1/knowledge/*", "/v1/admin/knowledge/*"],
+      "related_routes": [],
+      "proposed_routes": ["/v1/knowledge/relationships"],
+      "current_dependencies": ["shared_security", "shared_document_processing"],
+      "target_dependencies": [],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["knowledge", "engines"],
+      "limitations": [
+        "The local repository and retrieval implementation are experimental and have no populated, clinically reviewed knowledge release.",
+        "The taxonomy is not clinical guidance; clinical records require independent research and approval."
+      ]
+    },
+    {
+      "system_id": "mental_health_reasoning",
+      "name": "Mental Health Reasoning Engine",
+      "maturity": "integration_boundary",
+      "owned_packages": ["pamha_core.intelligence.engines.reasoning"],
+      "related_packages": ["pamha_core.inference", "pamha_core.knowledge.rag"],
+      "responsibilities": [
+        "Produce contextual, structured interpretations with evidence, uncertainty, and missing-information indicators.",
+        "Relate authorized symptoms, behaviors, circumstances, and user-provided context without diagnosing."
+      ],
+      "current_routes": ["/v1/engines/mental_health_reasoning/analyses"],
+      "related_routes": ["/v1/generations", "/v1/knowledge/answer", "/v1/knowledge/conversations"],
+      "proposed_routes": [],
+      "current_dependencies": [],
+      "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
+      "shared_services": ["model_runtime", "tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["engines"],
+      "limitations": [
+        "The reasoning provider is injected; absent or invalid providers return unavailable rather than a generated success.",
+        "No diagnosis, treatment selection, or clinical validation is provided."
+      ]
+    },
+    {
+      "system_id": "emotional_intelligence",
+      "name": "Emotional Intelligence Engine",
+      "maturity": "integration_boundary",
+      "owned_packages": ["pamha_core.intelligence.engines.emotion"],
+      "related_packages": ["pamha_core.insights"],
+      "responsibilities": [
+        "Interpret explicitly authorized emotional signals with calibrated uncertainty.",
+        "Represent emotional context and indicators without inferring sensitive traits from unrelated activity."
+      ],
+      "current_routes": ["/v1/engines/emotional_intelligence/interpretations"],
+      "related_routes": ["/v1/insights/generate"],
+      "proposed_routes": [],
+      "current_dependencies": [],
+      "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
+      "shared_services": ["model_runtime", "tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["engines"],
+      "limitations": [
+        "Text interpretation requires an explicitly configured provider; the service preserves reported and inferred signal classes.",
+        "No diagnosis or inference of sensitive characteristics from unrelated activity is supported."
+      ]
+    },
+    {
+      "system_id": "assessment",
+      "name": "Assessment Engine",
+      "maturity": "partial",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.assessment",
+        "pamha_core.integration",
+        "pamha_core.score"
+      ],
+      "related_packages": [],
+      "responsibilities": [
+        "Run versioned structured assessments and preserve instrument-specific scoring limits.",
+        "Return understandable results, coverage, provenance, and limitations.",
+        "Support assessment outcome history through consent-governed services."
+      ],
+      "current_routes": [
+        "/v1/assessments",
+        "/v1/scores/*",
+        "/v1/engines/assessment/assessments"
+      ],
+      "related_routes": [],
+      "proposed_routes": [],
+      "current_dependencies": [],
+      "target_dependencies": [],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["assessments", "scores", "engines"],
+      "limitations": [
+        "The generic assessment API requires an injected processor.",
+        "The current Score prototype is not a validated psychometric or clinical instrument; no validated screening workflow is available."
+      ]
+    },
+    {
+      "system_id": "longitudinal_intelligence",
+      "name": "Longitudinal Intelligence Engine",
+      "maturity": "experimental",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.longitudinal",
+        "pamha_core.state",
+        "pamha_core.insights"
+      ],
+      "related_packages": [],
+      "responsibilities": [
+        "Maintain consent-scoped, provenance-classified observations and corrections.",
+        "Calculate time-bounded changes and recurring trends without equating correlation with cause.",
+        "Expose subject-scoped snapshots, retention, and deletion controls."
+      ],
+      "current_routes": [
+        "/v1/insights/generate",
+        "/v1/engines/longitudinal_intelligence/observations",
+        "/v1/engines/longitudinal_intelligence/retractions",
+        "/v1/engines/longitudinal_intelligence/snapshots",
+        "/v1/engines/longitudinal_intelligence/subjects/delete"
+      ],
+      "related_routes": ["/v1/scores/history"],
+      "proposed_routes": [],
+      "current_dependencies": ["assessment_score_definitions"],
+      "target_dependencies": ["assessment", "emotional_intelligence"],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["insights", "engines"],
+      "limitations": [
+        "Tenant-scoped SQLite persistence is restricted to local/test environments; encrypted access-isolated production storage and migrations are not implemented.",
+        "The State Model is not a validated psychometric model.",
+        "Score history is separate local storage; Insights returns reports without persisting them."
+      ]
+    },
+    {
+      "system_id": "recommendation",
+      "name": "Recommendation Engine",
+      "maturity": "reference_available",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.recommendation",
+        "pamha_core.recommendations"
+      ],
+      "related_packages": ["pamha_core.safety"],
+      "responsibilities": [
+        "Rank eligible educational resources, coping tools, support opportunities, and professional services.",
+        "Apply consent, user preference, safety, eligibility, and provenance constraints.",
+        "Explain recommendations and incorporate authorized feedback."
+      ],
+      "current_routes": [
+        "/v1/recommendations/*",
+        "/v1/engines/recommendation/recommendations"
+      ],
+      "related_routes": [],
+      "proposed_routes": [],
+      "current_dependencies": ["external_safety_provider_contract"],
+      "target_dependencies": [
+        "mental_health_knowledge",
+        "longitudinal_intelligence",
+        "risk_intelligence",
+        "social_support"
+      ],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["recommendations", "engines"],
+      "limitations": [
+        "This is a local reference implementation; providers, catalogs, tenant policy, consent, and production storage require deployment configuration.",
+        "The safety provider is an integration boundary, not a PAMHA risk detector."
+      ]
+    },
+    {
+      "system_id": "risk_intelligence",
+      "name": "Risk Intelligence Engine",
+      "maturity": "integration_boundary",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.risk",
+        "pamha_core.safety"
+      ],
+      "related_packages": ["pamha_core.recommendations.intelligence.contracts"],
+      "responsibilities": [
+        "Consume validated, current risk assessments and apply fail-closed gates.",
+        "Route authorized escalation decisions to host-owned, jurisdiction-appropriate workflows.",
+        "Record decision references and support review without exposing unnecessary narrative."
+      ],
+      "current_routes": ["/v1/engines/risk_intelligence/assessments"],
+      "related_routes": ["/v1/knowledge/conversations", "/v1/recommendations/*"],
+      "proposed_routes": ["/v1/engines/risk_intelligence/escalations"],
+      "current_dependencies": ["recommendations_safety_contract", "external_assessor"],
+      "target_dependencies": ["mental_health_knowledge"],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["engines"],
+      "limitations": [
+        "The service consumes an external, current assessor decision and does not detect self-harm, suicide, abuse, or crisis.",
+        "No PAMHA-operated emergency escalation service exists."
+      ]
+    },
+    {
+      "system_id": "clinical_intelligence",
+      "name": "Clinical Intelligence Engine",
+      "maturity": "integration_boundary",
+      "owned_packages": ["pamha_core.intelligence.engines.clinical"],
+      "related_packages": ["pamha_core.knowledge", "pamha_core.verification"],
+      "responsibilities": [
+        "Provide governed evidence and workflow support to verified professionals.",
+        "Generate reviewable summaries and preparation materials only from authorized records.",
+        "Surface evidence, uncertainty, and areas for professional assessment without replacing clinical judgment."
+      ],
+      "current_routes": ["/v1/engines/clinical_intelligence/summaries"],
+      "related_routes": ["/v1/knowledge/*", "/v1/verifications"],
+      "proposed_routes": ["/v1/engines/clinical_intelligence/preparations"],
+      "current_dependencies": [],
+      "target_dependencies": [
+        "mental_health_knowledge",
+        "mental_health_reasoning",
+        "assessment",
+        "longitudinal_intelligence",
+        "risk_intelligence"
+      ],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["engines"],
+      "limitations": [
+        "Summary generation is provider-gated, requires a verified professional role and consent, and requires human review.",
+        "No autonomous clinical decisions, auto-filing, or replacement of professional judgment."
+      ]
+    },
+    {
+      "system_id": "social_support",
+      "name": "Social Support Intelligence Engine",
+      "maturity": "partial",
+      "owned_packages": [
+        "pamha_core.intelligence.engines.social_support",
+        "pamha_core.recommendations.services"
+      ],
+      "related_packages": ["pamha_core.recommendations.services"],
+      "responsibilities": [
+        "Represent consented social-support needs and preferences with privacy-preserving identifiers.",
+        "Match eligible peer-support, community, and professional opportunities.",
+        "Support referral and connection workflows without exposing unnecessary relationship data."
+      ],
+      "current_routes": ["/v1/engines/social_support/matches"],
+      "related_routes": ["/v1/recommendations/*"],
+      "proposed_routes": [
+        "/v1/engines/social_support/resources",
+        "/v1/engines/social_support/referrals"
+      ],
+      "current_dependencies": ["recommendation_services"],
+      "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["recommendations", "engines"],
+      "limitations": [
+        "The service reuses current recommendation support catalogs and requires their eligibility, moderation, verification, and safety providers."
+      ]
+    },
+    {
+      "system_id": "enterprise_intelligence",
+      "name": "Enterprise Intelligence Engine",
+      "maturity": "integration_boundary",
+      "owned_packages": ["pamha_core.intelligence.engines.enterprise"],
+      "related_packages": ["pamha_core.tenant_config"],
+      "responsibilities": [
+        "Produce privacy-preserving aggregate workforce wellbeing and programme insights.",
+        "Identify appropriately aggregated organisational trends without returning individual-level mental-health data.",
+        "Enforce minimum cohort thresholds, purpose restrictions, and role-based access."
+      ],
+      "current_routes": ["/v1/engines/enterprise_intelligence/insights"],
+      "related_routes": [],
+      "proposed_routes": ["/v1/engines/enterprise_intelligence/programme-evaluations"],
+      "current_dependencies": [],
+      "target_dependencies": ["longitudinal_intelligence", "recommendation"],
+      "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
+      "mounted_services": ["engines"],
+      "limitations": [
+        "Aggregate provider must return fixed tenant-level cohorts; small cohorts are suppressed and individual records are never returned.",
+        "Privacy thresholds do not alone establish differential privacy or eliminate all disclosure risk."
+      ]
+    }
+  ]
+}

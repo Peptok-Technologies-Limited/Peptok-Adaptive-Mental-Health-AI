@@ -35,6 +35,8 @@ PAMHA-Core's tenant-aware contracts and APIs are intended to integrate with ment
 
 The versioned [tenant deployment settings schema](configs/tenant-deployments.schema.json) and [example configuration](deployment/tenant-deployments.example.json) let an operator declare a tenant's platform type, enabled assessment capabilities, and signal-size limit. Load the non-secret configuration with `TenantDeploymentSettingsProvider.from_file(...)` and inject it into `AssessmentService`. Only explicitly enabled capabilities are accepted. API authentication and scopes remain the responsibility of a trusted authenticator; do not put credentials in this settings file. This static JSON provider is a configuration adapter, not production secret management, dynamic tenant provisioning, or enforced storage isolation.
 
+The initial [developer API foundation](docs/PAMHA_DEVELOPER_API.md) provides an optional WSGI composition gateway, runtime capability and [ten-system catalogs](docs/PAMHA_INTELLIGENCE_SYSTEMS.md), and discovery OpenAPI document. It preserves per-service authentication and contracts; it is not a production API gateway, and some listed capabilities remain unimplemented or require host-provided safety and generation services.
+
 ## Install
 
 Use a stable Python release supported by the installed PyTorch and Hugging Face Datasets versions. Install a PyTorch build suitable for the machine, then install the project extras:

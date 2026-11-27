@@ -1,0 +1,309 @@
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from pamha_core.integration import TenantPrincipal
+from pamha_core.intelligence.api import EngineOperation, create_engine_wsgi_app
+from pamha_core.intelligence.contracts import (
+	EngineResponse,
+	EngineResponseStatus,
+)
+from pamha_core.intelligence.engines import (
+	AssessmentIntelligenceEngine,
+	ClinicalEngine,
+	EmotionEngine,
+	EnterpriseEngine,
+	LongitudinalIntelligenceEngine,
+	MentalHealthKnowledgeEngine,
+	ReasoningEngine,
+	RecommendationIntelligenceEngine,
+	RiskIntelligenceEngine,
+	SocialSupportEngine,
+)
+from pamha_core.intelligence.runtime import ENGINE_IDS, create_intelligence_wsgi_app
+from pamha_core.state import LongitudinalStateModel
+
+TENANT = "tenant:engine-api"
+SUBJECT = "subject:engine-api"
+CONSENT = "consent:engine-api"
+PURPOSE = "pamha.reasoning"
+SCOPE = "reasoning:analyze"
+
+
+class Consent:
+	def __init__(self, authorized=True):
+		self.authorized = authorized
+		self.calls = []
+
+	def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+		self.calls.append((tenant_id, subject_ref, consent_ref, purpose))
+		return self.authorized
+
+
+def _principal(*scopes):
+	return TenantPrincipal(TENANT, "integration:engine-api", frozenset(scopes))
+
+
+def _operation(handler, consent=None):
+	return EngineOperation(
+		path="/v1/reasoning/analyses",
+		engine_id="mental_health_reasoning",
+		required_scope=SCOPE,
+		purpose=PURPOSE,
+		handler=handler,
+		consent_verifier=consent or Consent(),
+	)
+
+
+def _request(
+	app, payload, *, path="/v1/reasoning/analyses", request_id="request:engine-api",
+):
+	body = json.dumps(payload).encode("utf-8")
+	response = {}
+
+	def start_response(status, headers):
+		response["status"] = status
+		response["headers"] = dict(headers)
+
+	result = app({
+		"PATH_INFO": path,
+		"REQUEST_METHOD": "POST",
+		"CONTENT_TYPE": "application/json",
+		"CONTENT_LENGTH": str(len(body)),
+		"HTTP_AUTHORIZATION": "Bearer test-token",
+		"HTTP_X_CORRELATION_ID": request_id,
+		"wsgi.input": io.BytesIO(body),
+	}, start_response)
+	response["body"] = json.loads(b"".join(result))
+	return response
+
+
+def _payload():
+	return {
+		"contract_version": "v1",
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"data": {"observations": []},
+	}
+
+
+def test_authenticated_subject_route_verifies_scope_consent_and_version():
+	consent = Consent()
+	contexts = []
+
+	def handler(context, data):
+		contexts.append((context, data))
+		return EngineResponse(
+			engine_id="mental_health_reasoning",
+			request_id=context.request_id,
+			status=EngineResponseStatus.INSUFFICIENT_EVIDENCE,
+			result={"missing_information": ["context"]},
+		)
+
+	app = create_engine_wsgi_app(
+		[_operation(handler, consent)],
+		lambda token: _principal(SCOPE),
+	)
+	response = _request(app, _payload())
+
+	assert response["status"].startswith("200 ")
+	assert response["body"]["contract_version"] == "v1"
+	assert response["body"]["request_id"] == "request:engine-api"
+	assert contexts[0][0].tenant_id == TENANT
+	assert contexts[0][1] == {"observations": []}
+	assert consent.calls == [(TENANT, SUBJECT, CONSENT, PURPOSE)]
+
+
+def test_engine_api_rejects_missing_scope_and_revoked_consent():
+	consent = Consent(authorized=False)
+	called = []
+	app = create_engine_wsgi_app(
+		[_operation(lambda context, data: called.append(True), consent)],
+		lambda token: _principal(),
+	)
+
+	missing_scope = _request(app, _payload())
+	app = create_engine_wsgi_app(
+		[_operation(lambda context, data: called.append(True), consent)],
+		lambda token: _principal(SCOPE),
+	)
+	revoked_consent = _request(app, _payload())
+
+	assert missing_scope["status"].startswith("403 ")
+	assert revoked_consent["status"].startswith("403 ")
+	assert called == []
+	assert consent.calls == [(TENANT, SUBJECT, CONSENT, PURPOSE)]
+
+
+def test_engine_api_requires_consent_verifier_for_subject_routes():
+	with pytest.raises(ValueError, match="consent verifier"):
+		EngineOperation(
+			"/v1/reasoning/analyses",
+			"mental_health_reasoning",
+			SCOPE,
+			PURPOSE,
+			lambda context, data: None,
+		)
+
+
+def test_engine_api_rejects_tenant_body_fields_and_reports_unavailable():
+	operation = _operation(lambda context, data: EngineResponse(
+		"mental_health_reasoning",
+		context.request_id,
+		EngineResponseStatus.UNAVAILABLE,
+		{},
+	))
+	app = create_engine_wsgi_app([operation], lambda token: _principal(SCOPE))
+	payload = _payload()
+	payload["tenant_id"] = TENANT
+
+	invalid = _request(app, payload)
+	nested_tenant = _request(app, {
+		**_payload(),
+		"data": {"record": {"tenant_id": TENANT}},
+	})
+	unavailable = _request(app, _payload())
+
+	assert invalid["status"].startswith("422 ")
+	assert nested_tenant["status"].startswith("422 ")
+	assert unavailable["status"].startswith("503 ")
+	assert unavailable["body"]["status"] == "unavailable"
+
+
+def test_engine_api_rejects_duplicate_routes_and_mismatched_response():
+	operation = _operation(lambda context, data: EngineResponse(
+		"mental_health_reasoning",
+		"wrong-request",
+		EngineResponseStatus.COMPLETED,
+		{},
+	))
+	with pytest.raises(ValueError, match="unique"):
+		create_engine_wsgi_app(
+			[operation, operation], lambda token: _principal(SCOPE),
+		)
+	app = create_engine_wsgi_app([operation], lambda token: _principal(SCOPE))
+
+	response = _request(app, _payload())
+
+	assert response["status"].startswith("500 ")
+	assert response["body"]["error"] == "invalid_engine_response"
+
+
+def test_engine_openapi_lists_exact_routes_scopes_and_consent_purpose():
+	app = create_engine_wsgi_app(
+		[_operation(lambda context, data: None, Consent())],
+		lambda token: _principal(SCOPE),
+	)
+	response = {}
+
+	def start_response(status, headers):
+		response["status"] = status
+
+	body = app({
+		"PATH_INFO": "/v1/engine-openapi.json",
+		"REQUEST_METHOD": "GET",
+		"wsgi.input": io.BytesIO(b""),
+		"CONTENT_LENGTH": "0",
+	}, start_response)
+	spec = json.loads(b"".join(body))
+
+	assert response["status"].startswith("200 ")
+	operation = spec["paths"]["/v1/reasoning/analyses"]["post"]
+	assert operation["x-required-scope"] == SCOPE
+	assert operation["x-consent-purpose"] == PURPOSE
+	assert operation["security"] == [{"bearerAuth": []}]
+	Draft202012Validator.check_schema(spec["components"]["schemas"]["EngineResponse"])
+
+
+def test_runtime_requires_and_mounts_all_ten_engine_boundaries():
+	class Engine:
+		def __init__(self, engine_id):
+			self.engine_id = engine_id
+
+		def operations(self):
+			return (EngineOperation(
+				path=f"/v1/engines/{self.engine_id}/run",
+				engine_id=self.engine_id,
+				required_scope="engines:invoke",
+				purpose="pamha.engine",
+				handler=lambda context, data: EngineResponse(
+					self.engine_id, context.request_id,
+					EngineResponseStatus.COMPLETED, {"active": True},
+				),
+				subject_scoped=False,
+			),)
+
+	engines = {engine_id: Engine(engine_id) for engine_id in ENGINE_IDS}
+	with pytest.raises(ValueError, match="exactly the ten"):
+		create_intelligence_wsgi_app(
+			{engine_id: engine for engine_id, engine in engines.items() if engine_id != "assessment"},
+			lambda token: _principal("engines:invoke"),
+		)
+	app = create_intelligence_wsgi_app(
+		engines, lambda token: _principal("engines:invoke"),
+	)
+
+	response = _request(app, {
+		"contract_version": "v1",
+		"data": {},
+	}, path="/v1/engines/assessment/run")
+
+	assert response["status"].startswith("200 ")
+
+
+def test_real_engine_adapters_compose_into_one_versioned_runtime():
+	consent = Consent()
+	engines = {
+		"mental_health_knowledge": MentalHealthKnowledgeEngine(object()),
+		"mental_health_reasoning": ReasoningEngine(None, consent),
+		"emotional_intelligence": EmotionEngine(None, consent),
+		"assessment": AssessmentIntelligenceEngine(object(), consent),
+		"longitudinal_intelligence": LongitudinalIntelligenceEngine(
+			LongitudinalStateModel(consent),
+		),
+		"recommendation": RecommendationIntelligenceEngine(
+			SimpleNamespace(consent_verifier=consent),
+		),
+		"risk_intelligence": RiskIntelligenceEngine(consent_verifier=consent),
+		"clinical_intelligence": ClinicalEngine(None, consent),
+		"social_support": SocialSupportEngine(None, consent),
+		"enterprise_intelligence": EnterpriseEngine(None),
+	}
+	app = create_intelligence_wsgi_app(engines, lambda token: _principal("engine:invoke"))
+	captured = {}
+	body = b"".join(app({
+		"PATH_INFO": "/v1/engine-openapi.json",
+		"REQUEST_METHOD": "GET",
+		"wsgi.input": io.BytesIO(b""),
+		"CONTENT_LENGTH": "0",
+	}, lambda status, headers, exc_info=None: captured.update(status=status)))
+
+	assert captured["status"].startswith("200 ")
+	paths = json.loads(body)["paths"]
+	assert len(paths) == 13
+	reasoning_schema = paths[
+		"/v1/engines/mental_health_reasoning/analyses"
+	]["post"]["requestBody"]["content"]["application/json"]["schema"]
+	assert reasoning_schema["properties"]["data"]["required"] == ["question", "evidence"]
+	enterprise_schema = paths[
+		"/v1/engines/enterprise_intelligence/insights"
+	]["post"]["requestBody"]["content"]["application/json"]["schema"]
+	assert enterprise_schema["properties"]["data"]["required"] == ["metric_codes"]
+	for path_item in paths.values():
+		request_schema = path_item["post"]["requestBody"]["content"]["application/json"]["schema"]
+		Draft202012Validator.check_schema(request_schema)
+	assert {
+		"/v1/engines/mental_health_knowledge/search",
+		"/v1/engines/mental_health_reasoning/analyses",
+		"/v1/engines/emotional_intelligence/interpretations",
+		"/v1/engines/assessment/assessments",
+		"/v1/engines/longitudinal_intelligence/observations",
+		"/v1/engines/recommendation/recommendations",
+		"/v1/engines/risk_intelligence/assessments",
+		"/v1/engines/clinical_intelligence/summaries",
+		"/v1/engines/social_support/matches",
+		"/v1/engines/enterprise_intelligence/insights",
+	}.issubset(paths)

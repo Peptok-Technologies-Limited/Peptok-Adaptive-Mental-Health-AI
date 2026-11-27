@@ -4,9 +4,11 @@ import base64
 import binascii
 import json
 import logging
+import re
+import uuid
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Protocol
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
@@ -20,6 +22,18 @@ from .repository import KnowledgeError, KnowledgeNotFoundError, KnowledgeReposit
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_REQUEST_BYTES = 5_000_000
+_MAX_CONVERSATION_MESSAGES = 20
+_MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
+_MAX_CONVERSATION_CHARACTERS = 16_000
+_OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+
+
+class SafetyEscalationRouter(Protocol):
+	"""Route an opaque safety decision to the host application's approved workflow."""
+
+	def route(
+		self, principal: TenantPrincipal, *, request_id: str, decision_ref: str,
+	) -> str: ...
 
 
 def create_wsgi_app(
@@ -27,6 +41,7 @@ def create_wsgi_app(
 	authenticate: Authenticator,
 	*,
 	rag: KnowledgeRAG | None = None,
+	escalation_router: SafetyEscalationRouter | None = None,
 	max_request_bytes: int = _MAX_REQUEST_BYTES,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
@@ -53,7 +68,14 @@ def create_wsgi_app(
 				return _response(start_response, HTTPStatus.OK, {
 					"taxonomy_version": _taxonomy_version(repository),
 					"domains": list(repository.taxonomy.domains.values()),
+					"subdomains": list(repository.taxonomy.subdomains.values()),
 					"collections": list(repository.taxonomy.collections.values()),
+				})
+			if path == "/v1/knowledge/taxonomy/mental-health-issues" and method == "GET":
+				_require_scope(principal, "knowledge:read")
+				return _response(start_response, HTTPStatus.OK, {
+					"taxonomy_version": _taxonomy_version(repository),
+					"catalogue": repository.taxonomy.issue_catalog,
 				})
 			if path == "/v1/knowledge/search" and method == "POST":
 				_require_scope(principal, "knowledge:read")
@@ -103,6 +125,60 @@ def create_wsgi_app(
 					"citations": list(result.citations), "limitations": list(result.limitations),
 					"escalation_required": result.escalation_required,
 				})
+			if path == "/v1/knowledge/conversations" and method == "POST":
+				_require_scope(principal, "knowledge:read")
+				_require_scope(principal, "knowledge:answer")
+				if rag is None:
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "conversation_unavailable",
+						"message": "A configured safety-gated knowledge service is required.",
+					})
+				payload = _read_json(environ, max_request_bytes)
+				if "messages" not in payload or set(payload) - {
+					"messages", "filters", "top_k", "mode", "purpose", "input_mode",
+				}:
+					raise ValueError("Conversation request fields are invalid")
+				query = _conversation_query(payload["messages"])
+				input_mode = payload.get("input_mode", "text")
+				if input_mode not in {"text", "voice_transcript"}:
+					raise ValueError("input_mode must be text or voice_transcript")
+				purpose = payload.get("purpose", "internal")
+				if purpose == "third_party":
+					_require_scope(principal, "knowledge:redistribute")
+				request_id = uuid.uuid4().hex
+				result = rag.answer(
+					principal.tenant_id, query, filters=payload.get("filters"),
+					top_k=payload.get("top_k", 5), mode=payload.get("mode", "hybrid"),
+					purpose=purpose,
+				)
+				if result.status == "safety_unavailable":
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "safety_unavailable", "request_id": request_id,
+						"reply": "", "escalation_required": False,
+					})
+				if result.status == "escalation_required":
+					return _route_conversation_escalation(
+						start_response, principal, request_id, result, escalation_router,
+						input_mode,
+					)
+				if result.status in {"grounded", "no_reliable_knowledge"}:
+					repository.record_retrieval(
+						principal.tenant_id, principal.subject,
+						payload.get("mode", "hybrid"), len(result.citations),
+					)
+				return _response(start_response, HTTPStatus.OK, {
+					"request_id": request_id,
+					"input_mode": input_mode,
+					"output_format": "text",
+					"stateless": True,
+					"status": result.status,
+					"reply": result.answer,
+					"citations": list(result.citations),
+					"limitations": list(result.limitations),
+					"escalation_required": result.escalation_required,
+					"handoff_status": None,
+					"handoff_ref": None,
+				})
 			if path.startswith("/v1/admin/knowledge/"):
 				return _admin_dispatch(
 					path, method, environ, start_response, principal, repository, max_request_bytes,
@@ -128,6 +204,71 @@ def create_wsgi_app(
 
 	return app
 
+
+def _conversation_query(messages: Any) -> str:
+	if not isinstance(messages, list) or not 1 <= len(messages) <= _MAX_CONVERSATION_MESSAGES:
+		raise ValueError(
+			f"messages must contain between 1 and {_MAX_CONVERSATION_MESSAGES} turns"
+		)
+	if not isinstance(messages[-1], dict) or messages[-1].get("role") != "user":
+		raise ValueError("The final conversation message must be from the user")
+	parts: list[str] = []
+	for message in messages:
+		if not isinstance(message, dict) or set(message) != {"role", "content"}:
+			raise ValueError("Each message must contain only role and content")
+		role, content = message["role"], message["content"]
+		if role not in {"user", "assistant"}:
+			raise ValueError("Message role must be user or assistant")
+		if not isinstance(content, str) or not content.strip():
+			raise ValueError("Message content must be non-empty text")
+		if len(content) > _MAX_CONVERSATION_MESSAGE_CHARACTERS:
+			raise ValueError("A conversation message exceeds the configured character limit")
+		parts.append(f"{role}: {content}")
+	query = "\n".join(parts)
+	if len(query) > _MAX_CONVERSATION_CHARACTERS:
+		raise ValueError("Conversation exceeds the configured character limit")
+	return query
+
+
+def _route_conversation_escalation(
+	start_response: StartResponse,
+	principal: TenantPrincipal,
+	request_id: str,
+	result: Any,
+	router: SafetyEscalationRouter | None,
+	input_mode: str,
+) -> list[bytes]:
+	base = {
+		"request_id": request_id,
+		"input_mode": input_mode,
+		"output_format": "text",
+		"stateless": True,
+		"status": "escalation_required",
+		"reply": "",
+		"citations": [],
+		"limitations": [
+			"Use the host application's approved safety response and verified local resources.",
+		],
+		"escalation_required": True,
+	}
+	decision_ref = result.safety_decision_ref
+	if router is None or not isinstance(decision_ref, str) or not _OPAQUE_REFERENCE.fullmatch(decision_ref):
+		return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+			**base, "error": "escalation_unavailable", "handoff_status": "unavailable",
+			"handoff_ref": None,
+		})
+	handoff_ref = router.route(
+		principal, request_id=request_id, decision_ref=decision_ref,
+	)
+	if not isinstance(handoff_ref, str) or not _OPAQUE_REFERENCE.fullmatch(handoff_ref):
+		_LOGGER.error("Conversation safety router returned an invalid handoff reference")
+		return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+			**base, "error": "escalation_unavailable", "handoff_status": "unavailable",
+			"handoff_ref": None,
+		})
+	return _response(start_response, HTTPStatus.OK, {
+		**base, "handoff_status": "routed", "handoff_ref": handoff_ref,
+	})
 
 def _admin_dispatch(
 	path: str, method: str, environ: dict[str, Any], start_response: StartResponse,

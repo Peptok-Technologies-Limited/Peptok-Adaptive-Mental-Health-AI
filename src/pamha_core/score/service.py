@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import timezone
 import uuid
-from typing import Protocol
 
+from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ..integration import TenantPrincipal, authorize_tenant
 from .contracts import DATA_PURPOSE_WELLBEING_SCORE, WellbeingScoreRequest, WellbeingScoreResult
 from .engine import SCORE_METHODOLOGY_VERSION, WellbeingScoreEngine
@@ -13,11 +13,6 @@ from .storage import ScoreRepository
 SCORE_CALCULATE_SCOPE = "scores:calculate"
 SCORE_HISTORY_READ_SCOPE = "scores:history:read"
 SCORE_HISTORY_DELETE_SCOPE = "scores:history:delete"
-
-
-class ConsentVerifier(Protocol):
-	def is_authorized(self, tenant_id: str, subject_ref: str, consent_ref: str,
-					  purpose: str) -> bool: ...
 
 
 class WellbeingScoreService:

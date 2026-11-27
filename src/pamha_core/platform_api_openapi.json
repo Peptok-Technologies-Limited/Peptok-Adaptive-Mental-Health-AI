@@ -1,0 +1,206 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PAMHA Developer Platform API",
+    "version": "1.0.0",
+    "description": "Discovery and composition boundary for independently authenticated PAMHA capability APIs. Mounted service APIs retain their own contracts and authorization."
+  },
+  "servers": [
+    {
+      "url": "https://{host}",
+      "variables": {
+        "host": {
+          "default": "api.example.invalid"
+        }
+      }
+    }
+  ],
+  "paths": {
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "listCapabilities",
+        "summary": "List PAMHA capability status and API route prefixes",
+        "description": "Returns only capability metadata. The mounted field indicates whether a corresponding WSGI application was supplied to this gateway instance.",
+        "responses": {
+          "200": {
+            "description": "Capability catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["catalog_version", "api_version", "scope_note", "services"],
+                  "properties": {
+                    "catalog_version": {"type": "string"},
+                    "api_version": {"type": "string"},
+                    "scope_note": {"type": "string"},
+                    "services": {
+                      "type": "array",
+                      "items": {"$ref": "#/components/schemas/Capability"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/engines": {
+      "get": {
+        "operationId": "listIntelligenceSystems",
+        "summary": "List the ten PAMHA backend intelligence systems",
+        "description": "Returns system responsibilities, current and proposed API routes, current maturity, dependencies, and mounted platform services relevant to each system. A mounted service is not proof of provider health or clinical readiness.",
+        "responses": {
+          "200": {
+            "description": "Versioned intelligence-system catalog",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EngineCatalog"}
+              }
+            }
+          },
+          "405": {"description": "Only GET is supported"}
+        }
+      }
+    },
+    "/v1/engines/{system_id}": {
+      "get": {
+        "operationId": "getIntelligenceSystem",
+        "summary": "Get one PAMHA intelligence-system descriptor",
+        "parameters": [
+          {
+            "name": "system_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Intelligence-system descriptor",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EngineDetail"}
+              }
+            }
+          },
+          "404": {"description": "Unknown system identifier"},
+          "405": {"description": "Only GET is supported"}
+        }
+      }
+    },
+    "/v1/engine-openapi.json": {
+      "get": {
+        "operationId": "getIntelligenceEngineOpenApi",
+        "summary": "Retrieve the configured ten-engine API contracts",
+        "description": "Available when the authenticated intelligence engine application is mounted. Routes remain provider- and consent-gated.",
+        "responses": {
+          "200": {
+            "description": "OpenAPI document for configured intelligence engine operations"
+          },
+          "404": {
+            "description": "The intelligence engine application is not mounted"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getPlatformOpenApi",
+        "summary": "Retrieve the platform discovery API OpenAPI document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EngineCatalog": {
+        "type": "object",
+        "required": ["catalog_version", "architecture", "systems"],
+        "properties": {
+          "catalog_version": {"type": "string", "const": "v1"},
+          "architecture": {"type": "string"},
+          "systems": {
+            "type": "array",
+            "minItems": 10,
+            "maxItems": 10,
+            "items": {"$ref": "#/components/schemas/EngineSystem"}
+          }
+        }
+      },
+      "EngineDetail": {
+        "type": "object",
+        "required": ["catalog_version", "system"],
+        "properties": {
+          "catalog_version": {"type": "string", "const": "v1"},
+          "system": {"$ref": "#/components/schemas/EngineSystem"}
+        }
+      },
+      "EngineSystem": {
+        "type": "object",
+        "required": [
+          "system_id",
+          "name",
+          "maturity",
+          "owned_packages",
+          "related_packages",
+          "responsibilities",
+          "current_routes",
+          "related_routes",
+          "proposed_routes",
+          "current_dependencies",
+          "target_dependencies",
+          "shared_services",
+          "mounted_services",
+          "limitations"
+        ],
+        "properties": {
+          "system_id": {"type": "string"},
+          "name": {"type": "string"},
+          "maturity": {
+            "type": "string",
+            "enum": [
+              "experimental",
+              "not_implemented",
+              "partial",
+              "reference_available",
+              "integration_boundary"
+            ]
+          },
+          "owned_packages": {"type": "array", "items": {"type": "string"}},
+          "related_packages": {"type": "array", "items": {"type": "string"}},
+          "responsibilities": {"type": "array", "items": {"type": "string"}},
+          "current_routes": {"type": "array", "items": {"type": "string"}},
+          "related_routes": {"type": "array", "items": {"type": "string"}},
+          "proposed_routes": {"type": "array", "items": {"type": "string"}},
+          "current_dependencies": {"type": "array", "items": {"type": "string"}},
+          "target_dependencies": {"type": "array", "items": {"type": "string"}},
+          "shared_services": {"type": "array", "items": {"type": "string"}},
+          "mounted_services": {"type": "array", "items": {"type": "string"}},
+          "limitations": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "Capability": {
+        "type": "object",
+        "required": ["service_id", "name", "status", "route_prefixes", "scopes", "mounted"],
+        "properties": {
+          "service_id": {"type": "string"},
+          "name": {"type": "string"},
+          "status": {
+            "type": "string",
+            "enum": ["reference_available", "integration_boundary", "not_implemented"]
+          },
+          "route_prefixes": {"type": "array", "items": {"type": "string"}},
+          "scopes": {"type": "array", "items": {"type": "string"}},
+          "description": {"type": "string"},
+          "limitations": {"type": "array", "items": {"type": "string"}},
+          "mounted": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

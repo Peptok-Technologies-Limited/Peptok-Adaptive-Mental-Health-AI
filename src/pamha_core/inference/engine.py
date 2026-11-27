@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 import torch
 
@@ -182,13 +184,18 @@ class ModelExecutor:
         return next_logits
 
     @staticmethod
-    def sample(next_logits: torch.Tensor, *, greedy: bool = False) -> torch.Tensor:
+    def sample(
+        next_logits: torch.Tensor,
+        *,
+        greedy: bool = False,
+        generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
         if greedy:
             return torch.argmax(next_logits, dim=-1, keepdim=True)
         probs = torch.softmax(next_logits, dim=-1)
         if not torch.isfinite(probs).all().item():
             raise GenerationError("Probability distribution for next token is invalid")
-        return torch.multinomial(probs, num_samples=1)
+        return torch.multinomial(probs, num_samples=1, generator=generator)
 
 
 class GenerationController:
@@ -248,8 +255,10 @@ class GenerationController:
         if eos_id is not None:
             stop_ids.add(int(eos_id))
 
-        if options.seed is not None:
-            torch.manual_seed(options.seed)
+        generator = torch.Generator(device=loaded_model.device)
+        generator.manual_seed(
+            options.seed if options.seed is not None else secrets.randbits(63),
+        )
 
         model = loaded_model.model.to(loaded_model.device)
         model.eval()
@@ -259,7 +268,11 @@ class GenerationController:
         for _ in range(max(0, options.max_new_tokens)):
             logits = ModelExecutor.forward(model, tokens, context_length=loaded_model.manifest["context_length"])
             next_logits = ModelExecutor.next_logits(logits, tokens, options)
-            next_token = ModelExecutor.sample(next_logits, greedy=options.greedy or options.temperature == 0)
+            next_token = ModelExecutor.sample(
+                next_logits,
+                greedy=options.greedy or options.temperature == 0,
+                generator=generator,
+            )
             token_id = int(next_token[0, 0].item())
             tokens = torch.cat((tokens, next_token), dim=1)
             generated.append(token_id)

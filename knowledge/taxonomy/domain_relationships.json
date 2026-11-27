@@ -18,6 +18,7 @@
     {"from_domain_id": "crisis_intervention_suicide_prevention", "to_domain_id": "mental_health_ethics_professional_practice", "type": "requires_safeguarding_from", "rationale": "Crisis content requires safeguarding, role boundaries, and human escalation policies."},
     {"from_domain_id": "crisis_intervention_suicide_prevention", "to_domain_id": "clinical_mental_health", "type": "related_to", "rationale": "Crisis referral pathways may connect with clinical services."},
     {"from_domain_id": "psychiatric_mental_health_treatments", "to_domain_id": "mental_health_research_evidence", "type": "requires_evidence_from", "rationale": "Treatment claims require evidence appraisal and currency review."},
-    {"from_domain_id": "mental_health_ethics_professional_practice", "to_domain_id": "mental_health_research_evidence", "type": "related_to", "rationale": "Professional practice and research governance inform responsible knowledge use."}
+    {"from_domain_id": "mental_health_ethics_professional_practice", "to_domain_id": "mental_health_research_evidence", "type": "related_to", "rationale": "Professional practice and research governance inform responsible knowledge use."},
+    {"from_domain_id": "mental_health_issues_conditions", "to_domain_id": "clinical_mental_health", "type": "taxonomy_for", "rationale": "The issue catalogue organizes topic labels for future governed clinical-mental-health knowledge; it is not itself clinical content."}
   ]
 }
