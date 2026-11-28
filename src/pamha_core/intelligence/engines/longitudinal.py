@@ -111,6 +111,16 @@ class LongitudinalIntelligenceEngine:
 				"history": [_serialize_observation(item) for item in snapshot.history],
 				"current": [_serialize_observation(item) for item in snapshot.current],
 				"retracted_observation_ids": list(snapshot.retracted_observation_ids),
+				"retractions": [
+					{
+						"event_id": item.event_id,
+						"observation_id": item.observation_id,
+						"reason": item.reason.value,
+						"retracted_at": item.retracted_at.isoformat(),
+						"retracted_by": item.retracted_by,
+					}
+					for item in snapshot.retractions
+				],
 				"schema_version": snapshot.schema_version,
 				"confidence_semantics": snapshot.confidence_semantics,
 			},
@@ -280,6 +290,8 @@ def _serialize_observation(observation: StateObservation) -> dict[str, Any]:
 		"methodology_version": observation.methodology_version,
 		"confidence": observation.confidence,
 		"confidence_method": observation.confidence_method,
+		"recorded_by": observation.recorded_by,
+		"expires_at": observation.expires_at.isoformat() if observation.expires_at else None,
 	}
 
 

@@ -128,7 +128,12 @@ class EmotionEngine:
 			return self._unavailable(context, "No emotion interpretation provider is configured.")
 
 		try:
-			result = self.provider.interpret(request)
+			contextual_interpret = getattr(self.provider, "interpret_with_context", None)
+			result = (
+				contextual_interpret(context, request)
+				if callable(contextual_interpret)
+				else self.provider.interpret(request)
+			)
 			if not isinstance(result, EmotionProviderResult):
 				return self._unavailable(context, "The emotion provider returned an invalid result.")
 			if any(

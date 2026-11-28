@@ -16,16 +16,18 @@ from ..auth.cognito import (
 from .api import create_inference_wsgi_app
 from .engine import GenerationEngine
 from .loader import ModelLoader
-from .manager import ModelManager
+from .manager import ModelManager, ModelReleaseVerifier
 from .observability import HealthChecker, MetricsRegistry, configure_structured_logging
 from .registry import ModelRegistry
 from .security import Principal, RequestGuard, TenantManager
 
 
 def create_app(
-	*, revocation_checker: TokenRevocationChecker | None = None,
+	*,
+	revocation_checker: TokenRevocationChecker | None = None,
+	release_verifier: ModelReleaseVerifier | None = None,
 ) -> Callable[..., list[bytes]]:
-	"""Build a single-process WSGI service from mounted local configuration and assets."""
+	"""Build a WSGI service; model serving fails closed without release verification."""
 	registry_root = Path(os.environ["PAMHA_REGISTRY_ROOT"])
 	environment = os.environ.get("PAMHA_ENVIRONMENT")
 	if environment not in {"development", "testing", "staging", "production"}:
@@ -51,7 +53,7 @@ def create_app(
 	configure_structured_logging()
 
 	registry = ModelRegistry(registry_root)
-	manager = ModelManager(registry, ModelLoader(registry))
+	manager = ModelManager(registry, ModelLoader(registry), release_verifier)
 	active_models = {
 		record["model_id"]
 		for record in registry.list_models()

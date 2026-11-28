@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -9,6 +11,7 @@ from ...recommendations.intelligence.contracts import (
 	RecommendationRequest,
 )
 from ...recommendations.intelligence.engine import RecommendationIntelligenceService
+from ...safety import HostSafetyEscalationRouter
 from ..api import EngineOperation
 from ..contracts import (
 	EngineRequestContext,
@@ -19,13 +22,24 @@ from ..contracts import (
 
 ENGINE_ID = "recommendation"
 ROUTE = "/v1/engines/recommendation/recommendations"
+_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_LOGGER = logging.getLogger(__name__)
 
 
 class RecommendationIntelligenceEngine:
 	"""Engine contract adapter over the existing recommendation service."""
 
-	def __init__(self, service: RecommendationIntelligenceService):
+	def __init__(
+		self,
+		service: RecommendationIntelligenceService,
+		escalation_router: HostSafetyEscalationRouter | None = None,
+	):
+		if escalation_router is not None and not callable(
+			getattr(escalation_router, "route", None)
+		):
+			raise ValueError("escalation_router must implement route")
 		self.service = service
+		self.escalation_router = escalation_router
 
 	def generate(
 		self, context: EngineRequestContext, data: Mapping[str, Any],
@@ -57,7 +71,9 @@ class RecommendationIntelligenceEngine:
 		})
 		result = self.service.generate(context.principal, request)
 		status = result.get("status")
-		if status in {"safety_withheld", "safety_escalation_required"}:
+		if status == "safety_escalation_required":
+			return self._route_escalation(context, result)
+		if status == "safety_withheld":
 			return EngineResponse(
 				engine_id=ENGINE_ID,
 				request_id=context.request_id,
@@ -65,7 +81,6 @@ class RecommendationIntelligenceEngine:
 				result={},
 				limitations=(
 					"Ordinary recommendations were withheld by the safety decision.",
-					"Escalation routing is handled by the host application's approved workflow.",
 				),
 			)
 		return EngineResponse(
@@ -81,6 +96,69 @@ class RecommendationIntelligenceEngine:
 				"Recommendation relevance is heuristic, not clinical suitability or effectiveness.",
 				"Recommendations do not diagnose or prescribe treatment.",
 			),
+		)
+
+	def _route_escalation(
+		self,
+		context: EngineRequestContext,
+		result: Mapping[str, Any],
+	) -> EngineResponse:
+		limitations = (
+			"Ordinary recommendations were withheld by the safety decision.",
+			"Host routing does not confirm human acknowledgement or response.",
+		)
+		directive = result.get("safety_directive")
+		decision_ref = directive.get("decision_ref") if isinstance(directive, Mapping) else None
+		if (
+			self.escalation_router is None
+			or context.subject_ref is None
+			or not isinstance(decision_ref, str)
+			or not _REFERENCE.fullmatch(decision_ref)
+		):
+			return EngineResponse(
+				engine_id=ENGINE_ID,
+				request_id=context.request_id,
+				status=EngineResponseStatus.UNAVAILABLE,
+				result={},
+				uncertainty="A safety escalation was required, but a valid host routing path is unavailable.",
+				limitations=limitations,
+			)
+		try:
+			handoff_ref = self.escalation_router.route(
+				context.principal,
+				context.subject_ref,
+				request_id=context.request_id,
+				decision_ref=decision_ref,
+			)
+		except Exception:
+			_LOGGER.exception("Host safety escalation routing failed")
+			return EngineResponse(
+				engine_id=ENGINE_ID,
+				request_id=context.request_id,
+				status=EngineResponseStatus.UNAVAILABLE,
+				result={},
+				uncertainty="The required host safety escalation could not be routed.",
+				limitations=limitations,
+			)
+		if not isinstance(handoff_ref, str) or not _REFERENCE.fullmatch(handoff_ref):
+			_LOGGER.error("Host safety escalation router returned an invalid receipt")
+			return EngineResponse(
+				engine_id=ENGINE_ID,
+				request_id=context.request_id,
+				status=EngineResponseStatus.UNAVAILABLE,
+				result={},
+				uncertainty="The required host safety escalation returned an invalid receipt.",
+				limitations=limitations,
+			)
+		return EngineResponse(
+			engine_id=ENGINE_ID,
+			request_id=context.request_id,
+			status=EngineResponseStatus.COMPLETED,
+			result={
+				"status": "safety_escalation_routed",
+				"handoff_ref": handoff_ref,
+			},
+			limitations=limitations,
 		)
 
 	def operations(self) -> tuple[EngineOperation, ...]:

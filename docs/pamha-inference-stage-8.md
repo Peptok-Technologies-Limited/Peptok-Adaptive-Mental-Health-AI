@@ -136,6 +136,12 @@ server-generated request ID. The API supports synchronous
 | `PAMHA_PRECISION` | Validated model precision, such as `fp32`; it must be supported by the model manifest and hardware. |
 | `PAMHA_REQUIRED_MODELS` | Comma-separated active model IDs which must load before service starts; defaults to all active registry models. |
 
+`create_app()` intentionally does not create a release verifier. A deployment
+must inject its trusted `ModelReleaseVerifier` into the WSGI factory; without
+that provider active model startup fails closed. The example Docker command
+does not supply a verifier and is therefore only a packaging/reference setup,
+not a runnable production model deployment.
+
 Model release remains separate from application image release:
 
 1. Produce an inference-only state-dict artifact from a trusted source; never

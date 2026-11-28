@@ -144,6 +144,66 @@ def test_current_assessment_exposes_only_action_and_decision_ref():
 	assert store.calls == [(TENANT, SUBJECT)]
 
 
+def test_escalation_is_not_reported_as_routed_without_host_router():
+	engine = RiskIntelligenceEngine(
+		PAMHASafetyProvider(AssessmentStore(_assessment(action=SafetyAction.ESCALATE))),
+	)
+
+	response = engine.evaluate(_context(), ConsentVerifier(True))
+
+	assert response.status is EngineResponseStatus.UNAVAILABLE
+	assert response.result == {}
+	assert "routing is unavailable" in response.uncertainty
+
+
+def test_escalation_routes_only_opaque_decision_and_subject_references():
+	class Router:
+		def __init__(self):
+			self.calls = []
+
+		def route(self, principal, subject_ref, *, request_id, decision_ref):
+			self.calls.append((principal, subject_ref, request_id, decision_ref))
+			return "host-handoff:opaque-1"
+
+	router = Router()
+	engine = RiskIntelligenceEngine(
+		PAMHASafetyProvider(AssessmentStore(_assessment(action=SafetyAction.ESCALATE))),
+		escalation_router=router,
+	)
+
+	response = engine.evaluate(_context(), ConsentVerifier(True))
+
+	assert response.status is EngineResponseStatus.COMPLETED
+	assert response.result == {
+		"action": "escalate",
+		"handoff_ref": "host-handoff:opaque-1",
+		"handoff_status": "routed",
+	}
+	assert router.calls == [
+		(_context().principal, SUBJECT, "risk-request-1", "external:risk-decision"),
+	]
+	assert any("does not confirm human acknowledgement" in item for item in response.limitations)
+
+
+@pytest.mark.parametrize("router_result", ["invalid receipt", None])
+def test_invalid_or_failed_escalation_router_fails_closed(router_result):
+	class Router:
+		def route(self, principal, subject_ref, *, request_id, decision_ref):
+			if router_result is None:
+				raise OSError("handoff unavailable")
+			return router_result
+
+	engine = RiskIntelligenceEngine(
+		PAMHASafetyProvider(AssessmentStore(_assessment(action=SafetyAction.ESCALATE))),
+		escalation_router=Router(),
+	)
+
+	response = engine.evaluate(_context(), ConsentVerifier(True))
+
+	assert response.status is EngineResponseStatus.UNAVAILABLE
+	assert response.result == {}
+
+
 def test_assessor_exception_is_explicitly_unavailable():
 	class FailingProvider:
 		def evaluate(self, principal, subject_ref, facts):

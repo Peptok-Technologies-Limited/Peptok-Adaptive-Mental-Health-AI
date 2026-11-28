@@ -176,14 +176,18 @@ def test_longitudinal_adapter_records_and_projects_consent_scoped_state():
 	).result["deleted_state_records"] == 2
 
 
-def test_recommendation_adapter_does_not_override_safety_withheld_result():
+def test_recommendation_adapter_fails_closed_when_escalation_router_is_missing():
 	class Service:
 		consent_verifier = Consent()
 
 		def generate(self, principal, request):
 			assert request.subject_ref == SUBJECT
 			assert request.facts == ()
-			return {"status": "safety_escalation_required", "recommendations": []}
+			return {
+				"status": "safety_escalation_required",
+				"recommendations": [],
+				"safety_directive": {"decision_ref": "safety-decision:opaque-1"},
+			}
 
 	engine = RecommendationIntelligenceEngine(Service())
 	result = engine.generate(
@@ -194,8 +198,49 @@ def test_recommendation_adapter_does_not_override_safety_withheld_result():
 		{},
 	)
 
-	assert result.status is EngineResponseStatus.WITHHELD
+	assert result.status is EngineResponseStatus.UNAVAILABLE
 	assert result.result == {}
+
+
+def test_recommendation_adapter_routes_escalation_without_exposing_recommendations():
+	class Service:
+		consent_verifier = Consent()
+
+		def generate(self, principal, request):
+			return {
+				"status": "safety_escalation_required",
+				"recommendations": [],
+				"safety_directive": {"decision_ref": "safety-decision:opaque-1"},
+			}
+
+	class Router:
+		calls = []
+
+		def route(self, principal, subject_ref, *, request_id, decision_ref):
+			self.calls.append((principal.subject, subject_ref, request_id, decision_ref))
+			assert subject_ref == SUBJECT
+			assert decision_ref == "safety-decision:opaque-1"
+			return "host-handoff:opaque-1"
+
+	router = Router()
+	result = RecommendationIntelligenceEngine(
+		Service(), escalation_router=router,
+	).generate(
+		_context(
+			DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION,
+			"recommendations:intelligence:generate",
+		),
+		{},
+	)
+
+	assert result.status is EngineResponseStatus.COMPLETED
+	assert result.result == {
+		"status": "safety_escalation_routed",
+		"handoff_ref": "host-handoff:opaque-1",
+	}
+	assert router.calls == [
+		("integration:engine-test", SUBJECT, "request:engine-test", "safety-decision:opaque-1"),
+	]
 
 
 def test_engine_service_operations_are_versioned_and_consent_bound():

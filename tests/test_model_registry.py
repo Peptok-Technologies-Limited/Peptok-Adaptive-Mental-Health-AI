@@ -76,7 +76,15 @@ def _artifacts(root: Path, version: str = "1.0.0") -> tuple[ModelRegistry, dict]
 
 
 def _manager(registry: ModelRegistry) -> ModelManager:
-	return ModelManager(registry, ModelLoader(registry))
+	return ModelManager(registry, ModelLoader(registry), _ApprovedTestReleaseVerifier())
+
+
+class _ApprovedTestReleaseVerifier:
+	def verify_release(self, manifest):
+		return (
+			manifest["model_id"] == "pamha-core"
+			and bool(manifest["checkpoint_checksum"])
+		)
 
 
 def test_manifest_schema_and_registry_register_list_duplicate(tmp_path):
@@ -143,6 +151,52 @@ def test_registry_validation_safe_load_and_cpu_unload(tmp_path):
 	manager.unload("pamha-core", "1.0.0", cause="test cleanup")
 	assert ("pamha-core", "1.0.0") not in manager._loaded
 	assert registry.get("pamha-core", "1.0.0")["deployment_status"] == "available"
+
+
+def test_activation_requires_independent_release_approval(tmp_path):
+	registry, manifest = _artifacts(tmp_path)
+	registry.register(manifest)
+	manager = ModelManager(registry, ModelLoader(registry))
+	manager.validate("pamha-core", "1.0.0")
+
+	with pytest.raises(RuntimeError, match="release verifier"):
+		manager.activate("pamha-core", "1.0.0", cause="test activation")
+	assert registry.active_version("pamha-core") is None
+
+	class DeniedReleaseVerifier:
+		def verify_release(self, release_manifest):
+			assert release_manifest["checkpoint_checksum"] == manifest["checkpoint_checksum"]
+			return False
+
+	denied_manager = ModelManager(
+		registry, ModelLoader(registry), DeniedReleaseVerifier(),
+	)
+	with pytest.raises(PermissionError, match="independent release approval"):
+		denied_manager.activate("pamha-core", "1.0.0", cause="test activation")
+	assert registry.active_version("pamha-core") is None
+
+	class UnavailableReleaseVerifier:
+		def verify_release(self, release_manifest):
+			raise OSError("approval service unavailable")
+
+	unavailable_manager = ModelManager(
+		registry, ModelLoader(registry), UnavailableReleaseVerifier(),
+	)
+	with pytest.raises(RuntimeError, match="approval could not be verified"):
+		unavailable_manager.activate("pamha-core", "1.0.0", cause="test activation")
+	assert registry.active_version("pamha-core") is None
+
+
+def test_active_model_requires_release_verification_after_restart(tmp_path):
+	registry, manifest = _artifacts(tmp_path)
+	registry.register(manifest)
+	manager = _manager(registry)
+	manager.validate("pamha-core", "1.0.0")
+	manager.activate("pamha-core", "1.0.0", cause="synthetic test release")
+
+	restarted_manager = ModelManager(registry, ModelLoader(registry))
+	with pytest.raises(RuntimeError, match="release verifier"):
+		restarted_manager.active("pamha-core")
 
 
 def test_tokenizer_special_token_and_checksum_mismatch_are_rejected(tmp_path):

@@ -39,6 +39,13 @@ class DummyTokenizer:
 
 
 class DummyManager:
+    class Registry:
+        def active_version(self, model_id):
+            return "1.0.0" if model_id == "pamha-core" else None
+
+    def __init__(self):
+        self.registry = self.Registry()
+
     def load(self, model_id, model_version, *, device, precision):
         return type(
             "Loaded",

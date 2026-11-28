@@ -147,6 +147,31 @@ def test_knowledge_api_source_update_requires_review(tmp_path):
 	assert response["review_status"] == "pending"
 
 
+def test_knowledge_health_subject_deletion_and_query_limits(tmp_path):
+	app, repo = build_app(tmp_path)
+
+	status, response, _ = call(app, "/v1/knowledge/health/live")
+	assert status.startswith("200")
+	assert response["status"] == "alive"
+
+	status, response, _ = call(app, "/v1/knowledge/health/ready")
+	assert status.startswith("200")
+	assert response["status"] == "ready"
+
+	status, response, _ = call(app, "/v1/knowledge/search", "POST", {
+		"query": "x" * 4001,
+	})
+	assert status.startswith("422")
+	assert response["error"] == "invalid_request"
+
+	status, response, _ = call(app, "/v1/admin/knowledge/subjects/delete", "POST", {
+		"subject_ref": "subject:knowledge-test",
+	})
+	assert status.startswith("200")
+	assert response["deleted_knowledge_records"] == 0
+	assert not repo.contains_subject(TENANT, "subject:knowledge-test")
+
+
 def test_knowledge_api_rate_limit_and_rag_unavailable(tmp_path):
 	limiter = SlidingWindowTenantRateLimiter(max_requests=1)
 	app, _ = build_app(tmp_path, rate_limiter=limiter)

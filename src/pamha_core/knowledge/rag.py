@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .repository import KnowledgeChunk, KnowledgeRepository
+
+if TYPE_CHECKING:
+	from ..intelligence.contracts import EngineRequestContext
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class KnowledgeRAG:
 		top_k: int = 5,
 		mode: str = "hybrid",
 		purpose: str = "internal",
+		inference_context: EngineRequestContext | None = None,
 	) -> RAGResponse:
 		if self.safety_gate is None:
 			return RAGResponse(
@@ -87,7 +91,15 @@ class KnowledgeRAG:
 				"no_reliable_knowledge", "",
 				(), ("No approved, current, permissioned knowledge matched this request.",),
 			)
-		draft = self.generator.generate(query, retrieval.chunks)
+		if inference_context is None:
+			draft = self.generator.generate(query, retrieval.chunks)
+		else:
+			generate_with_context = getattr(self.generator, "generate_with_context", None)
+			if not callable(generate_with_context):
+				raise TypeError(
+					"A contextual knowledge answer generator is required for engine inference"
+				)
+			draft = generate_with_context(inference_context, query, retrieval.chunks)
 		if not isinstance(draft, GroundedDraft) or not draft.text.strip():
 			raise ValueError("Generator must return a non-empty GroundedDraft")
 		chunks_by_id = {chunk.chunk_id: chunk for chunk in retrieval.chunks}

@@ -64,4 +64,5 @@ def test_seeded_generation_is_request_scoped_and_repeatable():
 	)
 
 	assert first.generated_tokens == second.generated_tokens
+	assert first.completion_text == ByteTokenizer().decode(first.generated_tokens)
 	assert torch.equal(torch.random.get_rng_state(), state_before)

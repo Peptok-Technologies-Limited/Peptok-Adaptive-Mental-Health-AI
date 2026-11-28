@@ -25,6 +25,7 @@ _MAX_REQUEST_BYTES = 5_000_000
 _MAX_CONVERSATION_MESSAGES = 20
 _MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
 _MAX_CONVERSATION_CHARACTERS = 16_000
+_MAX_QUERY_CHARACTERS = 4_000
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 
 
@@ -53,6 +54,22 @@ def create_wsgi_app(
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
 		method = environ.get("REQUEST_METHOD", "")
+		request_id = _opaque_request_id(environ.get("HTTP_X_CORRELATION_ID"))
+		if path == "/v1/knowledge/health/live" and method == "GET":
+			return _response(start_response, HTTPStatus.OK, {
+				"status": "alive", "request_id": request_id,
+			})
+		if path == "/v1/knowledge/health/ready" and method == "GET":
+			try:
+				repository.health_check()
+			except Exception as exc:
+				_LOGGER.error("Knowledge readiness check failed error_type=%s", type(exc).__name__)
+				return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+					"status": "not_ready", "request_id": request_id,
+				})
+			return _response(start_response, HTTPStatus.OK, {
+				"status": "ready", "request_id": request_id,
+			})
 		principal = _authenticate(environ, authenticate)
 		if principal is None:
 			return _response(start_response, HTTPStatus.UNAUTHORIZED,
@@ -407,7 +424,26 @@ def _admin_dispatch(
 		return _response(start_response, HTTPStatus.OK, {"events": list(
 			repository.audit_events(principal.tenant_id),
 		)})
+	if path == "/v1/admin/knowledge/subjects/delete" and method == "POST":
+		_require_scope(principal, "knowledge:admin")
+		payload = _read_json(environ, maximum)
+		if set(payload) != {"subject_ref"}:
+			raise ValueError("Subject deletion request accepts subject_ref only")
+		if not isinstance(payload["subject_ref"], str) or not payload["subject_ref"].strip():
+			raise ValueError("subject_ref must be a non-empty string")
+		deleted = repository.delete_subject(
+			principal.tenant_id, payload["subject_ref"], actor=principal.subject,
+		)
+		return _response(start_response, HTTPStatus.OK, {
+			"subject_ref": payload["subject_ref"], "deleted_knowledge_records": deleted,
+		})
 	raise ValueError("Unsupported knowledge administration route")
+
+
+def _opaque_request_id(value: Any) -> str:
+	if isinstance(value, str) and _OPAQUE_REFERENCE.fullmatch(value):
+		return value
+	return uuid.uuid4().hex
 
 
 def _authenticate(environ: dict[str, Any], authenticate: Authenticator) -> TenantPrincipal | None:

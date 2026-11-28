@@ -10,6 +10,8 @@ from .postgres import PostgresDatabase
 if TYPE_CHECKING:
 	from ..recommendations.storage import RecommendationRepository
 	from ..score.storage import ScoreRepository
+	from ..state import StateRepository
+	from ..knowledge.repository import KnowledgeRepository
 
 _REQUIRED_CORE_TARGETS = frozenset({"recommendations", "scores"})
 _PROCESSING_LEASE = timedelta(minutes=5)
@@ -71,6 +73,36 @@ class ScoreDeletionTarget:
 		if not isinstance(actor_ref, str) or not actor_ref.strip():
 			raise ValueError("actor_ref must be a non-empty string")
 		return self.repository.delete_subject(tenant_id, subject_ref)
+
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool | None:
+		return self.repository.contains_subject(tenant_id, subject_ref)
+
+
+class LongitudinalDeletionTarget:
+	name = "longitudinal_state"
+
+	def __init__(self, repository: StateRepository):
+		self.repository = repository
+
+	def delete_subject(self, tenant_id: str, subject_ref: str, actor_ref: str) -> int:
+		if not isinstance(actor_ref, str) or not actor_ref.strip():
+			raise ValueError("actor_ref must be a non-empty string")
+		return self.repository.delete_subject(tenant_id, subject_ref)
+
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool | None:
+		return self.repository.contains_subject(tenant_id, subject_ref)
+
+
+class KnowledgeDeletionTarget:
+	name = "knowledge"
+
+	def __init__(self, repository: KnowledgeRepository):
+		self.repository = repository
+
+	def delete_subject(self, tenant_id: str, subject_ref: str, actor_ref: str) -> int:
+		return self.repository.delete_subject(
+			tenant_id, subject_ref, actor=actor_ref,
+		)
 
 	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool | None:
 		return self.repository.contains_subject(tenant_id, subject_ref)

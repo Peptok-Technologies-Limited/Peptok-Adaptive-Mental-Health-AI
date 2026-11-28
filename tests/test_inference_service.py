@@ -19,6 +19,14 @@ from pamha_core.model import PAMHACore
 from pamha_core.tokenizer import ByteTokenizer
 
 
+class _ApprovedSyntheticReleaseVerifier:
+    def verify_release(self, manifest):
+        return (
+            manifest["description"] == "Synthetic infrastructure fixture only."
+            and "Not trained or clinically validated." in manifest["limitations"]
+        )
+
+
 def _register_active_model(root: Path) -> None:
     artifact_dir = root / "artifacts" / "pamha-core" / "1.0.0"
     tokenizer_dir = artifact_dir / "tokenizer"
@@ -73,7 +81,9 @@ def _register_active_model(root: Path) -> None:
     }
     registry = ModelRegistry(root)
     registry.register(manifest)
-    manager = ModelManager(registry, ModelLoader(registry))
+    manager = ModelManager(
+        registry, ModelLoader(registry), _ApprovedSyntheticReleaseVerifier(),
+    )
     manager.validate("pamha-core", "1.0.0")
     manager.activate("pamha-core", "1.0.0", cause="integration fixture")
 
@@ -217,7 +227,9 @@ def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path
     monkeypatch.setenv("PAMHA_PRECISION", "fp32")
     monkeypatch.setenv("PAMHA_REQUIRED_MODELS", "pamha-core")
 
-    app = create_app()
+    with pytest.raises(RuntimeError, match="release verifier"):
+        create_app()
+    app = create_app(release_verifier=_ApprovedSyntheticReleaseVerifier())
     body = json.dumps({
         "model_id": "pamha-core",
         "model_version": "1.0.0",
@@ -242,6 +254,23 @@ def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path
     assert result["model_id"] == "pamha-core"
     assert result["model_version"] == "1.0.0"
     assert result["output_tokens"] == 1
+
+    inactive_body = body.replace(b'"1.0.0"', b'"0.9.0"')
+    inactive_metadata = {}
+
+    def inactive_start_response(status, headers):
+        inactive_metadata["status"] = status
+
+    inactive_response = b"".join(app({
+        "PATH_INFO": "/v1/generations",
+        "REQUEST_METHOD": "POST",
+        "CONTENT_TYPE": "application/json",
+        "CONTENT_LENGTH": str(len(inactive_body)),
+        "HTTP_AUTHORIZATION": "Bearer a-local-integration-key-with-at-least-32-characters",
+        "wsgi.input": io.BytesIO(inactive_body),
+    }, inactive_start_response))
+    assert inactive_metadata["status"].startswith("403")
+    assert json.loads(inactive_response)["error"] == "forbidden"
 
 
 def test_production_cognito_service_passes_shared_checker_to_authenticator(

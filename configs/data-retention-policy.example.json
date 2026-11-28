@@ -20,6 +20,10 @@
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
         },
+        "longitudinal_state": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
         "knowledge_documents": {
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
@@ -89,6 +93,10 @@
           "inactive_account_grace_days": null
         },
         "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "longitudinal_state": {
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
         },
@@ -164,6 +172,10 @@
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
         },
+        "longitudinal_state": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
         "knowledge_documents": {
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
@@ -233,6 +245,10 @@
           "inactive_account_grace_days": null
         },
         "wellbeing_scores": {
+          "active_account_max_age_days": null,
+          "inactive_account_grace_days": null
+        },
+        "longitudinal_state": {
           "active_account_max_age_days": null,
           "inactive_account_grace_days": null
         },

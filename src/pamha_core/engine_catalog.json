@@ -5,7 +5,7 @@
     {
       "system_id": "mental_health_knowledge",
       "name": "Mental Health Knowledge Engine",
-      "maturity": "experimental",
+      "maturity": "integration_boundary",
       "owned_packages": [
         "pamha_core.intelligence.engines.knowledge",
         "pamha_core.knowledge",
@@ -17,7 +17,12 @@
         "Provide permissioned retrieval with provenance, version, review status, and limitations.",
         "Support independent knowledge validation, correction, and withdrawal."
       ],
-      "current_routes": ["/v1/knowledge/*", "/v1/admin/knowledge/*"],
+      "current_routes": [
+        "/v1/knowledge/*",
+        "/v1/admin/knowledge/*",
+        "/v1/engines/mental_health_knowledge/search",
+        "/v1/engines/mental_health_knowledge/answers"
+      ],
       "related_routes": [],
       "proposed_routes": ["/v1/knowledge/relationships"],
       "current_dependencies": ["shared_security", "shared_document_processing"],
@@ -25,7 +30,8 @@
       "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["knowledge", "engines"],
       "limitations": [
-        "The local repository and retrieval implementation are experimental and have no populated, clinically reviewed knowledge release.",
+        "Tenant-scoped SQLite persistence is restricted to local/test environments; production hosting requires an access-isolated database and object-storage backend.",
+        "No populated, clinically reviewed production knowledge release or validated clinical safety provider is established.",
         "The taxonomy is not clinical guidance; clinical records require independent research and approval."
       ]
     },
@@ -42,12 +48,12 @@
       "current_routes": ["/v1/engines/mental_health_reasoning/analyses"],
       "related_routes": ["/v1/generations", "/v1/knowledge/answer", "/v1/knowledge/conversations"],
       "proposed_routes": [],
-      "current_dependencies": [],
+      "current_dependencies": ["model_runtime"],
       "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
       "shared_services": ["model_runtime", "tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["engines"],
       "limitations": [
-        "The reasoning provider is injected; absent or invalid providers return unavailable rather than a generated success.",
+        "A PAMHA central-inference provider is available but must be configured with a tenant-authorized, pinned model; invalid output returns unavailable.",
         "No diagnosis, treatment selection, or clinical validation is provided."
       ]
     },
@@ -64,12 +70,12 @@
       "current_routes": ["/v1/engines/emotional_intelligence/interpretations"],
       "related_routes": ["/v1/insights/generate"],
       "proposed_routes": [],
-      "current_dependencies": [],
+      "current_dependencies": ["model_runtime"],
       "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
       "shared_services": ["model_runtime", "tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["engines"],
       "limitations": [
-        "Text interpretation requires an explicitly configured provider; the service preserves reported and inferred signal classes.",
+        "A PAMHA central-inference provider is available but must be configured with a tenant-authorized, pinned model; the service preserves reported and inferred signal classes.",
         "No diagnosis or inference of sensitive characteristics from unrelated activity is supported."
       ]
     },
@@ -133,7 +139,7 @@
       "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["insights", "engines"],
       "limitations": [
-        "Tenant-scoped SQLite persistence is restricted to local/test environments; encrypted access-isolated production storage and migrations are not implemented.",
+        "PostgreSQL RLS and migration support are implemented, but deployment credentials, encryption operations, backup restore, and independent security verification remain environment responsibilities.",
         "The State Model is not a validated psychometric model.",
         "Score history is separate local storage; Insights returns reports without persisting them."
       ]
@@ -183,19 +189,20 @@
       "related_packages": ["pamha_core.recommendations.intelligence.contracts"],
       "responsibilities": [
         "Consume validated, current risk assessments and apply fail-closed gates.",
-        "Route authorized escalation decisions to host-owned, jurisdiction-appropriate workflows.",
+        "Dispatch escalation decisions through an injected host-owned, jurisdiction-appropriate router.",
         "Record decision references and support review without exposing unnecessary narrative."
       ],
       "current_routes": ["/v1/engines/risk_intelligence/assessments"],
       "related_routes": ["/v1/knowledge/conversations", "/v1/recommendations/*"],
-      "proposed_routes": ["/v1/engines/risk_intelligence/escalations"],
-      "current_dependencies": ["recommendations_safety_contract", "external_assessor"],
+      "proposed_routes": [],
+      "current_dependencies": ["recommendations_safety_contract", "external_assessor", "host_escalation_router"],
       "target_dependencies": ["mental_health_knowledge"],
       "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["engines"],
       "limitations": [
         "The service consumes an external, current assessor decision and does not detect self-harm, suicide, abuse, or crisis.",
-        "No PAMHA-operated emergency escalation service exists."
+        "A host routing receipt does not confirm human acknowledgement or response.",
+        "No PAMHA-operated emergency escalation service exists; assessor and host workflow configuration remain deployment requirements."
       ]
     },
     {

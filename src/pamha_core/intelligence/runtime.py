@@ -5,6 +5,7 @@ from typing import Protocol
 
 from ..api import Authenticator
 from ..platform_api import WSGIApplication
+from ..platform_api import create_platform_wsgi_app
 from ..rate_limit import TenantRateLimiter
 from .api import EngineOperation, create_engine_wsgi_app
 
@@ -66,4 +67,40 @@ def create_intelligence_wsgi_app(
 	)
 
 
-__all__ = ["ENGINE_IDS", "EngineOperationsProvider", "create_intelligence_wsgi_app"]
+_REQUIRED_PLATFORM_SERVICES = frozenset({
+	"inference", "engines", "knowledge", "recommendations",
+})
+
+
+def create_pamha_platform_wsgi_app(
+	engines: Mapping[str, EngineOperationsProvider],
+	applications: Mapping[str, WSGIApplication],
+	authenticate: Authenticator,
+	*,
+	max_request_bytes: int = 1_048_576,
+) -> WSGIApplication:
+	"""Construct the governed engine and platform gateway in one fail-fast boundary."""
+	if not isinstance(applications, Mapping):
+		raise TypeError("applications must map platform service IDs to WSGI applications")
+	missing_services = _REQUIRED_PLATFORM_SERVICES.difference(applications)
+	if missing_services:
+		raise ValueError(
+			"Production platform services are missing: "
+			+ ", ".join(sorted(missing_services))
+		)
+	engine_app = create_intelligence_wsgi_app(
+		engines,
+		authenticate,
+		max_request_bytes=max_request_bytes,
+	)
+	apps = dict(applications)
+	apps["engines"] = engine_app
+	return create_platform_wsgi_app(apps)
+
+
+__all__ = [
+	"ENGINE_IDS",
+	"EngineOperationsProvider",
+	"create_intelligence_wsgi_app",
+	"create_pamha_platform_wsgi_app",
+]

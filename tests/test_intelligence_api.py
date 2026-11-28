@@ -23,7 +23,11 @@ from pamha_core.intelligence.engines import (
 	RiskIntelligenceEngine,
 	SocialSupportEngine,
 )
-from pamha_core.intelligence.runtime import ENGINE_IDS, create_intelligence_wsgi_app
+from pamha_core.intelligence.runtime import (
+	ENGINE_IDS,
+	create_intelligence_wsgi_app,
+	create_pamha_platform_wsgi_app,
+)
 from pamha_core.state import LongitudinalStateModel
 
 TENANT = "tenant:engine-api"
@@ -252,6 +256,20 @@ def test_runtime_requires_and_mounts_all_ten_engine_boundaries():
 	}, path="/v1/engines/assessment/run")
 
 	assert response["status"].startswith("200 ")
+
+
+def test_platform_runtime_requires_all_core_service_mounts():
+	def service_app(environ, start_response):
+		start_response("200 OK", [])
+		return [b"{}"]
+
+	engines = {engine_id: SimpleNamespace(operations=lambda: ()) for engine_id in ENGINE_IDS}
+	with pytest.raises(ValueError, match="Production platform services are missing"):
+		create_pamha_platform_wsgi_app(
+			engines,
+			{"knowledge": service_app},
+			lambda token: _principal("engine:invoke"),
+		)
 
 
 def test_real_engine_adapters_compose_into_one_versioned_runtime():

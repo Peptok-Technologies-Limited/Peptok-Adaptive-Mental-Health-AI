@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol
 
 from ..integration import TenantPrincipal, authorize_tenant
 from ..intelligence.contracts import EngineConsentVerifier as StateConsentVerifier
+from ..data.governance.retention import (
+	DataRetentionPolicy,
+	retention_expiry,
+	validate_retention_policy,
+)
 
 DATA_PURPOSE_LONGITUDINAL_STATE = "pamha.longitudinal_state"
 STATE_WRITE_SCOPE = "state:observations:write"
@@ -75,6 +80,8 @@ class StateObservation:
 	confidence: float | None = None
 	confidence_method: str | None = None
 	purpose: str = DATA_PURPOSE_LONGITUDINAL_STATE
+	recorded_by: str | None = None
+	expires_at: datetime | None = None
 
 	def __post_init__(self) -> None:
 		for name in (
@@ -94,6 +101,10 @@ class StateObservation:
 		object.__setattr__(self, "recorded_at", recorded_at)
 		if self.purpose != DATA_PURPOSE_LONGITUDINAL_STATE:
 			raise ValueError("Unsupported state purpose")
+		if self.recorded_by is not None:
+			_opaque(self.recorded_by, "recorded_by")
+		if self.expires_at is not None:
+			object.__setattr__(self, "expires_at", _aware(self.expires_at, "expires_at"))
 		if self.confidence is None:
 			if self.confidence_method is not None:
 				raise ValueError("confidence_method requires a numeric confidence value")
@@ -118,6 +129,7 @@ class StateRetraction:
 	consent_ref: str
 	reason: RetractionReason
 	retracted_at: datetime
+	retracted_by: str | None = None
 
 	def __post_init__(self) -> None:
 		for name in ("event_id", "tenant_id", "subject_ref", "observation_id", "consent_ref"):
@@ -125,6 +137,8 @@ class StateRetraction:
 		if not isinstance(self.reason, RetractionReason):
 			raise ValueError("reason must be a RetractionReason")
 		object.__setattr__(self, "retracted_at", _aware(self.retracted_at, "retracted_at"))
+		if self.retracted_by is not None:
+			_opaque(self.retracted_by, "retracted_by")
 
 
 @dataclass(frozen=True)
@@ -135,6 +149,7 @@ class StateSnapshot:
 	history: tuple[StateObservation, ...]
 	current: tuple[StateObservation, ...]
 	retracted_observation_ids: tuple[str, ...]
+	retractions: tuple[StateRetraction, ...] = ()
 	schema_version: str = "v1"
 	confidence_semantics: str = (
 		"Optional upstream model confidence only; it is not clinical certainty "
@@ -156,6 +171,7 @@ class StateRepository(Protocol):
 	def add_retraction(self, event: StateRetraction) -> None: ...
 	def retractions(self, tenant_id: str, subject_ref: str) -> tuple[StateRetraction, ...]: ...
 	def delete_subject(self, tenant_id: str, subject_ref: str) -> int: ...
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool: ...
 
 
 class InMemoryStateRepository:
@@ -215,6 +231,40 @@ class InMemoryStateRepository:
 		deleted += len(self._retractions.pop(key, ()))
 		return deleted
 
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool:
+		key = (tenant_id, subject_ref)
+		return bool(self._observations.get(key) or self._retractions.get(key))
+
+	def purge_expired(
+		self, now: datetime | None = None, *, tenant_id: str | None = None,
+	) -> int:
+		cutoff = now or datetime.now(timezone.utc)
+		if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+			raise ValueError("now must include a timezone")
+		deleted = 0
+		keys = tuple(self._observations)
+		for key in keys:
+			if tenant_id is not None and key[0] != tenant_id:
+				continue
+			records = self._observations[key]
+			expired_ids = {
+				item.observation_id for item in records
+				if item.expires_at is not None and item.expires_at <= cutoff
+			}
+			if expired_ids:
+				self._observations[key] = [
+					item for item in records if item.observation_id not in expired_ids
+				]
+				retractions = self._retractions.get(key, [])
+				self._retractions[key] = [
+					item for item in retractions
+					if item.observation_id not in expired_ids
+				]
+				deleted += len(expired_ids)
+				if not self._observations[key]:
+					del self._observations[key]
+		return deleted
+
 
 class LongitudinalStateModel:
 	"""Consent-gated event service and deterministic projection.
@@ -228,15 +278,20 @@ class LongitudinalStateModel:
 		self,
 		consent_verifier: StateConsentVerifier,
 		repository: StateRepository | None = None,
+		*,
+		retention_policy: DataRetentionPolicy | None = None,
 	):
 		if not callable(getattr(consent_verifier, "is_authorized", None)):
 			raise ValueError("consent_verifier must implement is_authorized")
 		self.consent_verifier = consent_verifier
+		validate_retention_policy(retention_policy)
+		self.retention_policy = retention_policy
 		if repository is None:
 			repository = InMemoryStateRepository()
 		if not all(callable(getattr(repository, name, None)) for name in (
 			"add_observation", "observation", "observations",
 			"add_retraction", "retractions", "delete_subject",
+			"contains_subject",
 		)):
 			raise ValueError("repository must implement the StateRepository contract")
 		self.repository = repository
@@ -251,7 +306,13 @@ class LongitudinalStateModel:
 		now = datetime.now(timezone.utc)
 		if observation.observed_at > now or observation.recorded_at > now:
 			raise ValueError("Observation timestamps must not be in the future")
-		self.repository.add_observation(observation)
+		expires_at = retention_expiry(
+			self.retention_policy, "longitudinal_state",
+			created_at=observation.recorded_at,
+		)
+		self.repository.add_observation(replace(
+			observation, recorded_by=principal.subject, expires_at=expires_at,
+		))
 
 	def retract(
 		self, principal: TenantPrincipal, event: StateRetraction,
@@ -269,7 +330,7 @@ class LongitudinalStateModel:
 			raise ValueError("Retraction must reference an observation under the same consent")
 		if event.retracted_at < observation.recorded_at:
 			raise ValueError("Retraction must not precede the observation record")
-		self.repository.add_retraction(event)
+		self.repository.add_retraction(replace(event, retracted_by=principal.subject))
 
 	def snapshot(
 		self, principal: TenantPrincipal, tenant_id: str, subject_ref: str,
@@ -284,9 +345,18 @@ class LongitudinalStateModel:
 			raise ValueError("as_of must not be in the future")
 		observations = self.repository.observations(tenant_id, subject_ref)
 		retractions = self.repository.retractions(tenant_id, subject_ref)
+		as_of_retractions = tuple(
+			sorted(
+				(
+					event for event in retractions
+					if event.consent_ref == consent_ref
+					and event.retracted_at <= cutoff
+				),
+				key=lambda event: (event.retracted_at, event.event_id),
+			)
+		)
 		retracted = {
-			event.observation_id for event in retractions
-			if event.consent_ref == consent_ref and event.retracted_at <= cutoff
+			event.observation_id for event in as_of_retractions
 		}
 		history = tuple(sorted(
 			(
@@ -324,6 +394,7 @@ class LongitudinalStateModel:
 			history=history,
 			current=current_observations,
 			retracted_observation_ids=tuple(sorted(retracted)),
+			retractions=as_of_retractions,
 		)
 
 	def delete_subject(
@@ -333,6 +404,16 @@ class LongitudinalStateModel:
 		return self.repository.delete_subject(
 			tenant_id, _opaque(subject_ref, "subject_ref"),
 		)
+
+	def purge_expired(
+		self, principal: TenantPrincipal, tenant_id: str,
+		now: datetime | None = None,
+	) -> int:
+		authorize_tenant(principal, tenant_id, STATE_ERASE_SCOPE)
+		purge = getattr(self.repository, "purge_expired", None)
+		if not callable(purge):
+			raise RuntimeError("Configured state repository cannot purge expired observations")
+		return int(purge(now, tenant_id=tenant_id))
 
 	def _require_consent(
 		self, tenant_id: str, subject_ref: str, consent_ref: str,
