@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any, Mapping
 
+from ...consent import verify_purpose_consent
 from ...data.governance.retention import (
 	DataRetentionPolicy,
 	retention_expiry,
@@ -175,8 +176,12 @@ class RecommendationEvaluationAnalytics:
 				not isinstance(version, str) or not version.strip() or len(version) > 80
 			):
 				raise ValueError(f"{name} must be a non-empty string of at most 80 characters")
-		if not self.consent_verifier.is_authorized(
-			principal.tenant_id, subject_ref, consent_ref, DATA_PURPOSE_EVALUATION_ANALYTICS,
+		if not verify_purpose_consent(
+			self.consent_verifier,
+			principal.tenant_id,
+			subject_ref,
+			consent_ref,
+			DATA_PURPOSE_EVALUATION_ANALYTICS,
 		):
 			raise PermissionError("Current evaluation-analytics consent is required")
 		data = {

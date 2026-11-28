@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -49,6 +50,10 @@ def test_score_is_deterministic_equal_weighted_and_separates_reverse_indicators(
 	repeated = engine.calculate(_request(observations))
 	assert result.status is ScoreStatus.SCORED
 	assert result.overall_score == 80
+	assert result.clinical_validation_status == "not_clinically_validated"
+	assert result.limitations
+	with pytest.raises(ValueError, match="cannot claim clinical validation"):
+		replace(result, clinical_validation_status="validated")
 	assert repeated.overall_score == result.overall_score
 	assert next(item for item in result.dimensions if item.dimension == "stress").score == 100
 	assert next(item for item in result.dimensions if item.dimension == "sleep_energy").score == 0

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from math import fsum
-import uuid
 
-from ..score.engine import INDICATORS, IndicatorDefinition, normalize_indicator_value
 from ..score.contracts import ObservationOrigin
+from ..score.engine import INDICATORS, IndicatorDefinition, normalize_indicator_value
 from .contracts import (
+	HabitRecord,
 	InsightClassification,
 	InsightObservation,
 	InsightRecord,
@@ -16,6 +17,7 @@ from .contracts import (
 )
 
 INSIGHT_METHODOLOGY_VERSION = "evidence-trends-v1"
+HABIT_ANALYSIS_METHODOLOGY_VERSION = "habit-log-summary-v1"
 MINIMUM_DAYS_PER_WINDOW = 3
 MINIMUM_MEANINGFUL_CHANGE = 15.0
 _INDICATOR_BY_CODE = {item.code: item for item in INDICATORS}
@@ -34,7 +36,13 @@ _NEXT_STEPS = {
 class WellbeingInsightEngine:
 	"""Deterministic trend observations over pre-authorized structured wellbeing inputs."""
 
-	def analyze(self, request: InsightRequest) -> InsightReport:
+	def analyze(
+		self, request: InsightRequest, habits: tuple[HabitRecord, ...] = (),
+	) -> InsightReport:
+		if not isinstance(habits, tuple) or any(
+			not isinstance(item, HabitRecord) for item in habits
+		):
+			raise TypeError("habits must contain HabitRecord values")
 		period_end = request.as_of.astimezone(timezone.utc)
 		period_start = period_end - timedelta(days=request.period_days)
 		comparison_start = period_start - timedelta(days=request.period_days)
@@ -62,6 +70,7 @@ class WellbeingInsightEngine:
 
 		insights = self._trends(current, previous, period_start, period_end, request.period_days)
 		insights.extend(self._recurring_topics(request.observations, period_start, period_end, request.period_days))
+		insights.extend(self._habit_activity(habits, period_start, period_end, request.period_days))
 		current_days = {day for _, _, day in current}
 		return InsightReport(
 			report_id=str(uuid.uuid4()),
@@ -77,6 +86,54 @@ class WellbeingInsightEngine:
 			methodology_version=INSIGHT_METHODOLOGY_VERSION,
 			generated_at=datetime.now(timezone.utc),
 		)
+
+	def _habit_activity(
+		self,
+		habits: tuple[HabitRecord, ...],
+		period_start: datetime,
+		period_end: datetime,
+		period_days: int,
+	) -> list[InsightRecord]:
+		first_day = period_end.date() - timedelta(days=period_days - 1)
+		result = []
+		for habit in habits:
+			completions = tuple(
+				item for item in habit.completion_dates
+				if first_day <= item <= period_end.date()
+			)
+			if not completions:
+				continue
+			target_count = habit.target_per_week * period_days / 7
+			completion_label = "completion" if len(completions) == 1 else "completions"
+			target_label = "completion" if target_count == 1 else "completions"
+			result.append(InsightRecord(
+				insight_id=str(uuid.uuid4()),
+				category="habit_activity",
+				observation=(
+					f"A recorded habit includes {len(completions)} logged {completion_label} "
+					f"over {period_days} days, against a target equivalent of "
+					f"{target_count:.1f} {target_label}."
+				),
+				evidence_summary=(
+					"Counted user-recorded completion dates within the selected period; "
+					"the target was prorated from its weekly frequency."
+				),
+				evidence_refs=(habit.evidence_ref,),
+				period_start=period_start,
+				period_end=period_end,
+				classification=InsightClassification.DIRECTLY_REPORTED,
+				confidence=1.0,
+				confidence_basis=(
+					"deterministic count of user-recorded dates; entries are not independently verified"
+				),
+				limitations=(
+					"Logged completions may not capture every activity.",
+					"This summary does not infer a cause, health status, or clinical significance.",
+				),
+				suggested_next_steps=(),
+				methodology_version=HABIT_ANALYSIS_METHODOLOGY_VERSION,
+			))
+		return result
 
 	def _trends(self, current, previous, period_start, period_end, period_days) -> list[InsightRecord]:
 		current_groups: dict[tuple[str, ObservationOrigin], dict[datetime.date, list[InsightObservation]]] = defaultdict(dict)

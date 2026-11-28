@@ -67,7 +67,9 @@
         "calculated_at": {"type": "string", "format": "date-time"},
         "previous_score_id": {"type": ["string", "null"]},
         "previous_overall_score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
-        "overall_change": {"type": ["number", "null"]}
+        "overall_change": {"type": ["number", "null"]},
+        "clinical_validation_status": {"const": "not_clinically_validated"},
+        "limitations": {"type": "array", "items": {"type": "string", "minLength": 1}}
       },
       "additionalProperties": false
     }

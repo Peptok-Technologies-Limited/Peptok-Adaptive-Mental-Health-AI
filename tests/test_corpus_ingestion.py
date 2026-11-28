@@ -19,6 +19,7 @@ from pamha_core.data import (
 )
 from pamha_core.data.preparation import _load_test_split_records
 from pamha_core.evaluation import evaluate_unseen_corpus
+from pamha_core.model import PAMHACore, load_pretrained_checkpoint
 from pamha_core.tokenizer import load_tokenizer, train_tokenizer_experiments
 from pamha_core.tokenizer.training import validate_tokenizer_for_dataset
 from pamha_core.training import train
@@ -599,6 +600,42 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 			)""",
 			(document_ids[0],),
 		)
+	original_train_cpu_gradients = trainer_module._train_cpu_gradients
+
+	def revoke_approval_after_batch(*args, **kwargs):
+		result = original_train_cpu_gradients(*args, **kwargs)
+		with registry._connect() as connection:
+			connection.execute(
+				"""UPDATE authority_decisions SET expires_at = ?
+				WHERE decision_id IN (
+					SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+				)""",
+				("2000-01-01", document_ids[0]),
+			)
+		return result
+
+	revoked_during_step_output = tmp_path / "revoked-during-training-step"
+	with monkeypatch.context() as patch:
+		patch.setattr(trainer_module, "_train_cpu_gradients", revoke_approval_after_batch)
+		with pytest.raises(ValueError, match="Document is not approved"):
+			train(
+				output,
+				revoked_during_step_output,
+				training_config,
+				force_cpu=True,
+				tokenizer_dir=wordpiece_dir,
+			)
+	assert load_checkpoint_payload(
+		revoked_during_step_output / "checkpoint.pt",
+	)["step"] == 0
+	with registry._connect() as connection:
+		connection.execute(
+			"""UPDATE authority_decisions SET expires_at = NULL
+			WHERE decision_id IN (
+				SELECT decision_id FROM authority_decision_documents WHERE document_id = ?
+			)""",
+			(document_ids[0],),
+		)
 	with registry._connect() as connection:
 		connection.execute(
 			"""UPDATE authority_decisions SET expires_at = ?
@@ -733,6 +770,31 @@ def test_synthetic_batch_ingests_only_approved_documents_and_emits_versioned_cor
 	assert checkpoint["optimizer"]["state"]
 	assert checkpoint["training_state"]["tokens_processed"] == 32
 	assert any(event.get("event") == "training" and event.get("training_loss", 0) > 0 for event in training_events)
+	pretrained_model = PAMHACore(training_config.model)
+	load_pretrained_checkpoint(pretrained_model, training_output / "checkpoint.pt")
+	assert all(
+		pretrained_model.state_dict()[name].equal(value)
+		for name, value in checkpoint["model"].items()
+	)
+	warm_started_output = tmp_path / "warm-started-training"
+	train(
+		output,
+		warm_started_output,
+		training_config,
+		force_cpu=True,
+		tokenizer_dir=wordpiece_dir,
+		pretrained_checkpoint=training_output / "checkpoint.pt",
+	)
+	warm_started_manifest = json.loads(
+		(warm_started_output / "run_manifest.json").read_text(encoding="utf-8")
+	)
+	assert warm_started_manifest["initialization"]["pretrained_weights_used"] is True
+	assert warm_started_manifest["initialization"]["checkpoint_sha256"] == hashlib.sha256(
+		(training_output / "checkpoint.pt").read_bytes()
+	).hexdigest()
+	assert warm_started_manifest["identity"] != json.loads(
+		(training_output / "run_manifest.json").read_text(encoding="utf-8")
+	)["identity"]
 	checkpoint_index = json.loads(
 		(training_output / "checkpoint_index.json").read_text(encoding="utf-8")
 	)

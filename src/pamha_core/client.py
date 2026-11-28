@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
 import json
+from datetime import datetime
 from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .integration import AssessmentRequest, AssessmentResponse, WellnessOutput
 from .insights.contracts import (
 	InsightClassification,
 	InsightObservation,
@@ -15,8 +14,11 @@ from .insights.contracts import (
 	InsightReport,
 	InsightRequest,
 )
+from .integration import AssessmentRequest, AssessmentResponse, WellnessOutput
 from .score.contracts import (
 	ObservationOrigin,
+	SCORE_CLINICAL_VALIDATION_STATUS,
+	SCORE_LIMITATIONS,
 	ScoreStatus,
 	WellbeingDimensionScore,
 	WellbeingObservation,
@@ -72,6 +74,9 @@ class PAMHAClient:
 			"capabilities": list(request.capabilities),
 			"signals": dict(request.signals),
 		}
+		if request.instrument_id is not None:
+			payload["instrument_id"] = request.instrument_id
+			payload["instrument_version"] = request.instrument_version
 		data = self._post_json("v1/assessments", payload)
 		return self._decode_response(data, request.subject_ref)
 
@@ -131,6 +136,8 @@ class PAMHAClient:
 				"evidence_ref": item.evidence_ref,
 				"topic_codes": list(item.topic_codes),
 			} for item in request.observations],
+			"include_journal_analysis": request.include_journal_analysis,
+			"include_habit_analysis": request.include_habit_analysis,
 		}
 		return self._decode_insight_report(self._post_json("v1/insights/generate", payload))
 
@@ -279,6 +286,10 @@ class PAMHAClient:
 				previous_overall_score=data["previous_overall_score"],
 				overall_change=data["overall_change"],
 				contract_version=data["contract_version"],
+				clinical_validation_status=data.get(
+					"clinical_validation_status", SCORE_CLINICAL_VALIDATION_STATUS,
+				),
+				limitations=tuple(data.get("limitations", SCORE_LIMITATIONS)),
 			)
 		except (KeyError, TypeError, ValueError) as exc:
 			raise ValueError("PAMHA Score API returned an invalid response") from exc

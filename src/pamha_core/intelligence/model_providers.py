@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from ..inference.contracts import InferenceService
+from ..insights.contracts import (
+	JOURNAL_ANALYSIS_METHODOLOGY_VERSION,
+	JOURNAL_PATTERN_CODES,
+	InsightClassification,
+	InsightRecord,
+	JournalEntry,
+)
 from ..knowledge.rag import GroundedDraft
 from ..knowledge.repository import KnowledgeChunk
 from .api import EngineUnavailableError
@@ -33,6 +42,7 @@ _MODEL_BACKED_ENGINE_IDS = frozenset({
 	"mental_health_reasoning",
 	"emotional_intelligence",
 })
+JOURNAL_ANALYSIS_ENGINE_ID = "wellbeing_journal_analysis"
 
 
 def _json_object(text: str, expected_keys: set[str]) -> dict[str, Any]:
@@ -231,6 +241,115 @@ class PAMHAGroundedAnswerGenerator:
 		return GroundedDraft(value["text"], tuple(cited))
 
 
+class PAMHAJournalAnalysisProvider:
+	"""Evidence-bounded, opt-in journal pattern summaries through central inference."""
+
+	_ALLOWED_PATTERN_CODES = JOURNAL_PATTERN_CODES
+
+	def __init__(self, inference: EngineInference, *, max_new_tokens: int = 256):
+		self.inference = inference
+		self.max_new_tokens = max_new_tokens
+
+	def analyze_with_context(
+		self,
+		context: EngineRequestContext,
+		entries: tuple[JournalEntry, ...],
+		period_start: datetime,
+		period_end: datetime,
+	) -> tuple[InsightRecord, ...]:
+		if not entries or any(not isinstance(item, JournalEntry) for item in entries):
+			raise ValueError("entries must contain JournalEntry values")
+		payload = {
+			"period_start": period_start.isoformat(),
+			"period_end": period_end.isoformat(),
+			"journal_entries": [{
+				"reference": item.evidence_ref,
+				"created_at": item.created_at.isoformat(),
+				"text": item.text,
+			} for item in entries],
+			"allowed_pattern_codes": sorted(self._ALLOWED_PATTERN_CODES),
+		}
+		text = self.inference.generate(
+			context,
+			JOURNAL_ANALYSIS_ENGINE_ID,
+			_prompt(
+				"journal pattern analysis",
+				"identify only repeated, explicitly reported themes, routines, context associations, "
+				"coping actions, or changes over time in the supplied journal entries. Do not diagnose, "
+				"predict risk, infer sensitive traits, claim causation, or provide treatment advice. "
+				"Return concise paraphrases only; never quote or reproduce journal text. Return no finding "
+				"when the entries do not support one. Return exactly this shape: "
+				"{\"findings\":[{\"pattern_code\":\"allowed code\",\"observation\":\"concise paraphrase\","
+				"\"evidence_refs\":[\"supplied reference\"]}],"
+				"\"uncertainty_level\":\"low|moderate|high|not_estimated\"}.",
+				payload,
+			),
+			max_new_tokens=self.max_new_tokens,
+		)
+		try:
+			value = _json_object(text, {"findings", "uncertainty_level"})
+		except (TypeError, ValueError) as error:
+			raise EngineUnavailableError(
+				"Journal analysis model returned an invalid response"
+			) from error
+		findings = value["findings"]
+		uncertainty_level = value["uncertainty_level"]
+		if (
+			not isinstance(findings, list)
+			or len(findings) > 10
+			or not isinstance(uncertainty_level, str)
+			or uncertainty_level not in {"low", "moderate", "high", "not_estimated"}
+		):
+			raise EngineUnavailableError("Journal analysis model returned invalid findings")
+		allowed_refs = {item.evidence_ref for item in entries}
+		results = []
+		for item in findings:
+			if not isinstance(item, dict) or set(item) != {
+				"pattern_code", "observation", "evidence_refs",
+			}:
+				raise EngineUnavailableError("Journal analysis model returned an invalid finding")
+			code = item["pattern_code"]
+			observation = item["observation"]
+			references = item["evidence_refs"]
+			if (
+				not isinstance(code, str)
+				or code not in self._ALLOWED_PATTERN_CODES
+				or not isinstance(observation, str)
+				or not observation.strip()
+				or len(observation) > 500
+				or not isinstance(references, list)
+				or not references
+				or any(not isinstance(ref, str) or ref not in allowed_refs for ref in references)
+				or len(references) != len(set(references))
+			):
+				raise EngineUnavailableError("Journal analysis model returned an unsupported finding")
+			results.append(InsightRecord(
+				insight_id=uuid.uuid4().hex,
+				category=f"journal_{code}",
+				observation=observation.strip(),
+				evidence_summary=(
+					f"Model-generated descriptive pattern linked to {len(references)} "
+					"journal entry reference(s); no journal text is reproduced."
+				),
+				evidence_refs=tuple(references),
+				period_start=period_start,
+				period_end=period_end,
+				classification=InsightClassification.INFERRED,
+				confidence=None,
+				confidence_basis=(
+					f"model-marked uncertainty is {uncertainty_level}; "
+					"not a calibrated probability"
+				),
+				limitations=(
+					"Journal patterns are model-inferred, may be incomplete, and are not a diagnosis.",
+					"Co-occurrence or sequence does not establish cause.",
+				),
+				suggested_next_steps=(),
+				methodology_version=JOURNAL_ANALYSIS_METHODOLOGY_VERSION,
+			))
+		return tuple(results)
+
+
 @dataclass(frozen=True)
 class PAMHAModelProviders:
 	"""Shared, centrally backed providers for currently model-backed engines."""
@@ -239,6 +358,7 @@ class PAMHAModelProviders:
 	reasoning: PAMHAReasoningProvider
 	emotion: PAMHAEmotionProvider
 	knowledge_answers: PAMHAGroundedAnswerGenerator
+	journal_analysis: PAMHAJournalAnalysisProvider | None = None
 
 
 def create_model_backed_providers(
@@ -261,12 +381,19 @@ def create_model_backed_providers(
 		reasoning=PAMHAReasoningProvider(inference),
 		emotion=PAMHAEmotionProvider(inference),
 		knowledge_answers=PAMHAGroundedAnswerGenerator(inference),
+		journal_analysis=(
+			PAMHAJournalAnalysisProvider(inference)
+			if JOURNAL_ANALYSIS_ENGINE_ID in model_bindings
+			else None
+		),
 	)
 
 
 __all__ = [
+	"JOURNAL_ANALYSIS_ENGINE_ID",
 	"PAMHAEmotionProvider",
 	"PAMHAGroundedAnswerGenerator",
+	"PAMHAJournalAnalysisProvider",
 	"PAMHAModelProviders",
 	"PAMHAReasoningProvider",
 	"create_model_backed_providers",

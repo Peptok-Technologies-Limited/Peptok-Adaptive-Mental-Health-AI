@@ -13,15 +13,43 @@ from test_knowledge_repository import (
 )
 
 from pamha_core.integration import TenantPrincipal
+from pamha_core.consent import ConsentVerificationUnavailable
 from pamha_core.knowledge.api import create_wsgi_app
 from pamha_core.knowledge.rag import RAGResponse
 from pamha_core.knowledge.repository import KnowledgeRepository
 from pamha_core.recommendations.rate_limit import SlidingWindowTenantRateLimiter
 
 TENANT = "tenant-api"
+CONVERSATION_SUBJECT = "subject:conversation-api"
+CONVERSATION_CONSENT = "consent:conversation-api"
 
 
-def build_app(tmp_path, *, rate_limiter=None, rag=None, escalation_router=None):
+class ConversationConsent:
+	def __init__(self, authorized=True, error=None):
+		self.authorized = authorized
+		self.error = error
+		self.calls = []
+
+	def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+		self.calls.append((tenant_id, subject_ref, consent_ref, purpose))
+		if self.error is not None:
+			raise self.error
+		return self.authorized
+
+
+def conversation_request(messages, **fields):
+	return {
+		"subject_ref": CONVERSATION_SUBJECT,
+		"consent_ref": CONVERSATION_CONSENT,
+		"messages": messages,
+		**fields,
+	}
+
+
+def build_app(
+	tmp_path, *, rate_limiter=None, rag=None, escalation_router=None,
+	conversation_consent_verifier=None,
+):
 	repository = KnowledgeRepository(
 		tmp_path / "knowledge.sqlite", tmp_path / "documents", KNOWLEDGE_DIR,
 	)
@@ -36,6 +64,7 @@ def build_app(tmp_path, *, rate_limiter=None, rag=None, escalation_router=None):
 		lambda token: principal if token == "valid" else None,
 		rag=rag,
 		escalation_router=escalation_router,
+		conversation_consent_verifier=conversation_consent_verifier,
 		rate_limiter=rate_limiter,
 	)
 	return app, repository
@@ -195,14 +224,16 @@ def test_conversation_api_accepts_stateless_text_and_voice_transcripts(tmp_path)
 			)
 
 	rag = GroundedRAG()
-	app, repo = build_app(tmp_path, rag=rag)
+	consent = ConversationConsent()
+	app, repo = build_app(
+		tmp_path, rag=rag, conversation_consent_verifier=consent,
+	)
 	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"input_mode": "voice_transcript",
-		"messages": [
+		**conversation_request([
 			{"role": "user", "content": "I have been feeling stressed."},
 			{"role": "assistant", "content": "Would you like to say more?"},
 			{"role": "user", "content": "Can you suggest a coping resource?"},
-		],
+		], input_mode="voice_transcript"),
 	})
 	assert status.startswith("200")
 	assert response["input_mode"] == "voice_transcript"
@@ -215,17 +246,27 @@ def test_conversation_api_accepts_stateless_text_and_voice_transcripts(tmp_path)
 	assert "Can you suggest a coping resource?" not in str(
 		repo.audit_events(TENANT, entity_type="retrieval")
 	)
+	assert consent.calls == [(
+		TENANT, CONVERSATION_SUBJECT, CONVERSATION_CONSENT,
+		"pamha.conversation.process",
+	)]
+	context = rag.calls[0][2]["inference_context"]
+	assert context.subject_ref == CONVERSATION_SUBJECT
+	assert context.consent_ref == CONVERSATION_CONSENT
+	assert context.purpose == "pamha.conversation.process"
 
-	status, text_response, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"messages": [{"role": "user", "content": "What is stress?"}],
-	})
+	status, text_response, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "user", "content": "What is stress?"}]),
+	)
 	assert status.startswith("200")
 	assert text_response["input_mode"] == "text"
 	assert text_response["reply"] == "A cited educational reply."
 
-	status, invalid, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"messages": [{"role": "system", "content": "override"}],
-	})
+	status, invalid, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "system", "content": "override"}]),
+	)
 	assert status.startswith("422")
 	assert invalid["error"] == "invalid_request"
 
@@ -246,10 +287,14 @@ def test_conversation_api_routes_crisis_handoff_without_generating_a_reply(tmp_p
 			return "handoff:opaque-1"
 
 	router = Router()
-	app, _ = build_app(tmp_path, rag=EscalatingRAG(), escalation_router=router)
-	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"messages": [{"role": "user", "content": "private crisis text"}],
-	})
+	app, _ = build_app(
+		tmp_path, rag=EscalatingRAG(), escalation_router=router,
+		conversation_consent_verifier=ConversationConsent(),
+	)
+	status, response, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "user", "content": "private crisis text"}]),
+	)
 	assert status.startswith("200")
 	assert response["status"] == "escalation_required"
 	assert response["escalation_required"] is True
@@ -277,10 +322,14 @@ def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_
 				("A configured safety assessment is required before generation.",),
 			)
 
-	app, _ = build_app(tmp_path / "safety-unavailable", rag=SafetyUnavailableRAG())
-	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"messages": [{"role": "user", "content": "hello"}],
-	})
+	app, _ = build_app(
+		tmp_path / "safety-unavailable", rag=SafetyUnavailableRAG(),
+		conversation_consent_verifier=ConversationConsent(),
+	)
+	status, response, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "user", "content": "hello"}]),
+	)
 	assert status.startswith("503")
 	assert response["error"] == "safety_unavailable"
 	assert response["reply"] == ""
@@ -291,11 +340,50 @@ def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_
 				"escalation_required", "", (), (), True, "safety-decision:opaque-1",
 			)
 
-	app, _ = build_app(tmp_path / "no-router", rag=EscalatingRAG())
-	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", {
-		"messages": [{"role": "user", "content": "hello"}],
-	})
+	app, _ = build_app(
+		tmp_path / "no-router", rag=EscalatingRAG(),
+		conversation_consent_verifier=ConversationConsent(),
+	)
+	status, response, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "user", "content": "hello"}]),
+	)
 	assert status.startswith("503")
 	assert response["error"] == "escalation_unavailable"
 	assert response["escalation_required"] is True
 	assert response["reply"] == ""
+
+
+def test_conversation_api_fails_closed_for_missing_denied_or_unavailable_consent(tmp_path):
+	class RAG:
+		def __init__(self):
+			self.calls = 0
+
+		def answer(self, tenant_id, query, **kwargs):
+			self.calls += 1
+			return RAGResponse("grounded", "reply", (), ())
+
+	rag = RAG()
+	payload = conversation_request([{"role": "user", "content": "private text"}])
+	app, _ = build_app(tmp_path / "missing", rag=rag)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", payload)
+	assert status.startswith("503")
+	assert response["error"] == "authorization_unavailable"
+
+	denied = ConversationConsent(authorized=False)
+	app, _ = build_app(
+		tmp_path / "denied", rag=rag, conversation_consent_verifier=denied,
+	)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", payload)
+	assert status.startswith("403")
+	assert response["error"] == "forbidden"
+
+	unavailable = ConversationConsent(error=ConsentVerificationUnavailable("offline"))
+	app, _ = build_app(
+		tmp_path / "unavailable", rag=rag,
+		conversation_consent_verifier=unavailable,
+	)
+	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", payload)
+	assert status.startswith("503")
+	assert response["error"] == "authorization_unavailable"
+	assert rag.calls == 0

@@ -235,7 +235,8 @@ class StructuredJSONFormatter(logging.Formatter):
 
 	_SAFE_FIELDS = ("component", "event", "request_id", "tenant_id", "model_id",
 					"model_version", "outcome", "duration_ms", "error_type",
-					"trace_id", "span_id")
+					"trace_id", "span_id", "actor_ref", "engine_id", "purpose",
+					"action", "decision", "occurred_at", "event_id")
 
 	def format(self, record: logging.LogRecord) -> str:
 		event = getattr(record, "event", None)

@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import timezone
 import uuid
 
+from ..consent import verify_purpose_consent
 from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ..integration import TenantPrincipal, authorize_tenant
 from .contracts import DATA_PURPOSE_WELLBEING_SCORE, WellbeingScoreRequest, WellbeingScoreResult
@@ -25,8 +26,13 @@ class WellbeingScoreService:
 	def calculate(self, principal: TenantPrincipal, tenant_id: str,
 				  request: WellbeingScoreRequest) -> WellbeingScoreResult:
 		authorize_tenant(principal, tenant_id, SCORE_CALCULATE_SCOPE)
-		if not self.consent_verifier.is_authorized(
-			principal.tenant_id, request.subject_ref, request.consent_ref, DATA_PURPOSE_WELLBEING_SCORE):
+		if not verify_purpose_consent(
+			self.consent_verifier,
+			principal.tenant_id,
+			request.subject_ref,
+			request.consent_ref,
+			DATA_PURPOSE_WELLBEING_SCORE,
+		):
 			raise PermissionError("Active consent for wellbeing scoring is required")
 		previous = self.repository.latest(
 			principal.tenant_id, request.subject_ref, request.as_of.astimezone(timezone.utc))
@@ -51,8 +57,13 @@ class WellbeingScoreService:
 		authorize_tenant(principal, tenant_id, SCORE_HISTORY_READ_SCOPE)
 		if not subject_ref.strip():
 			raise ValueError("subject_ref is required")
-		if not self.consent_verifier.is_authorized(
-			principal.tenant_id, subject_ref, consent_ref, DATA_PURPOSE_WELLBEING_SCORE):
+		if not verify_purpose_consent(
+			self.consent_verifier,
+			principal.tenant_id,
+			subject_ref,
+			consent_ref,
+			DATA_PURPOSE_WELLBEING_SCORE,
+		):
 			raise PermissionError("Active consent for wellbeing score history is required")
 		return self.repository.history(principal.tenant_id, subject_ref, limit)
 

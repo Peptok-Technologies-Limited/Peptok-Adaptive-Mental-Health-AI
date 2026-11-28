@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from ...consent import verify_purpose_consent
 from ...integration import TenantPrincipal
 from .contracts import (
 	DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION,
@@ -71,8 +72,11 @@ class ContextAggregator:
 		preferences: RecommendationPreferences, policy: RecommendationPolicy,
 	) -> AggregatedContext:
 		try:
-			authorized = self.consent_verifier.is_authorized(
-				principal.tenant_id, request.subject_ref, request.consent_ref,
+			authorized = verify_purpose_consent(
+				self.consent_verifier,
+				principal.tenant_id,
+				request.subject_ref,
+				request.consent_ref,
 				DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION,
 			)
 		except Exception as error:

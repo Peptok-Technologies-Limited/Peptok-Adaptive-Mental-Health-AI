@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from ...consent import verify_purpose_consent
 from ...data.governance.retention import (
 	DataRetentionPolicy,
 	retention_expiry,
@@ -448,8 +449,10 @@ class RecommendationIntelligenceService:
 
 	def _verify_consent(self, tenant_id: str, subject_ref: str, consent_ref: str) -> None:
 		try:
-			authorized = self.consent_verifier.is_authorized(
-				tenant_id, self._opaque(subject_ref, "subject_ref"),
+			authorized = verify_purpose_consent(
+				self.consent_verifier,
+				tenant_id,
+				self._opaque(subject_ref, "subject_ref"),
 				self._opaque(consent_ref, "consent_ref"),
 				DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION,
 			)

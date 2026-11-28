@@ -127,6 +127,14 @@ class PostgresDeletionCoordinator:
 			raise ValueError("Deletion target names must be unique")
 		if not _REQUIRED_CORE_TARGETS.issubset(required_targets):
 			raise ValueError("Required targets must include recommendations and scores")
+		if getattr(database, "environment", None) in {"staging", "production"}:
+			required_persisted_targets = frozenset({
+				"recommendations", "scores", "longitudinal_state", "knowledge",
+			})
+			if not required_persisted_targets.issubset(required_targets):
+				raise ValueError(
+					"Staging and production erasure must require every persistent data target",
+				)
 		missing = set(required_targets).difference(names)
 		if missing:
 			raise ValueError(f"Required deletion targets are not registered: {', '.join(sorted(missing))}")

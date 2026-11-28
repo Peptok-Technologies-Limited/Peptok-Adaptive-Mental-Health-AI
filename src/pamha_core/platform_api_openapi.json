@@ -16,6 +16,40 @@
     }
   ],
   "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "getPlatformLiveness",
+        "summary": "Check whether the PAMHA gateway process is responsive",
+        "responses": {
+          "200": {"description": "Gateway process is alive"},
+          "405": {"description": "Only GET is supported"}
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "getPlatformReadiness",
+        "summary": "Check configured service composition readiness",
+        "description": "Readiness checks are deployment-owned callbacks. Unknown or unmounted required services make the gateway not ready.",
+        "responses": {
+          "200": {"description": "All configured service checks are ready"},
+          "503": {"description": "One or more required service checks are unavailable"},
+          "405": {"description": "Only GET is supported"}
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "getPlatformMetrics",
+        "summary": "Retrieve aggregate platform metrics",
+        "description": "Uses the authorized gateway exporter when configured; otherwise forwards to the mounted inference service.",
+        "responses": {
+          "200": {"description": "Prometheus text exposition"},
+          "403": {"description": "Metrics access is not authorized"},
+          "404": {"description": "Metrics export is not enabled"}
+        }
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "listCapabilities",
@@ -198,7 +232,11 @@
           "scopes": {"type": "array", "items": {"type": "string"}},
           "description": {"type": "string"},
           "limitations": {"type": "array", "items": {"type": "string"}},
-          "mounted": {"type": "boolean"}
+          "mounted": {"type": "boolean"},
+          "readiness": {
+            "type": "string",
+            "enum": ["ready", "not_ready", "unknown"]
+          }
         }
       }
     }

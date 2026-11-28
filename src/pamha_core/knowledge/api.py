@@ -12,6 +12,11 @@ from typing import Any, Protocol
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
+from ..consent import (
+	ConsentVerificationUnavailable,
+	PurposeConsentChecker,
+	verify_purpose_consent,
+)
 from ..integration import TenantPrincipal
 from ..rate_limit import (
 	SlidingWindowTenantRateLimiter,
@@ -27,6 +32,7 @@ _MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
 _MAX_CONVERSATION_CHARACTERS = 16_000
 _MAX_QUERY_CHARACTERS = 4_000
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_CONVERSATION_PURPOSE = "pamha.conversation.process"
 
 
 class SafetyEscalationRouter(Protocol):
@@ -43,12 +49,17 @@ def create_wsgi_app(
 	*,
 	rag: KnowledgeRAG | None = None,
 	escalation_router: SafetyEscalationRouter | None = None,
+	conversation_consent_verifier: PurposeConsentChecker | None = None,
 	max_request_bytes: int = _MAX_REQUEST_BYTES,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Create authenticated knowledge and reviewer APIs; tenant identity is never body-supplied."""
 	if not isinstance(max_request_bytes, int) or isinstance(max_request_bytes, bool) or max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	if conversation_consent_verifier is not None and not callable(
+		getattr(conversation_consent_verifier, "is_authorized", None)
+	):
+		raise TypeError("conversation_consent_verifier must implement is_authorized")
 	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
@@ -150,11 +161,34 @@ def create_wsgi_app(
 						"error": "conversation_unavailable",
 						"message": "A configured safety-gated knowledge service is required.",
 					})
+				if conversation_consent_verifier is None:
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "authorization_unavailable",
+						"message": "A trusted host consent verifier is required.",
+					})
 				payload = _read_json(environ, max_request_bytes)
-				if "messages" not in payload or set(payload) - {
-					"messages", "filters", "top_k", "mode", "purpose", "input_mode",
+				if not {"messages", "subject_ref", "consent_ref"}.issubset(payload) or set(payload) - {
+					"messages", "subject_ref", "consent_ref", "filters", "top_k",
+					"mode", "purpose", "input_mode",
 				}:
 					raise ValueError("Conversation request fields are invalid")
+				subject_ref = payload["subject_ref"]
+				consent_ref = payload["consent_ref"]
+				if (
+					not isinstance(subject_ref, str)
+					or not _OPAQUE_REFERENCE.fullmatch(subject_ref)
+					or not isinstance(consent_ref, str)
+					or not _OPAQUE_REFERENCE.fullmatch(consent_ref)
+				):
+					raise ValueError("subject_ref and consent_ref must be opaque references")
+				if not verify_purpose_consent(
+					conversation_consent_verifier,
+					principal.tenant_id,
+					subject_ref,
+					consent_ref,
+					_CONVERSATION_PURPOSE,
+				):
+					raise PermissionError("Active conversation-processing consent is required")
 				query = _conversation_query(payload["messages"])
 				input_mode = payload.get("input_mode", "text")
 				if input_mode not in {"text", "voice_transcript"}:
@@ -163,10 +197,19 @@ def create_wsgi_app(
 				if purpose == "third_party":
 					_require_scope(principal, "knowledge:redistribute")
 				request_id = uuid.uuid4().hex
+				from ..intelligence.contracts import EngineRequestContext
+
+				inference_context = EngineRequestContext(
+					principal=principal,
+					request_id=request_id,
+					purpose=_CONVERSATION_PURPOSE,
+					subject_ref=subject_ref,
+					consent_ref=consent_ref,
+				)
 				result = rag.answer(
 					principal.tenant_id, query, filters=payload.get("filters"),
 					top_k=payload.get("top_k", 5), mode=payload.get("mode", "hybrid"),
-					purpose=purpose,
+					purpose=purpose, inference_context=inference_context,
 				)
 				if result.status == "safety_unavailable":
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
@@ -201,6 +244,10 @@ def create_wsgi_app(
 					path, method, environ, start_response, principal, repository, max_request_bytes,
 				)
 			return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+		except ConsentVerificationUnavailable:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "authorization_unavailable",
+			})
 		except PermissionError:
 			return _response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
 		except KnowledgeNotFoundError:

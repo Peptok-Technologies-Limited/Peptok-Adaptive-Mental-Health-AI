@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,10 @@ from pamha_core.inference import (
 	GenerationRequest,
 	GenerationResult,
 	InferenceAuthorizationError,
+)
+from pamha_core.insights.contracts import (
+	DATA_PURPOSE_JOURNAL_ANALYSIS,
+	JournalEntry,
 )
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.api import EngineUnavailableError
@@ -25,8 +30,10 @@ from pamha_core.intelligence.engines.reasoning import (
 )
 from pamha_core.intelligence.inference import EngineInference, EngineModelBinding
 from pamha_core.intelligence.model_providers import (
+	JOURNAL_ANALYSIS_ENGINE_ID,
 	PAMHAEmotionProvider,
 	PAMHAGroundedAnswerGenerator,
+	PAMHAJournalAnalysisProvider,
 	PAMHAReasoningProvider,
 	create_model_backed_providers,
 )
@@ -67,6 +74,7 @@ def _context(engine_id: str, purpose: str) -> EngineRequestContext:
 		"mental_health_reasoning": "reasoning:analyze",
 		"emotional_intelligence": "emotion:interpret",
 		"mental_health_knowledge": "knowledge:read",
+		"wellbeing_journal_analysis": "insights:generate",
 	}[engine_id]
 	return EngineRequestContext(
 		TenantPrincipal("tenant-1", "client-1", frozenset({scope})),
@@ -230,6 +238,86 @@ def test_emotion_engine_uses_controlled_labels_and_preserves_user_reports():
 	assert response.result["user_reported"][0]["source"] == "user_reported"
 	assert response.result["model_inferred"][0]["source"] == "model_inferred"
 	assert service.calls[0][0].caller == "emotional_intelligence"
+
+
+def test_journal_analysis_provider_returns_only_cited_inferred_patterns():
+	output = json.dumps({
+		"findings": [{
+			"pattern_code": "reported_routine",
+			"observation": "The entries describe walking after work.",
+			"evidence_refs": ["journal-1", "journal-2"],
+		}],
+		"uncertainty_level": "moderate",
+	})
+	service, inference = _engine_inference({
+		JOURNAL_ANALYSIS_ENGINE_ID: output,
+	})
+	provider = PAMHAJournalAnalysisProvider(inference)
+	context = _context(
+		JOURNAL_ANALYSIS_ENGINE_ID,
+		DATA_PURPOSE_JOURNAL_ANALYSIS,
+	)
+	period_start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+	period_end = datetime(2026, 11, 8, tzinfo=timezone.utc)
+	entries = (
+		JournalEntry("journal-1", "I walked after work.", period_start),
+		JournalEntry("journal-2", "I walked after work again.", period_end),
+	)
+
+	insights = provider.analyze_with_context(
+		context, entries, period_start, period_end,
+	)
+
+	insight, = insights
+	assert insight.category == "journal_reported_routine"
+	assert insight.evidence_refs == ("journal-1", "journal-2")
+	assert insight.confidence is None
+	assert insight.suggested_next_steps == ()
+	assert service.calls[0][0].caller == JOURNAL_ANALYSIS_ENGINE_ID
+	assert "never quote or reproduce journal text" in service.calls[0][1].prompt
+
+
+def test_journal_analysis_provider_rejects_unknown_evidence_references():
+	_, inference = _engine_inference({
+		JOURNAL_ANALYSIS_ENGINE_ID: json.dumps({
+			"findings": [{
+				"pattern_code": "recurring_theme",
+				"observation": "A recurring theme.",
+				"evidence_refs": ["unknown-entry"],
+			}],
+			"uncertainty_level": "high",
+		}),
+	})
+	provider = PAMHAJournalAnalysisProvider(inference)
+	context = _context(JOURNAL_ANALYSIS_ENGINE_ID, DATA_PURPOSE_JOURNAL_ANALYSIS)
+	entry = JournalEntry(
+		"journal-1", "A supplied report.", datetime(2026, 11, 8, tzinfo=timezone.utc),
+	)
+
+	with pytest.raises(EngineUnavailableError, match="unsupported finding"):
+		provider.analyze_with_context(
+			context,
+			(entry,),
+			datetime(2026, 11, 1, tzinfo=timezone.utc),
+			datetime(2026, 11, 8, tzinfo=timezone.utc),
+		)
+
+
+def test_model_provider_factory_accepts_an_optional_journal_model_binding():
+	service = _Inference({})
+	bindings = {
+		engine_id: EngineModelBinding(engine_id, f"{engine_id}-model", "test-v1")
+		for engine_id in (
+			"mental_health_knowledge",
+			"mental_health_reasoning",
+			"emotional_intelligence",
+			JOURNAL_ANALYSIS_ENGINE_ID,
+		)
+	}
+
+	providers = create_model_backed_providers(service, bindings)
+
+	assert isinstance(providers.journal_analysis, PAMHAJournalAnalysisProvider)
 
 
 def test_grounded_knowledge_answer_is_consented_safety_gated_and_cited():

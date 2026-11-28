@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
+from ..consent import ConsentVerificationUnavailable
 from ..integration import TenantPrincipal
 from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from .contracts import (
@@ -116,6 +117,11 @@ def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
 				return _json_response(start_response, HTTPStatus.OK, {"scores": [_serialize(item) for item in results]})
 			deleted = service.delete_subject(principal, principal.tenant_id, payload["subject_ref"])
 			return _json_response(start_response, HTTPStatus.OK, {"deleted_scores": deleted})
+		except ConsentVerificationUnavailable:
+			return _json_response(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "authorization_unavailable"},
+			)
 		except PermissionError:
 			return _json_response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
 		except ValueError as exc:
@@ -179,4 +185,6 @@ def _serialize(result: WellbeingScoreResult) -> dict[str, Any]:
 		"previous_score_id": result.previous_score_id,
 		"previous_overall_score": result.previous_overall_score,
 		"overall_change": result.overall_change,
+		"clinical_validation_status": result.clinical_validation_status,
+		"limitations": list(result.limitations),
 	}

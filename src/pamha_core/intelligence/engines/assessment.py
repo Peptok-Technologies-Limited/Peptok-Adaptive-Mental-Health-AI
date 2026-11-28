@@ -9,6 +9,7 @@ from ...integration import (
 	AssessmentRequest,
 	AssessmentService,
 )
+from ...assessment_instruments import AssessmentInstrumentUnavailable
 from ..api import EngineOperation
 from ..contracts import (
 	EngineConsentVerifier,
@@ -44,7 +45,9 @@ class AssessmentIntelligenceEngine:
 		)
 		if context.subject_ref is None or context.consent_ref is None:
 			raise ValueError("Assessment requires a subject and consent reference")
-		if set(data) != {"observed_at", "capabilities", "signals"}:
+		required_fields = {"observed_at", "capabilities", "signals"}
+		optional_fields = {"instrument_id", "instrument_version"}
+		if not required_fields.issubset(data) or set(data) - required_fields - optional_fields:
 			raise ValueError("Assessment data fields do not match contract v1")
 		observed_at = data["observed_at"]
 		if isinstance(observed_at, str):
@@ -57,8 +60,20 @@ class AssessmentIntelligenceEngine:
 			observed_at=observed_at,
 			capabilities=tuple(data["capabilities"]),
 			signals=data["signals"],
+			instrument_id=data.get("instrument_id"),
+			instrument_version=data.get("instrument_version"),
 		)
-		result = self.service.assess(context.principal, context.tenant_id, request)
+		try:
+			result = self.service.assess(context.principal, context.tenant_id, request)
+		except AssessmentInstrumentUnavailable:
+			return EngineResponse(
+				engine_id=ENGINE_ID,
+				request_id=context.request_id,
+				status=EngineResponseStatus.UNAVAILABLE,
+				result={},
+				uncertainty="Approved assessment instrument configuration is unavailable.",
+				limitations=("No assessment score is returned unless current approval is verified.",),
+			)
 		return EngineResponse(
 			engine_id=ENGINE_ID,
 			request_id=context.request_id,
@@ -77,7 +92,7 @@ class AssessmentIntelligenceEngine:
 			},
 			limitations=(
 				"Assessment output is limited to the configured processor and instrument.",
-				"Scores or flags are not a diagnosis unless separately validated and approved.",
+				"No score or flag is a diagnosis; interpretation requires separate instrument-specific validation and qualified review.",
 			),
 		)
 
@@ -100,6 +115,14 @@ class AssessmentIntelligenceEngine:
 							"items": {"type": "string", "minLength": 1},
 						},
 						"signals": {"type": "object"},
+						"instrument_id": {
+							"type": "string",
+							"pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,63}$",
+						},
+						"instrument_version": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$",
+						},
 					},
 					"additionalProperties": False,
 				},

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from pamha_core.data.deletion import DeletionOutcome, DeletionTargetReceipt
 from pamha_core.integration import (
 	AssessmentResponse,
 	TenantPrincipal,
@@ -10,6 +11,7 @@ from pamha_core.integration import (
 )
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineRequestContext, EngineResponseStatus
+from pamha_core.assessment_instruments import AssessmentInstrumentUnavailable
 from pamha_core.intelligence.engines.assessment import (
 	DATA_PURPOSE_ASSESSMENT,
 	AssessmentIntelligenceEngine,
@@ -133,6 +135,28 @@ def test_assessment_adapter_derives_subject_and_tenant_from_context():
 	assert result.result["outputs"][0]["capability"] == "wellbeing"
 
 
+def test_assessment_engine_returns_unavailable_when_instrument_approval_cannot_be_verified():
+	class UnavailableService:
+		def assess(self, _principal, _tenant_id, _request):
+			raise AssessmentInstrumentUnavailable("approval registry is unavailable")
+
+	result = AssessmentIntelligenceEngine(
+		UnavailableService(), Consent(),
+	).assess(
+		_context(DATA_PURPOSE_ASSESSMENT, "assessments:submit"),
+		{
+			"observed_at": datetime.now(timezone.utc).isoformat(),
+			"capabilities": ["wellbeing"],
+			"signals": {"mood": 2},
+			"instrument_id": "test-instrument",
+			"instrument_version": "1.0",
+		},
+	)
+
+	assert result.status is EngineResponseStatus.UNAVAILABLE
+	assert result.result == {}
+
+
 def test_longitudinal_adapter_records_and_projects_consent_scoped_state():
 	model = LongitudinalStateModel(Consent())
 	engine = LongitudinalIntelligenceEngine(model)
@@ -171,9 +195,32 @@ def test_longitudinal_adapter_records_and_projects_consent_scoped_state():
 		"request:erase-state",
 		"pamha.longitudinal_state.erase",
 	)
+	with pytest.raises(RuntimeError, match="Coordinated subject deletion"):
+		engine.erase_subject(erase_context, {"subject_ref": SUBJECT})
+
+	class DeletionCoordinator:
+		def erase_subject(self, tenant_id, subject_ref, *, actor_ref):
+			assert tenant_id == TENANT
+			assert subject_ref == SUBJECT
+			assert actor_ref == erase_context.principal.subject
+			return DeletionOutcome(
+				request_id="deletion-request-1",
+				status="complete",
+				targets=(DeletionTargetReceipt(
+					target="longitudinal_state",
+					status="verified_absent",
+					deleted_count=2,
+					checked_at=datetime.now(timezone.utc).isoformat(),
+				),),
+				required_targets=frozenset({"longitudinal_state"}),
+			)
+
+	engine = LongitudinalIntelligenceEngine(
+		model, deletion_coordinator=DeletionCoordinator(),
+	)
 	assert engine.erase_subject(
 		erase_context, {"subject_ref": SUBJECT},
-	).result["deleted_state_records"] == 2
+	).result["complete"] is True
 
 
 def test_recommendation_adapter_fails_closed_when_escalation_router_is_missing():

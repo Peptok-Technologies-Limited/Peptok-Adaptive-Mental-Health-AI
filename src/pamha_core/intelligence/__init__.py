@@ -21,12 +21,15 @@ from .runtime import (
 	create_intelligence_wsgi_app,
 	create_pamha_platform_wsgi_app,
 )
+from .orchestration import IntelligenceRequestOrchestrator, OperationPolicy
 
 _MODEL_PROVIDER_EXPORTS = frozenset({
 	"PAMHAEmotionProvider",
 	"PAMHAGroundedAnswerGenerator",
+	"PAMHAJournalAnalysisProvider",
 	"PAMHAModelProviders",
 	"PAMHAReasoningProvider",
+	"JOURNAL_ANALYSIS_ENGINE_ID",
 	"create_model_backed_providers",
 })
 
@@ -39,20 +42,24 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
 	"ENGINE_IDS",
+	"JOURNAL_ANALYSIS_ENGINE_ID",
 	"EngineInference",
 	"EngineInferenceIdentityResolver",
 	"EngineModelBinding",
 	"EngineRequestContext",
 	"EngineResponse",
 	"EngineResponseStatus",
+	"IntelligenceRequestOrchestrator",
+	"OperationPolicy",
 	"PAMHAEmotionProvider",
 	"PAMHAGroundedAnswerGenerator",
+	"PAMHAJournalAnalysisProvider",
 	"PAMHAModelProviders",
 	"PAMHAReasoningProvider",
 	"TenantBoundInferenceIdentityResolver",
 	"authorize_engine_context",
 	"create_intelligence_wsgi_app",
-	"create_pamha_platform_wsgi_app",
 	"create_model_backed_providers",
+	"create_pamha_platform_wsgi_app",
 	"serialize_engine_response",
 ]
