@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
 ASSESSMENT_SUBMIT_SCOPE = "assessments:submit"
+_ASSESSMENT_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
+_ASSESSMENT_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,8 @@ class AssessmentRequest:
 	signals: Mapping[str, Any]
 	capabilities: tuple[str, ...]
 	contract_version: str = "v1"
+	instrument_id: str | None = None
+	instrument_version: str | None = None
 
 	def __post_init__(self) -> None:
 		if self.contract_version != "v1":
@@ -68,6 +73,18 @@ class AssessmentRequest:
 			raise ValueError("observed_at must include a timezone")
 		if not isinstance(self.signals, Mapping):
 			raise ValueError("signals must be a JSON object")
+		if (self.instrument_id is None) != (self.instrument_version is None):
+			raise ValueError("instrument_id and instrument_version must be supplied together")
+		if self.instrument_id is not None and (
+			not isinstance(self.instrument_id, str)
+			or not _ASSESSMENT_IDENTIFIER.fullmatch(self.instrument_id)
+		):
+			raise ValueError("instrument_id must be a stable identifier")
+		if self.instrument_version is not None and (
+			not isinstance(self.instrument_version, str)
+			or not _ASSESSMENT_VERSION.fullmatch(self.instrument_version)
+		):
+			raise ValueError("instrument_version must be a stable version identifier")
 		try:
 			json.dumps(dict(self.signals), allow_nan=False)
 		except (TypeError, ValueError) as exc:

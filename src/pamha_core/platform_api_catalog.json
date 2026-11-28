@@ -10,8 +10,8 @@
       "required_services": ["assessments"],
       "route_prefixes": ["/v1/assessments"],
       "scopes": ["assessments:submit"],
-      "description": "Submits explicitly enabled, structured platform signals to the assessment processor.",
-      "limitations": ["Outputs depend on the injected processor; this route does not itself provide clinical assessment."]
+      "description": "Submits explicitly enabled, structured platform signals to the assessment processor. Optional instrument_id and instrument_version fields select an exact governed instrument release.",
+      "limitations": ["Versioned scoring is unavailable unless clinical and psychometric approval is verified for the tenant.", "The reference implementation ships with no approved instruments and generates no clinical interpretation."]
     },
     {
       "service_id": "engines",
@@ -30,8 +30,8 @@
       "required_services": ["knowledge"],
       "route_prefixes": ["/v1/knowledge/conversations"],
       "scopes": ["knowledge:read", "knowledge:answer", "knowledge:redistribute", "knowledge:admin", "knowledge:review", "knowledge:audit"],
-      "description": "Stateless text conversation over caller-provided history, including voice transcripts.",
-      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, and generator are required; crisis detection is not provided."]
+      "description": "Stateless text conversation over caller-provided history, including voice transcripts; every request requires live host verification of purpose-specific conversation consent.",
+      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, generator, and host consent verifier are required; crisis detection is not provided."]
     },
     {
       "service_id": "emotion",

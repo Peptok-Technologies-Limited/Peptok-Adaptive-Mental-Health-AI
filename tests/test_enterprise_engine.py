@@ -11,8 +11,10 @@ from pamha_core.intelligence.engines.enterprise import (
 	ENTERPRISE_OPERATION_PATH,
 	ENTERPRISE_PRIVILEGED_ROLE,
 	ENTERPRISE_PURPOSE,
+	EnterpriseContribution,
 	EnterpriseAggregateRequest,
 	EnterpriseEngine,
+	PrivacyPreservingEnterpriseAggregateProvider,
 	TenantAggregate,
 )
 
@@ -161,3 +163,106 @@ def test_enterprise_operations_mount_exact_privileged_aggregate_only_route():
 		operation.handler(
 			_context(), {"metric_codes": ["engagement_rate"], "subject_ref": "person-1"},
 		)
+
+
+class ContributionSource:
+	def __init__(self, contributions):
+		self.contributions = contributions
+		self.calls = []
+
+	def contributions_for_tenant(self, tenant_id, metric_codes):
+		self.calls.append((tenant_id, metric_codes))
+		return self.contributions
+
+
+def _contributions(count=10, *, tenant_id="tenant-a", complete=True):
+	return tuple(
+		EnterpriseContribution(
+			tenant_id,
+			f"subject-{index}",
+			{
+				"engagement_rate": index / 10,
+				**({"wellbeing_average": 4.0} if complete else {}),
+			},
+		)
+		for index in range(count)
+	)
+
+
+def test_concrete_enterprise_provider_aggregates_only_complete_approved_cohorts():
+	source = ContributionSource(_contributions())
+	provider = PrivacyPreservingEnterpriseAggregateProvider(
+		source,
+		{
+			"engagement_rate": (0.0, 1.0),
+			"wellbeing_average": (1.0, 5.0),
+		},
+	)
+
+	result = provider.aggregate(
+		"tenant-a",
+		EnterpriseAggregateRequest(("engagement_rate", "wellbeing_average")),
+	)
+
+	assert result.tenant_id == "tenant-a"
+	assert result.cohort_size == 10
+	assert result.metrics == {"engagement_rate": 0.45, "wellbeing_average": 4.0}
+	assert result.evidence_refs == ()
+	assert source.calls == [
+		("tenant-a", ("engagement_rate", "wellbeing_average")),
+	]
+	assert all(subject not in repr(result) for subject in ("subject-0", "subject-9"))
+
+
+def test_concrete_enterprise_provider_suppresses_small_cohorts_and_rejects_bad_sources():
+	provider = PrivacyPreservingEnterpriseAggregateProvider(
+		ContributionSource(_contributions(9)),
+		{"engagement_rate": (0.0, 1.0)},
+		minimum_cohort_size=10,
+	)
+	suppressed = provider.aggregate(
+		"tenant-a", EnterpriseAggregateRequest(("engagement_rate",)),
+	)
+	assert suppressed.cohort_size == 0
+	assert suppressed.metrics == {}
+
+	wrong_tenant = PrivacyPreservingEnterpriseAggregateProvider(
+		ContributionSource(_contributions(10, tenant_id="tenant-b")),
+		{"engagement_rate": (0.0, 1.0)},
+	)
+	incomplete = PrivacyPreservingEnterpriseAggregateProvider(
+		ContributionSource(_contributions(10, complete=False)),
+		{
+			"engagement_rate": (0.0, 1.0),
+			"wellbeing_average": (1.0, 5.0),
+		},
+	)
+	out_of_range = PrivacyPreservingEnterpriseAggregateProvider(
+		ContributionSource(tuple(
+			EnterpriseContribution("tenant-a", f"subject-{index}", {
+				"engagement_rate": 2.0,
+			}) for index in range(10)
+		)),
+		{"engagement_rate": (0.0, 1.0)},
+	)
+
+	request = EnterpriseAggregateRequest(("engagement_rate",))
+	invalid_cases = (
+		(wrong_tenant, request),
+		(incomplete, EnterpriseAggregateRequest((
+			"engagement_rate", "wellbeing_average",
+		))),
+		(out_of_range, request),
+	)
+	for invalid_provider, invalid_request in invalid_cases:
+		response = EnterpriseEngine(invalid_provider).aggregate(
+			_context(), invalid_request,
+		)
+		assert response.status is EngineResponseStatus.UNAVAILABLE
+		assert response.result == {}
+
+	with pytest.raises(ValueError, match="not approved"):
+		PrivacyPreservingEnterpriseAggregateProvider(
+			ContributionSource(_contributions()),
+			{"engagement_rate": (0.0, 1.0)},
+		).aggregate("tenant-a", EnterpriseAggregateRequest(("unapproved_metric",)))

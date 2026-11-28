@@ -12,11 +12,13 @@ from .integration import (
 	AssessmentService,
 	TenantPrincipal,
 )
+from .assessment_instruments import AssessmentInstrumentUnavailable
 from .rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 
 Authenticator = Callable[[str], TenantPrincipal]
 StartResponse = Callable[..., Any]
 _REQUEST_FIELDS = {"contract_version", "subject_ref", "observed_at", "capabilities", "signals"}
+_OPTIONAL_REQUEST_FIELDS = {"instrument_id", "instrument_version"}
 
 
 def _response(start_response: StartResponse, status: HTTPStatus, body: dict[str, Any],
@@ -99,7 +101,11 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 					  "Request exceeds the configured size limit")
 		try:
 			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
-			if not isinstance(payload, dict) or set(payload) != _REQUEST_FIELDS:
+			if (
+				not isinstance(payload, dict)
+				or not _REQUEST_FIELDS.issubset(payload)
+				or set(payload).difference(_REQUEST_FIELDS | _OPTIONAL_REQUEST_FIELDS)
+			):
 				raise ValueError("Request fields do not match assessment contract v1")
 			observed_at = payload["observed_at"]
 			if not isinstance(observed_at, str):
@@ -112,11 +118,20 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 				signals=payload["signals"],
 				capabilities=tuple(payload["capabilities"]),
 				contract_version=payload["contract_version"],
+				instrument_id=payload.get("instrument_id"),
+				instrument_version=payload.get("instrument_version"),
 			)
 		except (KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
 			return _error(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, "invalid_request", str(exc))
 		try:
 			result = service.assess(principal, principal.tenant_id, request)
+		except AssessmentInstrumentUnavailable:
+			return _error(
+				start_response,
+				HTTPStatus.SERVICE_UNAVAILABLE,
+				"instrument_unavailable",
+				"Approved assessment instrument configuration is unavailable",
+			)
 		except PermissionError:
 			return _error(start_response, HTTPStatus.FORBIDDEN, "forbidden", "Request is not authorized")
 		except ValueError as exc:

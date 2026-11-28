@@ -3,7 +3,11 @@
 from .assessment import AssessmentIntelligenceEngine
 from .clinical import ClinicalEngine
 from .emotion import EmotionEngine
-from .enterprise import EnterpriseEngine
+from .enterprise import (
+	EnterpriseContribution,
+	EnterpriseEngine,
+	PrivacyPreservingEnterpriseAggregateProvider,
+)
 from .knowledge import MentalHealthKnowledgeEngine
 from .longitudinal import LongitudinalIntelligenceEngine
 from .reasoning import ReasoningEngine
@@ -15,10 +19,12 @@ __all__ = [
 	"AssessmentIntelligenceEngine",
 	"ClinicalEngine",
 	"EmotionEngine",
+	"EnterpriseContribution",
 	"EnterpriseEngine",
 	"LongitudinalIntelligenceEngine",
 	"MentalHealthKnowledgeEngine",
 	"PAMHARiskEngine",
+	"PrivacyPreservingEnterpriseAggregateProvider",
 	"ReasoningEngine",
 	"RecommendationIntelligenceEngine",
 	"RiskIntelligenceEngine",

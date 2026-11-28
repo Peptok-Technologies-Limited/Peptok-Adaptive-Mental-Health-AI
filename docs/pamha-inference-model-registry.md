@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-Stage 2 adds local model-version registration, JSON Schema validation, artifact integrity checks, a safe inference-weight format, a PAMHA-Core architecture adapter, CPU model loading, runtime lifecycle management, activation, deprecation, and rollback.
+Stage 2 adds local model-version registration, JSON Schema validation, artifact integrity checks, a safe inference-weight format, a PAMHA-Core architecture adapter, CPU model loading, runtime lifecycle management, activation, deprecation, and rollback. Activation and serving now also fail closed unless the host injects a trusted release verifier.
 
 This is a local, single-process development/reference component. It does not expose an inference API, authenticate callers, provide tenant isolation, host a production model, or demonstrate trained-model quality. No trained checkpoint was available in the repository when this stage was implemented. The included test weights are synthetic and only verify infrastructure behavior.
 
@@ -28,6 +28,10 @@ Every manifest requires:
 - Validation and deployment status, description, limitations.
 
 Optional fields include parameter count, creation/registration/validation timestamps, capabilities, and validation report. Registration overwrites caller-supplied lifecycle status with `registered`/`pending` and assigns a registration timestamp. Secrets and private training data do not belong in manifests.
+
+`validation_status=passed` records technical compatibility only: checksum,
+schema, tokenizer/configuration, tensor-shape, and readiness checks. It is not
+quality, safety, legal, clinical, or deployment approval.
 
 Example shape:
 
@@ -94,7 +98,7 @@ print(export["checkpoint_checksum"])
 
 The local `generate()` helper reconstructs compatible training checkpoints using the shared loader, verifies version-3 checkpoint signatures and checksum plus tokenizer file digests, and checks tokenizer IDs against the model vocabulary. It remains a local convenience function: it does not consult the registry manifest or provide a service API. Registry generation continues to use the independently validated inference artifact.
 
-A checksum detects modification relative to the registered digest; it does not prove who trained or approved the artifact. The registry does not implement manifest signatures, remote trust roots, or supply-chain attestations. Protect manifests, SQLite, artifacts, and the conversion environment with access controls; deployment approval remains an operator decision. The registry rejects reuse of a checkpoint path for a second registered model version. Writes outside the registry are not blocked by Python; use filesystem/object-store immutability and ACLs for deployment-grade protection.
+A checksum detects modification relative to the registered digest; it does not prove who trained or approved the artifact. The registry does not implement manifest signatures, remote trust roots, or supply-chain attestations. `ModelManager.activate()` and active-model loading therefore require an injected `ModelReleaseVerifier`. Its host implementation must independently verify a signed release attestation bound to the exact model/checkpoint/tokenizer artifacts and the required data-rights, evaluation, safety, and deployment approvals. Missing, negative, malformed, or unavailable verification fails closed. No verifier or trust root is supplied by this repository; a WSGI host must pass it to `create_app(release_verifier=...)`. Protect manifests, SQLite, artifacts, and the conversion environment with access controls. The registry rejects reuse of a checkpoint path for a second registered model version. Writes outside the registry are not blocked by Python; use filesystem/object-store immutability and ACLs for deployment-grade protection.
 
 ## Tokenizer and model compatibility
 
@@ -133,7 +137,7 @@ from pamha_core.inference import ModelLoader, ModelManager, ModelRegistry
 
 registry = ModelRegistry(Path("model-storage"))
 registry.register(manifest)  # See the manifest schema; artifacts must already be under the root.
-manager = ModelManager(registry, ModelLoader(registry))
+manager = ModelManager(registry, ModelLoader(registry), release_verifier)
 report = manager.validate("pamha-core", "0.1.0")
 loaded = manager.activate("pamha-core", "0.1.0", cause="operator-approved release")
 
@@ -154,14 +158,14 @@ Stage 1 identified duplicate `pamha_core.configs` definitions. The import actual
 
 ## Known limitations and security
 
-- No trained checkpoint or prepared dataset is present in the repository; synthetic tests only prove format/loading mechanics.
+- No trained checkpoint or approved prepared dataset is present in the repository; synthetic tests only prove format/loading mechanics. The external release verifier and its trust roots are also deployment-specific and are not supplied.
 - Registry, SQLite, lifecycle locks, active model map, and leases target one local process/host. No auth, tenant isolation, cross-process load coordination, distributed storage, API, or production secret management.
 - CUDA and production hardware behavior have not been established by the CPU tests.
 - Model artifacts are immutable by convention and verified at registration/validation/load time; external actors with write access can still modify local files. Deployment storage ACLs, signature/approval workflow, safe retention/deletion, and backups are not implemented.
 - `torch.load(weights_only=True)` limits pickle object construction for both conversion and inference artifacts but does not replace trusted artifact provenance or protect against resource exhaustion from oversized tensor files. Apply deployment file-size and memory limits before loading.
 - Runtime state is process-local. Restart requires reloading the active version; no service startup/readiness hook is included.
 - No dynamic batching, quantization, streaming, request limits, online cache eviction, inference API, or external SDK is implemented.
-- Passing technical validation does not establish model capability, mental-health safety, clinical validity, legal permissions, or production readiness.
+- Passing technical validation does not establish model capability, mental-health safety, clinical validity, legal permissions, or production readiness. An injected release verifier is a fail-closed integration contract, not evidence that any PAMHA release has passed those gates.
 
 ## Tests and next stage
 

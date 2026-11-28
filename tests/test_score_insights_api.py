@@ -2,15 +2,26 @@ import io
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from pamha_core.client import PAMHAClient
 from pamha_core.insights import (
+	DATA_PURPOSE_HABIT_ANALYSIS,
+	DATA_PURPOSE_JOURNAL_ANALYSIS,
+	InsightClassification,
+	InsightRecord,
 	InsightRequest,
 	WellbeingInsightEngine,
 )
 from pamha_core.insights.api import create_wsgi_app as create_insights_app
 from pamha_core.insights.contracts import DATA_PURPOSE_WELLBEING_INSIGHTS
-from pamha_core.insights.service import INSIGHT_GENERATE_SCOPE, WellbeingInsightService
+from pamha_core.insights.service import (
+	INSIGHT_GENERATE_SCOPE,
+	InsightAnalysisUnavailableError,
+	WellbeingInsightService,
+)
 from pamha_core.integration import TenantPrincipal
+from pamha_core.recommendations.services import COPING_READ_SCOPE
 from pamha_core.score import (
 	WellbeingScoreEngine,
 	WellbeingScoreRequest,
@@ -67,6 +78,8 @@ def test_score_api_consent_tenant_history_and_deletion_scopes(tmp_path):
 	status, report = _call(app, "/v1/scores/calculate", base)
 	assert status.startswith("200")
 	assert report["status"] == "insufficient_data" and report["overall_score"] is None
+	assert report["clinical_validation_status"] == "not_clinically_validated"
+	assert report["limitations"]
 	status, _ = _call(app, "/v1/scores/calculate", {**base, "tenant_id": "tenant-b"})
 	assert status.startswith("422")
 	status, _ = _call(app, "/v1/scores/history", {
@@ -101,6 +114,171 @@ def test_insights_api_requires_consent_and_returns_non_diagnostic_report():
 	assert all("diagnosis" not in item["observation"].lower() for item in report["insights"])
 	status, _ = _call(app, "/v1/insights/generate", {**base, "tenant_id": "tenant-b"})
 	assert status.startswith("422")
+
+
+def test_journal_and_habit_analysis_are_opt_in_consent_gated_and_evidence_linked():
+	class ActivityHistory:
+		def journal_history(self, principal, tenant_id, subject_ref, consent_ref, limit=100):
+			assert limit == 101
+			return ({
+				"entry_id": "journal-1",
+				"text": "I take a short walk after work and feel more settled.",
+				"created_at": "2026-11-07T09:00:00+00:00",
+			},)
+
+		def habit_history(self, principal, tenant_id, subject_ref, consent_ref, limit=100):
+			assert limit == 101
+			return ({
+				"habit_id": "habit-1",
+				"target_per_week": 3,
+				"completion_dates": ["2026-11-07"],
+			},)
+
+	class JournalAnalyzer:
+		def analyze_with_context(self, context, entries, period_start, period_end):
+			assert context.purpose == DATA_PURPOSE_JOURNAL_ANALYSIS
+			assert entries[0].evidence_ref == "journal-1"
+			assert entries[0].text.startswith("I take")
+			return (InsightRecord(
+				insight_id="journal-insight-1",
+				category="journal_reported_routine",
+				observation="A walk after work is described in the supplied entry.",
+				evidence_summary="Model-generated descriptive pattern linked to one journal entry.",
+				evidence_refs=("journal-1",),
+				period_start=period_start,
+				period_end=period_end,
+				classification=InsightClassification.INFERRED,
+				confidence=None,
+				confidence_basis="not estimated",
+				limitations=("This is not a diagnosis.",),
+				suggested_next_steps=(),
+				methodology_version="journal-patterns-model-v1",
+			),)
+
+	consent = ConsentVerifier({
+		DATA_PURPOSE_WELLBEING_INSIGHTS,
+		DATA_PURPOSE_JOURNAL_ANALYSIS,
+		DATA_PURPOSE_HABIT_ANALYSIS,
+	})
+	service = WellbeingInsightService(
+		WellbeingInsightEngine(), consent, ActivityHistory(), JournalAnalyzer(),
+	)
+	principal = TenantPrincipal("tenant-a", "synthetic-integration", frozenset({
+		INSIGHT_GENERATE_SCOPE, COPING_READ_SCOPE,
+	}))
+	app = create_insights_app(service, lambda _token: principal)
+	payload = {
+		"contract_version": "v1",
+		"subject_ref": "synthetic-subject",
+		"consent_ref": "synthetic-consent",
+		"as_of": "2026-11-08T12:00:00+00:00",
+		"period_days": 7,
+		"observations": [],
+		"include_journal_analysis": True,
+		"include_habit_analysis": True,
+	}
+
+	status, report = _call(app, "/v1/insights/generate", payload)
+
+	assert status.startswith("200")
+	assert {item["category"] for item in report["insights"]} == {
+		"journal_reported_routine", "habit_activity",
+	}
+	assert report["methodology_version"] == (
+		"evidence-trends-v1+habit-log-summary-v1+journal-patterns-model-v1"
+	)
+	assert "I take a short walk" not in json.dumps(report)
+	journal_insight = next(
+		item for item in report["insights"]
+		if item["category"] == "journal_reported_routine"
+	)
+	assert journal_insight["confidence"] is None
+
+
+def test_journal_analysis_rejects_more_than_ten_provider_findings():
+	class ActivityHistory:
+		def journal_history(self, principal, tenant_id, subject_ref, consent_ref, limit=100):
+			return ({
+				"entry_id": "journal-1",
+				"text": "A synthetic journal entry.",
+				"created_at": "2026-11-07T09:00:00+00:00",
+			},)
+
+	class JournalAnalyzer:
+		def analyze_with_context(self, context, entries, period_start, period_end):
+			return tuple(object() for _ in range(11))
+
+	consent = ConsentVerifier({
+		DATA_PURPOSE_WELLBEING_INSIGHTS,
+		DATA_PURPOSE_JOURNAL_ANALYSIS,
+	})
+	service = WellbeingInsightService(
+		WellbeingInsightEngine(), consent, ActivityHistory(), JournalAnalyzer(),
+	)
+	principal = TenantPrincipal("tenant-a", "synthetic-integration", frozenset({
+		INSIGHT_GENERATE_SCOPE, COPING_READ_SCOPE,
+	}))
+	request = InsightRequest(
+		"synthetic-subject",
+		"synthetic-consent",
+		datetime(2026, 11, 8, 12, tzinfo=timezone.utc),
+		7,
+		(),
+		include_journal_analysis=True,
+	)
+
+	with pytest.raises(InsightAnalysisUnavailableError, match="invalid or unsupported"):
+		service.generate(principal, "tenant-a", request)
+
+
+def test_journal_analysis_returns_unavailable_without_configured_backend():
+	consent = ConsentVerifier({
+		DATA_PURPOSE_WELLBEING_INSIGHTS,
+		DATA_PURPOSE_JOURNAL_ANALYSIS,
+	})
+	service = WellbeingInsightService(WellbeingInsightEngine(), consent)
+	principal = TenantPrincipal("tenant-a", "synthetic-integration", frozenset({
+		INSIGHT_GENERATE_SCOPE,
+	}))
+	app = create_insights_app(service, lambda _token: principal)
+
+	status, body = _call(app, "/v1/insights/generate", {
+		"contract_version": "v1",
+		"subject_ref": "synthetic-subject",
+		"consent_ref": "synthetic-consent",
+		"as_of": "2026-11-08T12:00:00+00:00",
+		"period_days": 7,
+		"observations": [],
+		"include_journal_analysis": True,
+	})
+
+	assert status.startswith("503")
+	assert body == {"error": "analysis_unavailable"}
+
+
+def test_journal_and_habit_analysis_require_separate_purpose_consents():
+	consent = ConsentVerifier({
+		DATA_PURPOSE_WELLBEING_INSIGHTS,
+		DATA_PURPOSE_JOURNAL_ANALYSIS,
+	})
+	service = WellbeingInsightService(WellbeingInsightEngine(), consent)
+	principal = TenantPrincipal("tenant-a", "synthetic-integration", frozenset({
+		INSIGHT_GENERATE_SCOPE,
+	}))
+	app = create_insights_app(service, lambda _token: principal)
+
+	status, body = _call(app, "/v1/insights/generate", {
+		"contract_version": "v1",
+		"subject_ref": "synthetic-subject",
+		"consent_ref": "synthetic-consent",
+		"as_of": "2026-11-08T12:00:00+00:00",
+		"period_days": 7,
+		"observations": [],
+		"include_habit_analysis": True,
+	})
+
+	assert status.startswith("403")
+	assert body == {"error": "forbidden"}
 
 
 def test_api_rate_limit_and_duplicate_json_key_rejection():
@@ -140,6 +318,11 @@ def test_client_decodes_score_and_insight_reports(monkeypatch):
 		"excluded_non_self_report_count": 0, "methodology_version": "provisional-self-report-v1",
 		"calculated_at": now, "previous_score_id": None, "previous_overall_score": None,
 		"overall_change": None,
+		"clinical_validation_status": "not_clinically_validated",
+		"limitations": [
+			"This provisional self-report summary is not a validated psychometric or clinical instrument.",
+			"It is not a diagnosis, clinical severity estimate, or evidence that a person is mentally well.",
+		],
 	}
 	insight_payload = {
 		"contract_version": "v1", "report_id": "synthetic-report", "tenant_id": "tenant-a",
@@ -169,7 +352,18 @@ def test_client_decodes_score_and_insight_reports(monkeypatch):
 	score = client.calculate_score(WellbeingScoreRequest(
 		"synthetic-subject", "synthetic-consent", datetime(2026, 11, 8, 12, tzinfo=timezone.utc), 7, ()))
 	insight = client.generate_insights(InsightRequest(
-		"synthetic-subject", "synthetic-consent", datetime(2026, 11, 8, 12, tzinfo=timezone.utc), 7, ()))
+		"synthetic-subject",
+		"synthetic-consent",
+		datetime(2026, 11, 8, 12, tzinfo=timezone.utc),
+		7,
+		(),
+		include_journal_analysis=True,
+		include_habit_analysis=True,
+	))
 	assert score.overall_score is None
+	assert score.clinical_validation_status == "not_clinically_validated"
+	assert score.limitations
 	assert insight.report_id == "synthetic-report"
+	assert calls[-1][1]["include_journal_analysis"] is True
+	assert calls[-1][1]["include_habit_analysis"] is True
 	assert all("tenant_id" not in payload for _url, payload in calls)

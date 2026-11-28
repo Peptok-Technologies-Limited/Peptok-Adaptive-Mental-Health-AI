@@ -177,7 +177,12 @@ class ReasoningEngine:
 			)
 
 		try:
-			result = self.provider.analyze(request)
+			contextual_analyze = getattr(self.provider, "analyze_with_context", None)
+			result = (
+				contextual_analyze(context, request)
+				if callable(contextual_analyze)
+				else self.provider.analyze(request)
+			)
 			if not isinstance(result, ReasoningProviderResult):
 				return self._unavailable(context, "The reasoning provider returned an invalid result.")
 			allowed_refs = {item.reference for item in request.evidence}

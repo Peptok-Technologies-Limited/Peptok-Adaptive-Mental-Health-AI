@@ -8,6 +8,7 @@ from typing import Any, Callable
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
+from ..intelligence.api import EngineUnavailableError
 from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 from ..score.contracts import ObservationOrigin
 from .contracts import (
@@ -15,9 +16,12 @@ from .contracts import (
 	InsightReport,
 	InsightRequest,
 )
-from .service import WellbeingInsightService
+from .service import InsightAnalysisUnavailableError, WellbeingInsightService
 
-_REQUEST_FIELDS = {"contract_version", "subject_ref", "consent_ref", "as_of", "period_days", "observations"}
+_REQUEST_FIELDS = {
+	"contract_version", "subject_ref", "consent_ref", "as_of", "period_days", "observations",
+}
+_OPTIONAL_REQUEST_FIELDS = {"include_journal_analysis", "include_habit_analysis"}
 _OBSERVATION_FIELDS = {"observation_id", "indicator_code", "value", "observed_at", "origin"}
 _OPTIONAL_OBSERVATION_FIELDS = {"evidence_ref", "topic_codes"}
 
@@ -62,7 +66,11 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 								 {"error": "request_too_large"})
 		try:
 			payload = strict_json_loads(environ["wsgi.input"].read(content_length))
-			if not isinstance(payload, dict) or set(payload) != _REQUEST_FIELDS:
+			if (
+				not isinstance(payload, dict)
+				or not _REQUEST_FIELDS.issubset(payload)
+				or set(payload).difference(_REQUEST_FIELDS | _OPTIONAL_REQUEST_FIELDS)
+			):
 				raise ValueError("Request fields do not match insights contract v1")
 			if not isinstance(payload["as_of"], str) or not isinstance(payload["observations"], list):
 				raise ValueError("as_of must be a timestamp and observations must be an array")
@@ -92,6 +100,8 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 				period_days=payload["period_days"],
 				observations=tuple(observations),
 				contract_version=payload["contract_version"],
+				include_journal_analysis=payload.get("include_journal_analysis", False),
+				include_habit_analysis=payload.get("include_habit_analysis", False),
 			)
 		except (KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
 			return _json_response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY,
@@ -100,9 +110,19 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 			report = service.generate(principal, principal.tenant_id, request)
 		except PermissionError:
 			return _json_response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+		except InsightAnalysisUnavailableError:
+			return _json_response(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "analysis_unavailable"},
+			)
 		except ValueError as exc:
 			return _json_response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY,
 								 {"error": "invalid_request", "message": str(exc)})
+		except EngineUnavailableError:
+			return _json_response(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "analysis_unavailable"},
+			)
 		except Exception:
 			return _json_response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR,
 								 {"error": "processing_error"})

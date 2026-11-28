@@ -1120,9 +1120,11 @@ def verify_prepared_approvals(
 	return purpose_snapshot
 
 
-def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
-	dataset_dir = dataset_dir.resolve(strict=True)
-	manifest_path = dataset_dir / "dataset_manifest.json"
+def verify_prepared_dataset_manifest(manifest_path: Path) -> dict[str, Any]:
+	"""Verify signed manifest metadata without reading the prepared data files."""
+	manifest_path = manifest_path.resolve(strict=True)
+	if not manifest_path.is_file():
+		raise ValueError("Prepared dataset manifest path is not a file")
 	manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 	if not isinstance(manifest, dict):
 		raise TypeError("Prepared dataset manifest must be a JSON object")
@@ -1142,6 +1144,14 @@ def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
 		raise ValueError("Dataset manifest checksum mismatch")
 	if not manifest.get("dataset_version") or not manifest.get("dataset_identity"):
 		raise ValueError("Dataset version/identity is missing")
+	if not isinstance(manifest.get("file_sha256"), dict):
+		raise ValueError("Prepared dataset file checksums are missing or invalid")
+	return manifest
+
+
+def verify_prepared_dataset(dataset_dir: Path) -> dict[str, Any]:
+	dataset_dir = dataset_dir.resolve(strict=True)
+	manifest = verify_prepared_dataset_manifest(dataset_dir / "dataset_manifest.json")
 	for relative, expected_hash in manifest.get("file_sha256", {}).items():
 		path = (dataset_dir / relative).resolve()
 		if not path.is_relative_to(dataset_dir) or not path.is_file():

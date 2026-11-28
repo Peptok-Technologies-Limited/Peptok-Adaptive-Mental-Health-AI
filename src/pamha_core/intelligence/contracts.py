@@ -1,17 +1,27 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
+from ..consent import ConsentVerificationUnavailable, verify_purpose_consent
 from ..integration import TenantPrincipal
 
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _ENGINE_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_PSEUDONYMOUS_SUBJECT = re.compile(
+	r"^psn:v1:[A-Za-z0-9._-]{1,48}:[0-9a-f]{64}$",
+)
+
+
+def is_pseudonymous_subject_reference(value: object) -> bool:
+	return isinstance(value, str) and bool(_PSEUDONYMOUS_SUBJECT.fullmatch(value))
 
 
 class EngineConsentVerifier(Protocol):
@@ -19,10 +29,6 @@ class EngineConsentVerifier(Protocol):
 		self, tenant_id: str, subject_ref: str, consent_ref: str, purpose: str,
 	) -> bool:
 		...
-
-
-class ConsentVerificationUnavailable(RuntimeError):
-	"""A trusted consent provider failed or returned an invalid decision."""
 
 
 class EngineResponseStatus(str, Enum):
@@ -46,6 +52,7 @@ class EngineRequestContext:
 	subject_ref: str | None = None
 	consent_ref: str | None = None
 	contract_version: str = "v1"
+	deadline_monotonic: float | None = None
 
 	def __post_init__(self) -> None:
 		if not isinstance(self.principal, TenantPrincipal):
@@ -62,12 +69,30 @@ class EngineRequestContext:
 				not isinstance(value, str) or not _OPAQUE_REFERENCE.fullmatch(value)
 			):
 				raise ValueError(f"{name} must be a non-empty opaque reference")
+		if (
+			os.environ.get("PAMHA_ENVIRONMENT") in {"staging", "production"}
+			and self.subject_ref is not None
+			and not is_pseudonymous_subject_reference(self.subject_ref)
+		):
+			raise ValueError("Subject references must be pseudonymous in hosted environments")
 		if self.contract_version != "v1":
 			raise ValueError("Unsupported engine request contract version")
+		if self.deadline_monotonic is not None and (
+			isinstance(self.deadline_monotonic, bool)
+			or not isinstance(self.deadline_monotonic, (int, float))
+		):
+			raise TypeError("deadline_monotonic must be a monotonic timestamp")
 
 	@property
 	def tenant_id(self) -> str:
 		return self.principal.tenant_id
+
+	def remaining_seconds(self, *, now: float | None = None) -> float | None:
+		"""Return the remaining cooperative deadline, or None when not orchestrated."""
+		if self.deadline_monotonic is None:
+			return None
+		current = time.monotonic() if now is None else now
+		return max(0.0, self.deadline_monotonic - current)
 
 
 @dataclass(frozen=True)
@@ -138,21 +163,13 @@ def authorize_engine_context(
 		return
 	if consent_ref is None or consent_verifier is None:
 		raise RuntimeError("A trusted consent verifier is required for subject-level engine calls")
-	try:
-		authorized = consent_verifier.is_authorized(
-			context.tenant_id,
-			subject_ref,
-			consent_ref,
-			context.purpose,
-		)
-	except Exception as error:
-		raise ConsentVerificationUnavailable(
-			"Purpose-specific consent status could not be verified"
-		) from error
-	if not isinstance(authorized, bool):
-		raise ConsentVerificationUnavailable(
-			"Consent verifier returned an invalid authorization result"
-		)
+	authorized = verify_purpose_consent(
+		consent_verifier,
+		context.tenant_id,
+		subject_ref,
+		consent_ref,
+		context.purpose,
+	)
 	if not authorized:
 		raise PermissionError("Active purpose-specific consent is required")
 

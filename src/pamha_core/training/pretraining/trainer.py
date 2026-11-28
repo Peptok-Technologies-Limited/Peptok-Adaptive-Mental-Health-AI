@@ -20,8 +20,12 @@ from torch.utils.data import DataLoader
 
 from ... import __version__
 from ...configs import TrainingConfig
-from ...data.preparation import verify_prepared_approvals, verify_prepared_dataset
-from ...model import PAMHACore
+from ...data.preparation import (
+	verify_prepared_approvals,
+	verify_prepared_dataset,
+	verify_prepared_dataset_manifest,
+)
+from ...model import PAMHACore, load_pretrained_checkpoint
 from ...tokenizer import load_tokenizer
 from ..checkpoint import (
 	CheckpointManager,
@@ -33,7 +37,12 @@ from ..data import CausalLanguageDataset, DeterministicWindowSampler, read_split
 from ..precision import create_grad_scaler, resolve_precision_settings
 
 
-def _identity(config: TrainingConfig, dataset_manifest: dict, tokenizer_metadata: dict) -> str:
+def _identity(
+	config: TrainingConfig,
+	dataset_manifest: dict,
+	tokenizer_metadata: dict,
+	pretrained_checkpoint: dict[str, Any] | None = None,
+) -> str:
 	payload = {
 		"config": config.identity_dict(),
 		"dataset_version": dataset_manifest["dataset_version"],
@@ -42,6 +51,11 @@ def _identity(config: TrainingConfig, dataset_manifest: dict, tokenizer_metadata
 		"dataset_integrity_signature": dataset_manifest["integrity_signature"],
 		"tokenizer": tokenizer_metadata,
 	}
+	if pretrained_checkpoint is not None:
+		payload["pretrained_checkpoint"] = {
+			"checkpoint_sha256": pretrained_checkpoint["checkpoint_sha256"],
+			"checkpoint_identity": pretrained_checkpoint["checkpoint_identity"],
+		}
 	encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 	return hashlib.sha256(encoded).hexdigest()
 
@@ -526,6 +540,7 @@ def train(
 	resume: bool = False,
 	force_cpu: bool = False,
 	tokenizer_dir: Path | None = None,
+	pretrained_checkpoint: Path | None = None,
 ) -> None:
 	_checkpoint_signing_key()
 	dataset_dir = dataset_dir.resolve(strict=True)
@@ -534,6 +549,23 @@ def train(
 		dataset_manifest, purpose="foundation_model_pretraining")
 	if training_approval_snapshot is None:
 		raise RuntimeError("Foundation pretraining approval snapshot was not created")
+	pretrained_source_dataset_manifest = None
+	pretrained_source_approval_snapshot = None
+	pretrained_checkpoint_record = None
+
+	def verify_training_authorizations() -> None:
+		verify_prepared_approvals(
+			dataset_manifest,
+			purpose="foundation_model_pretraining",
+			purpose_snapshot=training_approval_snapshot,
+		)
+		if pretrained_source_dataset_manifest is not None:
+			verify_prepared_approvals(
+				pretrained_source_dataset_manifest,
+				purpose="foundation_model_pretraining",
+				purpose_snapshot=pretrained_source_approval_snapshot,
+			)
+
 	prepared_validation_fraction = dataset_manifest["processing_configuration"]["validation_fraction"]
 	if not math.isclose(
 		config.validation_fraction,
@@ -576,6 +608,19 @@ def train(
 		resolve_precision_settings(config.precision, device, config.precision_fallback)
 	)
 	model = PAMHACore(config.model).to(device)
+	if pretrained_checkpoint is not None:
+		pretrained_provenance = load_pretrained_checkpoint(model, pretrained_checkpoint)
+		pretrained_source_dataset_dir = pretrained_provenance.dataset_dir
+		pretrained_source_approval_snapshot = pretrained_provenance.training_approval_snapshot
+		pretrained_source_dataset_manifest = verify_prepared_dataset_manifest(
+			pretrained_source_dataset_dir / "dataset_manifest.json",
+		)
+		pretrained_checkpoint_record = pretrained_provenance.to_dict()
+		target_tokenizer_version = _tokenizer_checkpoint_metadata(
+			selected_tokenizer_dir, tokenizer_metadata,
+		)["version"]
+		if pretrained_provenance.tokenizer_version != target_tokenizer_version:
+			raise ValueError("Pretrained checkpoint tokenizer does not match the configured tokenizer")
 	model.activation_checkpointing = config.activation_checkpointing
 	actual_parameter_count = sum(
 		parameter.numel() for parameter in model.parameters() if parameter.requires_grad
@@ -643,12 +688,19 @@ def train(
 		"software_versions": software_versions,
 		"recovery_history": [],
 		"initialization": {
-			"pretrained_weights_used": False,
-			"strategy": "random model constructor initialization",
+			"pretrained_weights_used": pretrained_checkpoint_record is not None,
+			"strategy": (
+				"signed PAMHA checkpoint initialization"
+				if pretrained_checkpoint_record is not None
+				else "random model constructor initialization"
+			),
 			"seed": seed,
+			**(pretrained_checkpoint_record or {}),
 		},
 	}
-	identity = _identity(config, dataset_manifest, tokenizer_metadata)
+	identity = _identity(
+		config, dataset_manifest, tokenizer_metadata, pretrained_checkpoint_record,
+	)
 	run_manifest["identity"] = identity
 	output = output.resolve()
 	checkpoint_path = output / "checkpoint.pt"
@@ -781,11 +833,7 @@ def train(
 		)
 		if device.type == "cuda":
 			torch.cuda.reset_peak_memory_stats(device)
-		verify_prepared_approvals(
-			dataset_manifest,
-			purpose="foundation_model_pretraining",
-			purpose_snapshot=training_approval_snapshot,
-		)
+		verify_training_authorizations()
 		_save_training_checkpoint(
 			checkpoint_path,
 			model,
@@ -820,6 +868,7 @@ def train(
 	model.train()
 	microbatch_size = config.batch_size
 	for step in range(start_step + 1, total_steps + 1):
+		verify_training_authorizations()
 		step_started = time.perf_counter()
 		learning_rate = scheduler.step(step)
 		retry_count = 0
@@ -880,11 +929,7 @@ def train(
 								effective_batch_size // microbatch_size
 							)
 							_write_json(output / "run_manifest.json", run_manifest)
-							verify_prepared_approvals(
-								dataset_manifest,
-								purpose="foundation_model_pretraining",
-								purpose_snapshot=training_approval_snapshot,
-							)
+							verify_training_authorizations()
 							_save_training_checkpoint(
 								checkpoint_path,
 								model,
@@ -935,6 +980,7 @@ def train(
 				)
 				_write_json(output / "run_manifest.json", run_manifest)
 		try:
+			verify_training_authorizations()
 			scaler.step(optimizer)
 			scaler.update()
 		except torch.cuda.OutOfMemoryError as exc:
@@ -959,6 +1005,7 @@ def train(
 		step_elapsed = max(time.perf_counter() - step_started, 1e-12)
 		improved_validation = False
 		if should_validate:
+			verify_training_authorizations()
 			try:
 				validation_metrics = _evaluate_documents(
 					model,
@@ -979,11 +1026,7 @@ def train(
 				_append_jsonl(history_path, oom_event)
 				run_manifest.setdefault("oom_events", []).append(oom_event)
 				_write_json(output / "run_manifest.json", run_manifest)
-				verify_prepared_approvals(
-					dataset_manifest,
-					purpose="foundation_model_pretraining",
-					purpose_snapshot=training_approval_snapshot,
-				)
+				verify_training_authorizations()
 				_save_training_checkpoint(
 					checkpoint_path,
 					model,
@@ -1075,11 +1118,7 @@ def train(
 				},
 			)
 		if should_validate or step % config.save_every == 0 or step == total_steps:
-			verify_prepared_approvals(
-				dataset_manifest,
-				purpose="foundation_model_pretraining",
-				purpose_snapshot=training_approval_snapshot,
-			)
+			verify_training_authorizations()
 			_save_training_checkpoint(
 				checkpoint_path,
 				model,

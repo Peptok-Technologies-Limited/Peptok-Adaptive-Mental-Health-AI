@@ -92,6 +92,21 @@ class SafetyAssessmentStore(Protocol):
 		...
 
 
+class HostSafetyEscalationRouter(Protocol):
+	"""Host-owned, jurisdiction-configured escalation dispatch boundary."""
+
+	def route(
+		self,
+		principal: TenantPrincipal,
+		subject_ref: str,
+		*,
+		request_id: str,
+		decision_ref: str,
+	) -> str:
+		"""Return an opaque receipt; it must not imply human acknowledgement."""
+		...
+
+
 class PAMHASafetyProvider:
 	"""Adapt trusted assessment decisions to the recommendation safety contract.
 
@@ -159,6 +174,7 @@ __all__ = [
 	"PAMHASafetyProvider",
 	"SAFETY_ASSESSMENT_MAX_AGE_SECONDS",
 	"SAFETY_POLICY_VERSION",
+	"HostSafetyEscalationRouter",
 	"SafetyAssessment",
 	"SafetyAssessmentStore",
 ]

@@ -239,6 +239,16 @@ class KnowledgeRepository:
 				)
 				connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
+	def health_check(self) -> None:
+		"""Fail closed if the live database or FTS index cannot serve reads."""
+		with self._connect() as connection:
+			check = connection.execute("PRAGMA quick_check").fetchone()
+			if check is None or check[0] != "ok":
+				raise KnowledgeError("Knowledge SQLite integrity check failed")
+			connection.execute(
+				"SELECT 1 FROM chunk_search LIMIT 1",
+			).fetchone()
+
 	def backup(self, backup_path: str | Path) -> Path:
 		"""Create a consistent SQLite backup without modifying the live database."""
 		destination = Path(backup_path)
@@ -250,6 +260,88 @@ class KnowledgeRepository:
 		with self._connect() as source, sqlite3.connect(destination) as target:
 			source.backup(target)
 		return destination
+
+	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool:
+		"""Report whether tenant knowledge records are associated with a subject."""
+		self._require_identity(tenant_id, subject_ref)
+		with self._connect() as connection:
+			row = connection.execute("""
+				SELECT EXISTS (
+					SELECT 1 FROM audit_events
+					WHERE tenant_id = ? AND actor = ?
+				) AS present
+			""", (tenant_id, subject_ref)).fetchone()
+		return bool(row["present"])
+
+	def delete_subject(self, tenant_id: str, subject_ref: str, *, actor: str) -> int:
+		"""Delete subject-attributed knowledge records and raw documents."""
+		self._require_identity(tenant_id, subject_ref)
+		self._require_identity(tenant_id, actor)
+		deleted = 0
+		raw_paths: list[Path] = []
+		with self._connect() as connection:
+			document_rows = connection.execute("""
+				SELECT d.raw_path, d.document_id
+				FROM documents d
+				WHERE d.tenant_id = ?
+				AND d.document_id IN (
+					SELECT entity_id FROM audit_events
+					WHERE tenant_id = ? AND actor = ? AND entity_type = 'document'
+				)
+			""", (tenant_id, tenant_id, subject_ref)).fetchall()
+			document_ids = tuple(row["document_id"] for row in document_rows)
+			raw_paths.extend(Path(row["raw_path"]) for row in document_rows)
+			cursor = connection.execute("""
+				DELETE FROM audit_events
+				WHERE tenant_id = ? AND actor = ?
+			""", (tenant_id, subject_ref))
+			deleted += cursor.rowcount
+			if document_ids:
+				placeholders = ", ".join("?" for _ in document_ids)
+				parameters: tuple[Any, ...] = (tenant_id, *document_ids)
+				chunk_rows = connection.execute(
+					f"SELECT chunk_id FROM chunks WHERE tenant_id = ? AND item_id IN "
+					f"(SELECT item_id FROM items WHERE tenant_id = ? AND document_id IN ({placeholders}))",
+					(tenant_id, tenant_id, *document_ids),
+				).fetchall()
+				chunk_ids = tuple(row["chunk_id"] for row in chunk_rows)
+				if chunk_ids:
+					chunk_placeholders = ", ".join("?" for _ in chunk_ids)
+					connection.execute(
+						f"DELETE FROM chunk_search WHERE tenant_id = ? AND chunk_id IN ({chunk_placeholders})",
+						(tenant_id, *chunk_ids),
+					)
+				cursor = connection.execute(
+					f"DELETE FROM processing_events WHERE tenant_id = ? "
+					f"AND document_id IN ({placeholders})",
+					parameters,
+				)
+				deleted += cursor.rowcount
+				connection.execute(
+					f"DELETE FROM chunks WHERE tenant_id = ? AND item_id IN "
+					f"(SELECT item_id FROM items WHERE tenant_id = ? AND document_id IN ({placeholders}))",
+					(tenant_id, tenant_id, *document_ids),
+				)
+				connection.execute(
+					f"DELETE FROM contents WHERE tenant_id = ? AND item_id IN "
+					f"(SELECT item_id FROM items WHERE tenant_id = ? AND document_id IN ({placeholders}))",
+					(tenant_id, tenant_id, *document_ids),
+				)
+				connection.execute(
+					f"DELETE FROM items WHERE tenant_id = ? AND document_id IN ({placeholders})",
+					(tenant_id, *document_ids),
+				)
+				cursor = connection.execute(
+					f"DELETE FROM documents WHERE tenant_id = ? AND document_id IN ({placeholders})",
+					(tenant_id, *document_ids),
+				)
+				deleted += cursor.rowcount
+		for raw_path in raw_paths:
+			try:
+				raw_path.unlink(missing_ok=True)
+			except OSError:
+				_LOGGER.exception("Unable to remove knowledge raw document path=%s", raw_path)
+		return deleted
 
 	def register_source(self, tenant_id: str, source: dict[str, Any], actor: str) -> None:
 		self._require_identity(tenant_id, actor)
@@ -783,7 +875,10 @@ class KnowledgeRepository:
 		purpose: str = "internal",
 	):
 		from .retrieval import KnowledgeRetriever
-
+		if not isinstance(query, str) or not query.strip():
+			raise ValueError("query must be a non-empty string")
+		if len(query) > 4_000:
+			raise ValueError("query exceeds the configured character limit")
 		return KnowledgeRetriever(self).search(
 			tenant_id, query, filters=filters, top_k=top_k, mode=mode, purpose=purpose,
 		)

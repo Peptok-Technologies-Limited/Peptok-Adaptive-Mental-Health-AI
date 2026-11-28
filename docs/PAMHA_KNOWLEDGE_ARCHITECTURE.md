@@ -2,7 +2,7 @@
 
 ## Status and purpose
 
-This specification establishes the versioned knowledge taxonomy, governance contract, and local reference implementation for PAMHA. The machine-readable source of truth is the repository's [`knowledge/`](../knowledge/) directory. The repository now includes a tenant-isolated SQLite knowledge store, ingestion and review workflow, keyword and optional local-vector retrieval, a grounded-response boundary, and authenticated WSGI routes. It does not supply an approved clinical knowledge corpus, a clinical safety service, or production hosting.
+This specification establishes the versioned knowledge taxonomy, governance contract, and local reference implementation for PAMHA. The machine-readable source of truth is the repository's [`knowledge/`](../knowledge/) directory. The repository now includes a tenant-isolated SQLite knowledge store, ingestion and review workflow, keyword and optional local-vector retrieval, bounded authenticated routes, liveness/readiness checks, subject deletion, and a grounded-response boundary. It does not supply an approved clinical knowledge corpus, a clinical safety service, or production hosting.
 
 PAMHA-Core model training, the governed knowledge corpus, retrieval infrastructure, and module behavior remain separate concerns. Adding or updating a knowledge item never adds it to foundation-model training. Ingestion and retrieval are local; optional semantic retrieval requires an operator-provided local embedding model. No model download, training, or external processing is performed by this implementation.
 

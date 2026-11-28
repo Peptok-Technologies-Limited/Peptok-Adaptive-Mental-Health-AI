@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 
 from ..score.contracts import ObservationOrigin
 
 DATA_PURPOSE_WELLBEING_INSIGHTS = "wellbeing_insights"
+DATA_PURPOSE_JOURNAL_ANALYSIS = "pamha.journal_analysis"
+DATA_PURPOSE_HABIT_ANALYSIS = "pamha.habit_analysis"
+JOURNAL_ANALYSIS_METHODOLOGY_VERSION = "journal-patterns-model-v1"
+JOURNAL_PATTERN_CODES = frozenset({
+	"recurring_theme",
+	"reported_routine",
+	"contextual_association",
+	"coping_action",
+	"change_over_time",
+})
 
 
 class InsightClassification(str, Enum):
@@ -46,6 +56,53 @@ class InsightObservation:
 
 
 @dataclass(frozen=True)
+class JournalEntry:
+	"""A consented, bounded journal entry passed only to the configured analyzer."""
+
+	evidence_ref: str
+	text: str
+	created_at: datetime
+
+	def __post_init__(self) -> None:
+		if not isinstance(self.evidence_ref, str) or not self.evidence_ref.strip() or len(self.evidence_ref) > 512:
+			raise ValueError("evidence_ref must be a non-empty reference of at most 512 characters")
+		if not isinstance(self.text, str) or not self.text.strip() or len(self.text) > 4000:
+			raise ValueError("journal text must be non-empty and at most 4000 characters")
+		if (
+			not isinstance(self.created_at, datetime)
+			or self.created_at.tzinfo is None
+			or self.created_at.utcoffset() is None
+		):
+			raise ValueError("created_at must include a timezone")
+
+
+@dataclass(frozen=True)
+class HabitRecord:
+	"""User-recorded habit target and completion dates, without inferred meaning."""
+
+	evidence_ref: str
+	target_per_week: int
+	completion_dates: tuple[date, ...]
+
+	def __post_init__(self) -> None:
+		if not isinstance(self.evidence_ref, str) or not self.evidence_ref.strip() or len(self.evidence_ref) > 512:
+			raise ValueError("evidence_ref must be a non-empty reference of at most 512 characters")
+		if (
+			not isinstance(self.target_per_week, int)
+			or isinstance(self.target_per_week, bool)
+			or not 1 <= self.target_per_week <= 7
+		):
+			raise ValueError("target_per_week must be an integer between 1 and 7")
+		if not isinstance(self.completion_dates, tuple) or any(
+			not isinstance(item, date) or isinstance(item, datetime)
+			for item in self.completion_dates
+		):
+			raise ValueError("completion_dates must contain calendar dates")
+		if len(self.completion_dates) != len(set(self.completion_dates)):
+			raise ValueError("completion_dates must not contain duplicates")
+
+
+@dataclass(frozen=True)
 class InsightRequest:
 	subject_ref: str
 	consent_ref: str
@@ -53,6 +110,8 @@ class InsightRequest:
 	period_days: int
 	observations: tuple[InsightObservation, ...]
 	contract_version: str = "v1"
+	include_journal_analysis: bool = False
+	include_habit_analysis: bool = False
 
 	def __post_init__(self) -> None:
 		for field_name, value in (("subject_ref", self.subject_ref), ("consent_ref", self.consent_ref)):
@@ -70,6 +129,10 @@ class InsightRequest:
 			raise ValueError("observation_id values must be unique within a request")
 		if self.contract_version != "v1":
 			raise ValueError("Unsupported insights contract version")
+		if not isinstance(self.include_journal_analysis, bool):
+			raise TypeError("include_journal_analysis must be a boolean")
+		if not isinstance(self.include_habit_analysis, bool):
+			raise TypeError("include_habit_analysis must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -82,7 +145,7 @@ class InsightRecord:
 	period_start: datetime
 	period_end: datetime
 	classification: InsightClassification
-	confidence: float
+	confidence: float | None
 	confidence_basis: str
 	limitations: tuple[str, ...]
 	suggested_next_steps: tuple[str, ...]
@@ -95,8 +158,14 @@ class InsightRecord:
 			raise ValueError("observation is required")
 		if not isinstance(self.classification, InsightClassification):
 			raise ValueError("classification must be supported")
-		if not 0 <= self.confidence <= 1:
+		if self.confidence is not None and (
+			isinstance(self.confidence, bool)
+			or not isinstance(self.confidence, (int, float))
+			or not 0 <= self.confidence <= 1
+		):
 			raise ValueError("confidence must be between 0 and 1")
+		if not isinstance(self.confidence_basis, str) or not self.confidence_basis.strip():
+			raise ValueError("confidence_basis is required")
 		for value in (self.period_start, self.period_end):
 			if value.tzinfo is None or value.utcoffset() is None:
 				raise ValueError("insight periods must include timezones")

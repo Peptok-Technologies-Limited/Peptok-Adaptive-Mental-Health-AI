@@ -91,6 +91,19 @@ Content-Type: application/json
 {"contract_version":"v1","data":{"query":"stress and sleep","mode":"keyword","top_k":5}}
 ```
 
+Knowledge-grounded answer generation is a separate, consent-scoped operation. It is exposed only when the operator configures a safety gate, the existing knowledge repository, a PAMHA central-inference model binding, and a trusted consent verifier. The client cannot choose a model or submit a tenant ID:
+
+```http
+POST /v1/engines/mental_health_knowledge/answers HTTP/1.1
+Host: api.example.org
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{"contract_version":"v1","subject_ref":"opaque-subject","consent_ref":"opaque-consent","data":{"query":"What are evidence-based ways to manage stress?","top_k":5}}
+```
+
+The answer is generated only after the configured safety gate and permissioned knowledge retrieval succeed. It is general education, must cite retrieved chunks, and is not diagnosis or treatment. The operator must also configure the existing registry-backed inference service and grant the tenant access to the pinned model version; no model is selected or provisioned by this route.
+
 The catalog lists implemented scopes to help integrators request least privilege. Its scope list is service-wide; the exact scope depends on the route and operation. Scope listing does not grant authorization. For example, conversation requires both `knowledge:read` and `knowledge:answer`; knowledge redistribution has additional service-specific requirements. Tenant provisioning, credential issuance/rotation, consent verification, and authorization policy remain host responsibilities.
 
 The gateway standardizes its own discovery errors as:

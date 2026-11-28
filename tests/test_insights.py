@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from pamha_core.insights import (
+	HabitRecord,
 	InsightClassification,
 	InsightObservation,
 	InsightRequest,
@@ -56,3 +57,36 @@ def test_recurring_topic_needs_three_separate_days_and_reports_inference():
 	assert topic.classification is InsightClassification.INFERRED
 	assert len(topic.evidence_refs) == 3
 	assert "may be inaccurate" in " ".join(topic.limitations)
+
+
+def test_habit_analysis_reports_only_logged_completions_in_the_selected_period():
+	as_of = datetime(2026, 11, 8, 12, tzinfo=timezone.utc)
+	request = InsightRequest("subject", "consent", as_of, 7, ())
+	habit = HabitRecord(
+		"habit-1",
+		target_per_week=4,
+		completion_dates=(
+			date(2026, 11, 7),
+			date(2026, 10, 1),
+			date(2026, 11, 9),
+		),
+	)
+
+	report = WellbeingInsightEngine().analyze(request, (habit,))
+
+	insight, = report.insights
+	assert insight.category == "habit_activity"
+	assert insight.classification is InsightClassification.DIRECTLY_REPORTED
+	assert insight.evidence_refs == ("habit-1",)
+	assert "1 logged completion" in insight.observation
+	assert "4.0 completions" in insight.observation
+	assert "not independently verified" in insight.confidence_basis
+
+
+def test_habit_analysis_does_not_infer_zero_completions_from_empty_logs():
+	request = InsightRequest(
+		"subject", "consent", datetime(2026, 11, 8, 12, tzinfo=timezone.utc), 7, (),
+	)
+	habit = HabitRecord("habit-1", target_per_week=3, completion_dates=())
+
+	assert WellbeingInsightEngine().analyze(request, (habit,)).insights == ()

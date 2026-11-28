@@ -8,6 +8,8 @@ from typing import Protocol
 
 from ..storage_security import require_local_sqlite
 from .contracts import (
+	SCORE_CLINICAL_VALIDATION_STATUS,
+	SCORE_LIMITATIONS,
 	ScoreStatus,
 	WellbeingDimensionScore,
 	WellbeingScoreResult,
@@ -118,6 +120,8 @@ def _serialize(result: WellbeingScoreResult) -> dict:
 		"previous_score_id": result.previous_score_id,
 		"previous_overall_score": result.previous_overall_score,
 		"overall_change": result.overall_change,
+		"clinical_validation_status": result.clinical_validation_status,
+		"limitations": list(result.limitations),
 		"contract_version": result.contract_version,
 	}
 
@@ -148,4 +152,8 @@ def _deserialize(value: str | dict) -> WellbeingScoreResult:
 		previous_overall_score=data["previous_overall_score"],
 		overall_change=data["overall_change"],
 		contract_version=data["contract_version"],
+		clinical_validation_status=data.get(
+			"clinical_validation_status", SCORE_CLINICAL_VALIDATION_STATUS,
+		),
+		limitations=tuple(data.get("limitations", SCORE_LIMITATIONS)),
 	)

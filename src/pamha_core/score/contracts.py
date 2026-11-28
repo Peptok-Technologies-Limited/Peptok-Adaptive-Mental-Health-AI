@@ -5,6 +5,11 @@ from datetime import datetime
 from enum import Enum
 
 DATA_PURPOSE_WELLBEING_SCORE = "wellbeing_score"
+SCORE_CLINICAL_VALIDATION_STATUS = "not_clinically_validated"
+SCORE_LIMITATIONS = (
+	"This provisional self-report summary is not a validated psychometric or clinical instrument.",
+	"It is not a diagnosis, clinical severity estimate, or evidence that a person is mentally well.",
+)
 
 
 class ObservationOrigin(str, Enum):
@@ -108,6 +113,8 @@ class WellbeingScoreResult:
 	previous_overall_score: float | None = None
 	overall_change: float | None = None
 	contract_version: str = "v1"
+	clinical_validation_status: str = SCORE_CLINICAL_VALIDATION_STATUS
+	limitations: tuple[str, ...] = SCORE_LIMITATIONS
 
 	def __post_init__(self) -> None:
 		if not isinstance(self.subject_ref, str) or not self.subject_ref.strip():
@@ -125,3 +132,10 @@ class WellbeingScoreResult:
 				raise ValueError("coverage values must be between 0 and 1")
 		if self.contract_version != "v1":
 			raise ValueError("Unsupported score result contract version")
+		if self.clinical_validation_status != SCORE_CLINICAL_VALIDATION_STATUS:
+			raise ValueError("The provisional score cannot claim clinical validation")
+		if not isinstance(self.limitations, tuple) or not self.limitations or any(
+			not isinstance(limitation, str) or not limitation.strip()
+			for limitation in self.limitations
+		):
+			raise ValueError("limitations must contain non-empty explanatory text")

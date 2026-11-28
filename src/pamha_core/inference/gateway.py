@@ -84,6 +84,10 @@ class RegistryInferenceService:
 
 		def execute() -> GenerationResult:
 			with self.request_guard.admit(principal, secure_request):
+				if self.manager.registry.active_version(request.model_id) != request.model_version:
+					raise InferenceAuthorizationError(
+						"Requested model version is not the active deployment"
+					)
 				loaded = self.manager.load(
 					request.model_id,
 					request.model_version,

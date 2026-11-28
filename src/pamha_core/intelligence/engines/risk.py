@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -12,9 +13,9 @@ from pamha_core.recommendations.intelligence.contracts import (
 	SafetyAction,
 	SafetyDirective,
 )
-from pamha_core.safety import PAMHASafetyProvider
+from pamha_core.safety import HostSafetyEscalationRouter, PAMHASafetyProvider
 
-from ..api import EngineOperation, EngineUnavailableError
+from ..api import EngineOperation
 from ..contracts import (
 	EngineConsentVerifier,
 	EngineRequestContext,
@@ -30,19 +31,22 @@ RISK_REQUIRED_SCOPE = "risk:assess"
 RISK_ROUTE = "/v1/engines/risk_intelligence/assessments"
 RISK_PURPOSE = "risk_intelligence"
 RISK_ASSESSMENT_MAX_AGE = timedelta(seconds=300)
+_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 RISK_LIMITATIONS = (
 	"This service exposes only externally assessed decisions and does not perform detection or diagnosis.",
+	"Escalation dispatch is host-owned; a routing receipt does not confirm human acknowledgement or response.",
 )
 
 
 class RiskIntelligenceEngine:
-	"""Return external risk decision references without interpreting or dispatching."""
+	"""Expose external decisions and route escalations through a host-owned workflow."""
 
 	def __init__(
 		self,
 		safety_provider=None,
 		assessment_store=None,
 		consent_verifier: EngineConsentVerifier | None = None,
+		escalation_router: HostSafetyEscalationRouter | None = None,
 	):
 		if safety_provider is not None and assessment_store is not None:
 			raise ValueError("Supply either safety_provider or assessment_store, not both")
@@ -52,8 +56,13 @@ class RiskIntelligenceEngine:
 			getattr(safety_provider, "evaluate", None)
 		):
 			raise ValueError("safety_provider must implement evaluate")
+		if escalation_router is not None and not callable(
+			getattr(escalation_router, "route", None)
+		):
+			raise ValueError("escalation_router must implement route")
 		self.safety_provider = safety_provider
 		self.consent_verifier = consent_verifier
+		self.escalation_router = escalation_router
 
 	def evaluate(
 		self,
@@ -87,7 +96,7 @@ class RiskIntelligenceEngine:
 				context.subject_ref,
 				(),
 			)
-		except (EngineUnavailableError, ConnectionError, OSError, TimeoutError, TypeError, ValueError):
+		except Exception:
 			_LOGGER.exception("External risk assessment evaluation failed")
 			return EngineResponse(
 				RISK_ENGINE_ID,
@@ -118,6 +127,8 @@ class RiskIntelligenceEngine:
 			return self._withheld(context)
 		if directive.action == SafetyAction.WITHHOLD:
 			return self._withheld(context)
+		if directive.action == SafetyAction.ESCALATE:
+			return self._route_escalation(context, directive)
 
 		return EngineResponse(
 			RISK_ENGINE_ID,
@@ -126,6 +137,59 @@ class RiskIntelligenceEngine:
 			{
 				"action": directive.action,
 				"decision_ref": directive.decision_ref,
+			},
+			limitations=RISK_LIMITATIONS,
+		)
+
+	def _route_escalation(
+		self,
+		context: EngineRequestContext,
+		directive: SafetyDirective,
+	) -> EngineResponse:
+		if self.escalation_router is None or context.subject_ref is None:
+			return EngineResponse(
+				RISK_ENGINE_ID,
+				context.request_id,
+				EngineResponseStatus.UNAVAILABLE,
+				{},
+				uncertainty="An external assessor required escalation, but host routing is unavailable.",
+				limitations=RISK_LIMITATIONS,
+			)
+		try:
+			handoff_ref = self.escalation_router.route(
+				context.principal,
+				context.subject_ref,
+				request_id=context.request_id,
+				decision_ref=directive.decision_ref,
+			)
+		except Exception:
+			_LOGGER.exception("Host safety escalation routing failed")
+			return EngineResponse(
+				RISK_ENGINE_ID,
+				context.request_id,
+				EngineResponseStatus.UNAVAILABLE,
+				{},
+				uncertainty="The required host safety escalation could not be routed.",
+				limitations=RISK_LIMITATIONS,
+			)
+		if not isinstance(handoff_ref, str) or not _REFERENCE.fullmatch(handoff_ref):
+			_LOGGER.error("Host safety escalation router returned an invalid receipt")
+			return EngineResponse(
+				RISK_ENGINE_ID,
+				context.request_id,
+				EngineResponseStatus.UNAVAILABLE,
+				{},
+				uncertainty="The required host safety escalation returned an invalid receipt.",
+				limitations=RISK_LIMITATIONS,
+			)
+		return EngineResponse(
+			RISK_ENGINE_ID,
+			context.request_id,
+			EngineResponseStatus.COMPLETED,
+			{
+				"action": SafetyAction.ESCALATE,
+				"handoff_ref": handoff_ref,
+				"handoff_status": "routed",
 			},
 			limitations=RISK_LIMITATIONS,
 		)

@@ -12,6 +12,11 @@ from typing import Any, Protocol
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
+from ..consent import (
+	ConsentVerificationUnavailable,
+	PurposeConsentChecker,
+	verify_purpose_consent,
+)
 from ..integration import TenantPrincipal
 from ..rate_limit import (
 	SlidingWindowTenantRateLimiter,
@@ -25,7 +30,9 @@ _MAX_REQUEST_BYTES = 5_000_000
 _MAX_CONVERSATION_MESSAGES = 20
 _MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
 _MAX_CONVERSATION_CHARACTERS = 16_000
+_MAX_QUERY_CHARACTERS = 4_000
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_CONVERSATION_PURPOSE = "pamha.conversation.process"
 
 
 class SafetyEscalationRouter(Protocol):
@@ -42,17 +49,38 @@ def create_wsgi_app(
 	*,
 	rag: KnowledgeRAG | None = None,
 	escalation_router: SafetyEscalationRouter | None = None,
+	conversation_consent_verifier: PurposeConsentChecker | None = None,
 	max_request_bytes: int = _MAX_REQUEST_BYTES,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Create authenticated knowledge and reviewer APIs; tenant identity is never body-supplied."""
 	if not isinstance(max_request_bytes, int) or isinstance(max_request_bytes, bool) or max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	if conversation_consent_verifier is not None and not callable(
+		getattr(conversation_consent_verifier, "is_authorized", None)
+	):
+		raise TypeError("conversation_consent_verifier must implement is_authorized")
 	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
 		method = environ.get("REQUEST_METHOD", "")
+		request_id = _opaque_request_id(environ.get("HTTP_X_CORRELATION_ID"))
+		if path == "/v1/knowledge/health/live" and method == "GET":
+			return _response(start_response, HTTPStatus.OK, {
+				"status": "alive", "request_id": request_id,
+			})
+		if path == "/v1/knowledge/health/ready" and method == "GET":
+			try:
+				repository.health_check()
+			except Exception as exc:
+				_LOGGER.error("Knowledge readiness check failed error_type=%s", type(exc).__name__)
+				return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+					"status": "not_ready", "request_id": request_id,
+				})
+			return _response(start_response, HTTPStatus.OK, {
+				"status": "ready", "request_id": request_id,
+			})
 		principal = _authenticate(environ, authenticate)
 		if principal is None:
 			return _response(start_response, HTTPStatus.UNAUTHORIZED,
@@ -133,11 +161,34 @@ def create_wsgi_app(
 						"error": "conversation_unavailable",
 						"message": "A configured safety-gated knowledge service is required.",
 					})
+				if conversation_consent_verifier is None:
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "authorization_unavailable",
+						"message": "A trusted host consent verifier is required.",
+					})
 				payload = _read_json(environ, max_request_bytes)
-				if "messages" not in payload or set(payload) - {
-					"messages", "filters", "top_k", "mode", "purpose", "input_mode",
+				if not {"messages", "subject_ref", "consent_ref"}.issubset(payload) or set(payload) - {
+					"messages", "subject_ref", "consent_ref", "filters", "top_k",
+					"mode", "purpose", "input_mode",
 				}:
 					raise ValueError("Conversation request fields are invalid")
+				subject_ref = payload["subject_ref"]
+				consent_ref = payload["consent_ref"]
+				if (
+					not isinstance(subject_ref, str)
+					or not _OPAQUE_REFERENCE.fullmatch(subject_ref)
+					or not isinstance(consent_ref, str)
+					or not _OPAQUE_REFERENCE.fullmatch(consent_ref)
+				):
+					raise ValueError("subject_ref and consent_ref must be opaque references")
+				if not verify_purpose_consent(
+					conversation_consent_verifier,
+					principal.tenant_id,
+					subject_ref,
+					consent_ref,
+					_CONVERSATION_PURPOSE,
+				):
+					raise PermissionError("Active conversation-processing consent is required")
 				query = _conversation_query(payload["messages"])
 				input_mode = payload.get("input_mode", "text")
 				if input_mode not in {"text", "voice_transcript"}:
@@ -146,10 +197,19 @@ def create_wsgi_app(
 				if purpose == "third_party":
 					_require_scope(principal, "knowledge:redistribute")
 				request_id = uuid.uuid4().hex
+				from ..intelligence.contracts import EngineRequestContext
+
+				inference_context = EngineRequestContext(
+					principal=principal,
+					request_id=request_id,
+					purpose=_CONVERSATION_PURPOSE,
+					subject_ref=subject_ref,
+					consent_ref=consent_ref,
+				)
 				result = rag.answer(
 					principal.tenant_id, query, filters=payload.get("filters"),
 					top_k=payload.get("top_k", 5), mode=payload.get("mode", "hybrid"),
-					purpose=purpose,
+					purpose=purpose, inference_context=inference_context,
 				)
 				if result.status == "safety_unavailable":
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
@@ -184,6 +244,10 @@ def create_wsgi_app(
 					path, method, environ, start_response, principal, repository, max_request_bytes,
 				)
 			return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+		except ConsentVerificationUnavailable:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "authorization_unavailable",
+			})
 		except PermissionError:
 			return _response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
 		except KnowledgeNotFoundError:
@@ -407,7 +471,26 @@ def _admin_dispatch(
 		return _response(start_response, HTTPStatus.OK, {"events": list(
 			repository.audit_events(principal.tenant_id),
 		)})
+	if path == "/v1/admin/knowledge/subjects/delete" and method == "POST":
+		_require_scope(principal, "knowledge:admin")
+		payload = _read_json(environ, maximum)
+		if set(payload) != {"subject_ref"}:
+			raise ValueError("Subject deletion request accepts subject_ref only")
+		if not isinstance(payload["subject_ref"], str) or not payload["subject_ref"].strip():
+			raise ValueError("subject_ref must be a non-empty string")
+		deleted = repository.delete_subject(
+			principal.tenant_id, payload["subject_ref"], actor=principal.subject,
+		)
+		return _response(start_response, HTTPStatus.OK, {
+			"subject_ref": payload["subject_ref"], "deleted_knowledge_records": deleted,
+		})
 	raise ValueError("Unsupported knowledge administration route")
+
+
+def _opaque_request_id(value: Any) -> str:
+	if isinstance(value, str) and _OPAQUE_REFERENCE.fullmatch(value):
+		return value
+	return uuid.uuid4().hex
 
 
 def _authenticate(environ: dict[str, Any], authenticate: Authenticator) -> TenantPrincipal | None:

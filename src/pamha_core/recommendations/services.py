@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from ..consent import verify_purpose_consent
 from ..data.governance.retention import (
 	DataRetentionPolicy,
 	retention_expiry,
@@ -128,7 +129,9 @@ def _consent(
 	_record_id(subject_ref, "subject_ref")
 	if not isinstance(consent_ref, str) or not consent_ref.strip():
 		raise PermissionError("An active, purpose-specific consent reference is required")
-	if not verifier.is_authorized(tenant_id, subject_ref, consent_ref, purpose):
+	if not verify_purpose_consent(
+		verifier, tenant_id, subject_ref, consent_ref, purpose,
+	):
 		raise PermissionError("Active consent for the requested purpose is required")
 
 

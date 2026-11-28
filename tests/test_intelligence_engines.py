@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from pamha_core.data.deletion import DeletionOutcome, DeletionTargetReceipt
 from pamha_core.integration import (
 	AssessmentResponse,
 	TenantPrincipal,
@@ -10,6 +11,7 @@ from pamha_core.integration import (
 )
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineRequestContext, EngineResponseStatus
+from pamha_core.assessment_instruments import AssessmentInstrumentUnavailable
 from pamha_core.intelligence.engines.assessment import (
 	DATA_PURPOSE_ASSESSMENT,
 	AssessmentIntelligenceEngine,
@@ -133,6 +135,28 @@ def test_assessment_adapter_derives_subject_and_tenant_from_context():
 	assert result.result["outputs"][0]["capability"] == "wellbeing"
 
 
+def test_assessment_engine_returns_unavailable_when_instrument_approval_cannot_be_verified():
+	class UnavailableService:
+		def assess(self, _principal, _tenant_id, _request):
+			raise AssessmentInstrumentUnavailable("approval registry is unavailable")
+
+	result = AssessmentIntelligenceEngine(
+		UnavailableService(), Consent(),
+	).assess(
+		_context(DATA_PURPOSE_ASSESSMENT, "assessments:submit"),
+		{
+			"observed_at": datetime.now(timezone.utc).isoformat(),
+			"capabilities": ["wellbeing"],
+			"signals": {"mood": 2},
+			"instrument_id": "test-instrument",
+			"instrument_version": "1.0",
+		},
+	)
+
+	assert result.status is EngineResponseStatus.UNAVAILABLE
+	assert result.result == {}
+
+
 def test_longitudinal_adapter_records_and_projects_consent_scoped_state():
 	model = LongitudinalStateModel(Consent())
 	engine = LongitudinalIntelligenceEngine(model)
@@ -171,19 +195,46 @@ def test_longitudinal_adapter_records_and_projects_consent_scoped_state():
 		"request:erase-state",
 		"pamha.longitudinal_state.erase",
 	)
+	with pytest.raises(RuntimeError, match="Coordinated subject deletion"):
+		engine.erase_subject(erase_context, {"subject_ref": SUBJECT})
+
+	class DeletionCoordinator:
+		def erase_subject(self, tenant_id, subject_ref, *, actor_ref):
+			assert tenant_id == TENANT
+			assert subject_ref == SUBJECT
+			assert actor_ref == erase_context.principal.subject
+			return DeletionOutcome(
+				request_id="deletion-request-1",
+				status="complete",
+				targets=(DeletionTargetReceipt(
+					target="longitudinal_state",
+					status="verified_absent",
+					deleted_count=2,
+					checked_at=datetime.now(timezone.utc).isoformat(),
+				),),
+				required_targets=frozenset({"longitudinal_state"}),
+			)
+
+	engine = LongitudinalIntelligenceEngine(
+		model, deletion_coordinator=DeletionCoordinator(),
+	)
 	assert engine.erase_subject(
 		erase_context, {"subject_ref": SUBJECT},
-	).result["deleted_state_records"] == 2
+	).result["complete"] is True
 
 
-def test_recommendation_adapter_does_not_override_safety_withheld_result():
+def test_recommendation_adapter_fails_closed_when_escalation_router_is_missing():
 	class Service:
 		consent_verifier = Consent()
 
 		def generate(self, principal, request):
 			assert request.subject_ref == SUBJECT
 			assert request.facts == ()
-			return {"status": "safety_escalation_required", "recommendations": []}
+			return {
+				"status": "safety_escalation_required",
+				"recommendations": [],
+				"safety_directive": {"decision_ref": "safety-decision:opaque-1"},
+			}
 
 	engine = RecommendationIntelligenceEngine(Service())
 	result = engine.generate(
@@ -194,8 +245,49 @@ def test_recommendation_adapter_does_not_override_safety_withheld_result():
 		{},
 	)
 
-	assert result.status is EngineResponseStatus.WITHHELD
+	assert result.status is EngineResponseStatus.UNAVAILABLE
 	assert result.result == {}
+
+
+def test_recommendation_adapter_routes_escalation_without_exposing_recommendations():
+	class Service:
+		consent_verifier = Consent()
+
+		def generate(self, principal, request):
+			return {
+				"status": "safety_escalation_required",
+				"recommendations": [],
+				"safety_directive": {"decision_ref": "safety-decision:opaque-1"},
+			}
+
+	class Router:
+		calls = []
+
+		def route(self, principal, subject_ref, *, request_id, decision_ref):
+			self.calls.append((principal.subject, subject_ref, request_id, decision_ref))
+			assert subject_ref == SUBJECT
+			assert decision_ref == "safety-decision:opaque-1"
+			return "host-handoff:opaque-1"
+
+	router = Router()
+	result = RecommendationIntelligenceEngine(
+		Service(), escalation_router=router,
+	).generate(
+		_context(
+			DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION,
+			"recommendations:intelligence:generate",
+		),
+		{},
+	)
+
+	assert result.status is EngineResponseStatus.COMPLETED
+	assert result.result == {
+		"status": "safety_escalation_routed",
+		"handoff_ref": "host-handoff:opaque-1",
+	}
+	assert router.calls == [
+		("integration:engine-test", SUBJECT, "request:engine-test", "safety-decision:opaque-1"),
+	]
 
 
 def test_engine_service_operations_are_versioned_and_consent_bound():

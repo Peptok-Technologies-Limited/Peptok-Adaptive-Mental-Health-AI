@@ -1,22 +1,61 @@
 from __future__ import annotations
 
 import gc
+import logging
 import threading
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Any, Protocol
 
 import torch
 
 from .loader import LoadedModel, ModelLoader
 from .registry import ModelRegistry
 
+_LOGGER = logging.getLogger(__name__)
+_RELEASE_BOUND_FIELDS = (
+	"model_id",
+	"model_version",
+	"architecture",
+	"architecture_version",
+	"model_config",
+	"checkpoint_path",
+	"checkpoint_checksum",
+	"tokenizer_id",
+	"tokenizer_version",
+	"vocabulary_size",
+	"context_length",
+	"tokenizer",
+)
+
+
+class ModelReleaseVerifier(Protocol):
+	"""Trusted host verifier for model release evidence.
+
+	Implementations must validate an independently approved attestation bound to
+	the exact model, checkpoint and tokenizer artifacts. Registry compatibility
+	validation alone is not release approval.
+	"""
+
+	def verify_release(self, manifest: Mapping[str, Any]) -> bool: ...
+
 
 class ModelManager:
 	"""Coordinates persistent lifecycle with a single-process loaded-model cache."""
 
-	def __init__(self, registry: ModelRegistry, loader: ModelLoader):
+	def __init__(
+		self,
+		registry: ModelRegistry,
+		loader: ModelLoader,
+		release_verifier: ModelReleaseVerifier | None = None,
+	):
+		if release_verifier is not None and not callable(
+			getattr(release_verifier, "verify_release", None)
+		):
+			raise ValueError("release_verifier must implement verify_release")
 		self.registry = registry
 		self.loader = loader
+		self.release_verifier = release_verifier
 		self._lock = threading.RLock()
 		self._loaded: dict[tuple[str, str], LoadedModel] = {}
 		self._leases: dict[tuple[str, str], int] = {}
@@ -25,6 +64,27 @@ class ModelManager:
 	def _validate_cause(cause: str) -> None:
 		if not isinstance(cause, str) or not cause.strip():
 			raise ValueError("Lifecycle cause must be a non-empty string")
+
+	def _verify_release(self, manifest: Mapping[str, Any]) -> None:
+		if self.release_verifier is None:
+			raise RuntimeError(
+				"A trusted model release verifier is required before activation or serving"
+			)
+		try:
+			approved = self.release_verifier.verify_release(manifest)
+		except Exception as exc:
+			_LOGGER.exception("Model release approval verification failed")
+			raise RuntimeError("Model release approval could not be verified") from exc
+		if approved is not True:
+			raise PermissionError("Model has no valid independent release approval")
+
+	@staticmethod
+	def _verify_loaded_artifact(loaded: LoadedModel, manifest: Mapping[str, Any]) -> None:
+		if any(
+			loaded.manifest.get(field) != manifest.get(field)
+			for field in _RELEASE_BOUND_FIELDS
+		):
+			raise RuntimeError("Loaded model artifacts no longer match the registered release")
 
 	def validate(self, model_id: str, model_version: str) -> dict:
 		with self._lock:
@@ -68,10 +128,13 @@ class ModelManager:
 			manifest = self.registry.get(model_id, model_version)
 			if manifest["deployment_status"] not in {"available", "active", "deprecated", "loading_failed"}:
 				raise ValueError(f"Model cannot be loaded from state: {manifest['deployment_status']}")
+			if self.registry.active_version(model_id) == model_version:
+				self._verify_release(manifest)
 			if key in self._loaded:
 				loaded = self._loaded[key]
 				if str(loaded.device) != device or loaded.precision != precision:
 					raise ValueError("Model version is already loaded with different runtime settings")
+				self._verify_loaded_artifact(loaded, manifest)
 				return loaded
 			if manifest["validation_status"] != "passed":
 				raise ValueError("Model must pass validation before loading")
@@ -116,6 +179,7 @@ class ModelManager:
 				raise ValueError("Model must pass validation before activation")
 			if manifest.get("deprecated") and not allow_deprecated:
 				raise ValueError("Deprecated model activation requires explicit authorization")
+			self._verify_release(manifest)
 			if current_status not in {"available", "deprecated"}:
 				if current_status == "active" and self.registry.active_version(model_id) == model_version:
 					return self.load(model_id, model_version, device=device, precision=precision)
@@ -126,6 +190,7 @@ class ModelManager:
 				if loaded is not None:
 					if str(loaded.device) != device or loaded.precision != precision:
 						raise ValueError("Model version is already loaded with different runtime settings")
+					self._verify_loaded_artifact(loaded, manifest)
 				else:
 					self.registry._transition(
 						model_id, model_version, "loading",
@@ -174,9 +239,6 @@ class ModelManager:
 			version = self.registry.active_version(model_id)
 			if version is None:
 				raise KeyError(f"No active model version for {model_id}")
-			loaded = self._loaded.get((model_id, version))
-			if loaded is not None:
-				return loaded
 			return self.load(model_id, version, device=device, precision=precision)
 
 	@contextmanager

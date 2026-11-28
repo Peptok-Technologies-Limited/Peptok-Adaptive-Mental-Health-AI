@@ -23,7 +23,11 @@ from pamha_core.intelligence.engines import (
 	RiskIntelligenceEngine,
 	SocialSupportEngine,
 )
-from pamha_core.intelligence.runtime import ENGINE_IDS, create_intelligence_wsgi_app
+from pamha_core.intelligence.runtime import (
+	ENGINE_IDS,
+	create_intelligence_wsgi_app,
+	create_pamha_platform_wsgi_app,
+)
 from pamha_core.state import LongitudinalStateModel
 
 TENANT = "tenant:engine-api"
@@ -136,6 +140,70 @@ def test_engine_api_rejects_missing_scope_and_revoked_consent():
 	assert revoked_consent["status"].startswith("403 ")
 	assert called == []
 	assert consent.calls == [(TENANT, SUBJECT, CONSENT, PURPOSE)]
+
+
+def test_engine_api_audits_authorization_and_processing_without_request_data():
+	class AuditSink:
+		def __init__(self):
+			self.events = []
+
+		def record(self, event):
+			self.events.append(event)
+
+	sink = AuditSink()
+	app = create_engine_wsgi_app(
+		[_operation(lambda context, data: EngineResponse(
+			"mental_health_reasoning",
+			context.request_id,
+			EngineResponseStatus.COMPLETED,
+			{"result": "bounded"},
+		))],
+		lambda token: _principal(SCOPE),
+		audit_sink=sink,
+	)
+
+	response = _request(app, _payload())
+
+	assert response["status"].startswith("200 ")
+	assert [(event.action, event.decision) for event in sink.events] == [
+		("authorization", "allowed"),
+		("processing", "started"),
+		("processing", "completed"),
+	]
+	assert all(event.tenant_id == TENANT for event in sink.events)
+	assert all(event.subject_ref == SUBJECT for event in sink.events)
+
+
+def test_engine_api_fails_closed_when_authorization_audit_cannot_be_written():
+	class UnavailableAuditSink:
+		def record(self, event):
+			raise RuntimeError("audit backend unavailable")
+
+	called = []
+	app = create_engine_wsgi_app(
+		[_operation(lambda context, data: called.append(True))],
+		lambda token: _principal(SCOPE),
+		audit_sink=UnavailableAuditSink(),
+	)
+
+	response = _request(app, _payload())
+
+	assert response["status"].startswith("503 ")
+	assert response["body"]["error"] == "audit_unavailable"
+	assert called == []
+
+
+def test_hosted_engine_api_requires_durable_security_audit_sink(monkeypatch):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "production")
+	host_consent = SimpleNamespace(
+		host_authoritative=True,
+		is_authorized=lambda *args: True,
+	)
+	with pytest.raises(ValueError, match="durable audit sink"):
+		create_engine_wsgi_app(
+			[_operation(lambda context, data: None, host_consent)],
+			lambda token: _principal(SCOPE),
+		)
 
 
 def test_engine_api_requires_consent_verifier_for_subject_routes():
@@ -254,6 +322,72 @@ def test_runtime_requires_and_mounts_all_ten_engine_boundaries():
 	assert response["status"].startswith("200 ")
 
 
+def test_platform_runtime_requires_all_core_service_mounts():
+	def service_app(environ, start_response):
+		start_response("200 OK", [])
+		return [b"{}"]
+
+	engines = {engine_id: SimpleNamespace(operations=lambda: ()) for engine_id in ENGINE_IDS}
+	with pytest.raises(ValueError, match="scores"):
+		create_pamha_platform_wsgi_app(
+			engines,
+			{
+				"inference": service_app,
+				"engines": service_app,
+				"insights": service_app,
+				"knowledge": service_app,
+				"recommendations": service_app,
+			},
+			lambda token: _principal("engine:invoke"),
+		)
+
+
+def test_platform_runtime_routes_scores_through_the_required_service_mount():
+	received_paths = []
+
+	def service_app(environ, start_response):
+		received_paths.append(environ["PATH_INFO"])
+		start_response("200 OK", [("Content-Type", "application/json")])
+		return [b'{"ok":true}']
+
+	class Engine:
+		def __init__(self, engine_id):
+			self.engine_id = engine_id
+
+		def operations(self):
+			return (EngineOperation(
+				path=f"/v1/engines/{self.engine_id}/run",
+				engine_id=self.engine_id,
+				required_scope="engine:invoke",
+				purpose="pamha.test",
+				handler=lambda context, _data: EngineResponse(
+					self.engine_id, context.request_id,
+					EngineResponseStatus.COMPLETED, {},
+				),
+				subject_scoped=False,
+			),)
+
+	app = create_pamha_platform_wsgi_app(
+		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
+		{
+			"inference": service_app,
+			"engines": service_app,
+			"insights": service_app,
+			"knowledge": service_app,
+			"recommendations": service_app,
+			"scores": service_app,
+		},
+		lambda token: _principal("engine:invoke"),
+	)
+	response = _request(
+		app, {"calculate": True}, path="/v1/scores/calculate",
+	)
+
+	assert response["status"].startswith("200 ")
+	assert response["body"] == {"ok": True}
+	assert received_paths == ["/v1/scores/calculate"]
+
+
 def test_real_engine_adapters_compose_into_one_versioned_runtime():
 	consent = Consent()
 	engines = {
@@ -283,7 +417,7 @@ def test_real_engine_adapters_compose_into_one_versioned_runtime():
 
 	assert captured["status"].startswith("200 ")
 	paths = json.loads(body)["paths"]
-	assert len(paths) == 13
+	assert len(paths) == 16
 	reasoning_schema = paths[
 		"/v1/engines/mental_health_reasoning/analyses"
 	]["post"]["requestBody"]["content"]["application/json"]["schema"]

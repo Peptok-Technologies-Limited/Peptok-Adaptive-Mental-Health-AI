@@ -50,6 +50,7 @@ class GenerationResult:
     model_id: str | None = None
     model_version: str | None = None
     stopped_early: bool = False
+    completion_text: str | None = None
 
     @property
     def total_tokens(self) -> int:
@@ -288,6 +289,7 @@ class GenerationController:
             model_id=loaded_model.manifest.get("model_id"),
             model_version=loaded_model.manifest.get("model_version"),
             stopped_early=bool(generated and generated[-1] in stop_ids),
+            completion_text=tokenizer.decode(generated),
         )
 
 
