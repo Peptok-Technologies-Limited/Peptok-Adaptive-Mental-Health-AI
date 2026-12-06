@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import jwt
 import pytest
 
 from pamha_core.consent import (
@@ -18,11 +19,11 @@ from pamha_core.identity import (
 	ServiceClientPolicy,
 	ServiceTokenAuthenticator,
 )
+from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.contracts import (
 	EngineRequestContext,
 	authorize_engine_context,
 )
-from pamha_core.integration import TenantPrincipal
 from pamha_core.security_audit import (
 	PostgresSecurityAuditSink,
 	SecurityAuditEvent,
@@ -186,6 +187,101 @@ def test_service_authentication_fails_closed_when_revocation_is_unavailable():
 
 	with pytest.raises(ServiceAuthenticationUnavailable, match="revocation"):
 		authenticator.authenticate(token)
+
+
+def test_service_authentication_rotates_signing_keys_with_overlap():
+	policy = ServiceClientPolicy(
+		client_id="peptok-service",
+		allowed_tenants=frozenset({"tenant-a"}),
+		allowed_scopes=frozenset({"emotion:interpret"}),
+	)
+	revocation_checker = lambda _claims: False
+	old_authenticator = ServiceTokenAuthenticator(
+		issuer="pamha-test",
+		audience="pamha-api",
+		keys={"key-1": KEY},
+		active_key_id="key-1",
+		clients={policy.client_id: policy},
+		revocation_checker=revocation_checker,
+	)
+	old_token = old_authenticator.issue_token(
+		"peptok-service", "tenant-a", frozenset({"emotion:interpret"}),
+	)
+
+	overlap_authenticator = ServiceTokenAuthenticator(
+		issuer="pamha-test",
+		audience="pamha-api",
+		keys={"key-1": KEY, "key-2": b"n" * 32},
+		active_key_id="key-2",
+		clients={policy.client_id: policy},
+		revocation_checker=revocation_checker,
+	)
+	new_token = overlap_authenticator.issue_token(
+		"peptok-service", "tenant-a", frozenset({"emotion:interpret"}),
+	)
+	assert jwt.get_unverified_header(new_token)["kid"] == "key-2"
+	assert overlap_authenticator.authenticate(old_token).tenant_id == "tenant-a"
+	assert overlap_authenticator.authenticate(new_token).tenant_id == "tenant-a"
+
+	retired_authenticator = ServiceTokenAuthenticator(
+		issuer="pamha-test",
+		audience="pamha-api",
+		keys={"key-2": b"n" * 32},
+		active_key_id="key-2",
+		clients={policy.client_id: policy},
+		revocation_checker=revocation_checker,
+	)
+	assert retired_authenticator.authenticate(new_token).tenant_id == "tenant-a"
+	with pytest.raises(PermissionError, match="untrusted signing key"):
+		retired_authenticator.authenticate(old_token)
+
+
+@pytest.mark.parametrize(
+	"claim_changes, message",
+	[
+		({"iss": "untrusted-issuer"}, "bearer"),
+		({"aud": "untrusted-audience"}, "bearer"),
+		({"exp": "expired"}, "client policy"),
+	],
+)
+def test_service_authentication_rejects_invalid_issuer_audience_and_expiry(
+	claim_changes,
+	message,
+):
+	authenticator = _service_authenticator(lambda claims: False)
+	now = int(datetime.now(timezone.utc).timestamp())
+	claims = {
+		"iss": "pamha-test",
+		"aud": "pamha-api",
+		"sub": "peptok-service",
+		"client_id": "peptok-service",
+		"tenant_id": "tenant-a",
+		"scope": "emotion:interpret",
+		"roles": ["integration"],
+		"token_use": "service",
+		"jti": "fixed-test-token-id",
+		"iat": now,
+		"exp": now + 120,
+	}
+	claims.update(claim_changes)
+	if claims["exp"] == "expired":
+		claims["exp"] = now - 1
+	token = jwt.encode(claims, KEY, algorithm="HS256", headers={"kid": "key-1"})
+
+	with pytest.raises(PermissionError, match=message):
+		authenticator.authenticate(token)
+
+
+def test_service_authentication_rejects_tampered_signature():
+	authenticator = _service_authenticator(lambda claims: False)
+	token = authenticator.issue_token(
+		"peptok-service",
+		"tenant-a",
+		frozenset({"emotion:interpret"}),
+	)
+
+	with pytest.raises(PermissionError, match="bearer"):
+		authenticator.authenticate(token[:-1] + ("A" if token[-1] != "A" else "B"))
 
 
 class ConsentProvider:

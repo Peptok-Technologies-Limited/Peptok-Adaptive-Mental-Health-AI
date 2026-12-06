@@ -78,6 +78,16 @@ output "security_events_topic_arn" {
   value       = aws_sns_topic.security_events.arn
 }
 
+output "operational_alerts_topic_arn" {
+  description = "Encrypted SNS topic for approved RDS operational alarms; its email subscription requires confirmation."
+  value       = aws_sns_topic.operations.arn
+}
+
+output "database_alarm_names" {
+  description = "RDS CPU, free-storage, and connection alarm names routed to the operational alerts topic."
+  value       = [for alarm in aws_cloudwatch_metric_alarm.database : alarm.alarm_name]
+}
+
 output "application_task_role_arn" {
   description = "Empty-by-default workload task role; add narrowly scoped permissions only as integrations are implemented."
   value       = aws_iam_role.application_task.arn

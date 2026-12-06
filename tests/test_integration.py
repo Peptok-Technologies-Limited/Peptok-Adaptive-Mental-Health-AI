@@ -5,8 +5,17 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from jwt.exceptions import InvalidTokenError
 
 from pamha_core.api import create_wsgi_app
+from pamha_core.assessment_instruments import (
+	AssessmentInstrumentDefinition,
+	AssessmentInstrumentRegistry,
+	AssessmentInstrumentUnavailable,
+	AssessmentScoringRule,
+	GovernedAssessmentProcessor,
+	InstrumentStatus,
+)
 from pamha_core.client import PAMHAClient, PAMHAClientError
 from pamha_core.integration import (
 	ASSESSMENT_SUBMIT_SCOPE,
@@ -16,14 +25,6 @@ from pamha_core.integration import (
 	TenantIntegrationSettings,
 	TenantPrincipal,
 	WellnessOutput,
-)
-from pamha_core.assessment_instruments import (
-	AssessmentInstrumentDefinition,
-	AssessmentInstrumentRegistry,
-	AssessmentInstrumentUnavailable,
-	AssessmentScoringRule,
-	GovernedAssessmentProcessor,
-	InstrumentStatus,
 )
 
 
@@ -331,6 +332,30 @@ def test_wsgi_api_uses_authenticated_tenant_not_request_payload():
 	spoofed_payload = {**json.loads(body), "tenant_id": "tenant-b"}
 	status, _ = request(json.dumps(spoofed_payload).encode("utf-8"), "Bearer valid-token")
 	assert status.startswith("422")
+	app = create_wsgi_app(service, lambda _token: (_ for _ in ()).throw(InvalidTokenError()))
+	status, _ = request(body, "Bearer invalid-token")
+	assert status.startswith("401")
+
+
+def test_wsgi_api_does_not_treat_authentication_dependency_failure_as_invalid_credentials():
+	service = AssessmentService(FakeProcessor(), FakeSettingsProvider(frozenset({"wellbeing.signal"})))
+
+	def unavailable(_token):
+		raise RuntimeError("authentication dependency unavailable")
+
+	app = create_wsgi_app(service, unavailable)
+	body = b"{}"
+	environ = {
+		"PATH_INFO": "/v1/assessments",
+		"REQUEST_METHOD": "POST",
+		"CONTENT_TYPE": "application/json",
+		"CONTENT_LENGTH": str(len(body)),
+		"HTTP_AUTHORIZATION": "Bearer token",
+		"wsgi.input": io.BytesIO(body),
+	}
+
+	with pytest.raises(RuntimeError, match="authentication dependency unavailable"):
+		app(environ, lambda _status, _headers: None)
 
 
 def test_wsgi_api_accepts_versioned_assessment_with_legacy_contract_fields():

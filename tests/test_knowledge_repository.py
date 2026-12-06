@@ -8,6 +8,7 @@ import pytest
 
 from pamha_core.knowledge.embeddings import SentenceTransformerProvider
 from pamha_core.knowledge.rag import (
+	AnswerValidation,
 	GroundedDraft,
 	KnowledgeRAG,
 	SafetyAssessment,
@@ -48,6 +49,11 @@ class FailingVector:
 
 	def encode(self, _texts):
 		raise RuntimeError("test provider failure")
+
+
+class ApprovingAnswerValidator:
+	def validate(self, _query, _evidence, _draft):
+		return AnswerValidation(approved=True)
 
 
 def source(*, retrieval="permitted", redistribution="permitted"):
@@ -397,7 +403,9 @@ def test_rag_abstains_without_safety_or_evidence_and_validates_citations(tmp_pat
 		def generate(self, _query, _evidence):
 			return GroundedDraft("Unsupported claim", ("not-a-retrieved-chunk",))
 
-	rag = KnowledgeRAG(repo, SafeGate(), UnsupportedGenerator())
+	rag = KnowledgeRAG(
+		repo, SafeGate(), UnsupportedGenerator(), ApprovingAnswerValidator(),
+	)
 	with pytest.raises(ValueError, match="cite only retrieved"):
 		rag.answer(TENANT, "sleep")
 
@@ -405,10 +413,54 @@ def test_rag_abstains_without_safety_or_evidence_and_validates_citations(tmp_pat
 		def generate(self, _query, evidence):
 			return GroundedDraft("General sleep information.", (evidence[0].chunk_id,))
 
-	response = KnowledgeRAG(repo, SafeGate(), CitingGenerator()).answer(TENANT, "sleep")
+	response = KnowledgeRAG(
+		repo, SafeGate(), CitingGenerator(), ApprovingAnswerValidator(),
+	).answer(TENANT, "sleep")
 	assert response.status == "grounded"
 	assert response.citations[0]["item_id"]
 	assert response.limitations
+
+
+def test_rag_requires_post_generation_validation_and_checks_retrieved_context(tmp_path):
+	repo = repository(tmp_path)
+	ingest_and_approve_item(repo)
+
+	class SafeGate:
+		def __init__(self):
+			self.contexts = []
+
+		def assess(self, _query, context):
+			self.contexts.append(context)
+			return SafetyAssessment(True)
+
+	class CitingGenerator:
+		called = False
+
+		def generate(self, _query, evidence):
+			self.called = True
+			return GroundedDraft("General sleep information.", (evidence[0].chunk_id,))
+
+	gate = SafeGate()
+	generator = CitingGenerator()
+	missing_validator = KnowledgeRAG(repo, gate, generator).answer(TENANT, "sleep")
+
+	assert missing_validator.status == "safety_unavailable"
+	assert not generator.called
+	assert gate.contexts[0] == ()
+	assert gate.contexts[1]
+
+	class BlockingAnswerValidator:
+		def validate(self, _query, evidence, draft):
+			assert evidence
+			assert draft.text == "General sleep information."
+			return AnswerValidation(False, reason_code="unsupported_claim")
+
+	response = KnowledgeRAG(
+		repo, gate, generator, BlockingAnswerValidator(),
+	).answer(TENANT, "sleep")
+	assert response.status == "safety_blocked"
+	assert not response.answer
+	assert response.citations == ()
 
 
 def test_rag_assesses_safety_before_retrieval_and_returns_escalation_reference():

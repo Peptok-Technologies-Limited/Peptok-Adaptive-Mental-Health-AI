@@ -105,3 +105,4 @@ def test_checker_fails_closed_when_postgres_is_unavailable(monkeypatch, failure_
 		})
 
 	assert isinstance(failure.value.__cause__, failure_type)
+	assert not isinstance(failure.value, PermissionError)

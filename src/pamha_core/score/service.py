@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import uuid
 from dataclasses import replace
 from datetime import timezone
-import uuid
 
 from ..consent import verify_purpose_consent
-from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ..integration import TenantPrincipal, authorize_tenant
-from .contracts import DATA_PURPOSE_WELLBEING_SCORE, WellbeingScoreRequest, WellbeingScoreResult
+from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
+from .contracts import (
+	DATA_PURPOSE_WELLBEING_SCORE,
+	WellbeingScoreRequest,
+	WellbeingScoreResult,
+)
 from .engine import SCORE_METHODOLOGY_VERSION, WellbeingScoreEngine
 from .storage import ScoreRepository
 

@@ -26,10 +26,18 @@ local dataset candidates were used.
 **Configuration implementation update (2026-11-09):** after this assessment,
 `configs/default.json` and `ModelConfig()` were set to exactly 500,000,000
 trainable parameters; `configs/model-small.json` was set to 601,436,160.
-Training now enforces the 500M minimum after tokenizer vocabulary handoff.
 Current parameter counts and dimensions are detailed in
 [`PAMHA_PARAMETER_COUNT_AUDIT.md`](PAMHA_PARAMETER_COUNT_AUDIT.md). The data,
 hardware, scale-readiness, and no-quality-guarantee conclusions remain.
+
+**Model-size policy update (2026-12-06):** the unconditional 500M training
+floor has been replaced by configurable minimum/maximum bounds. The default
+policy has no 500M floor; the 500M hardware-qualification profile opts into
+that bound explicitly. Added 600M/750M comparison profiles and a reproducible
+multi-profile benchmark/report path. These tools have not been run on CUDA or
+approved task-quality data; no model-size policy or acceptance thresholds have
+been approved, so all candidates remain unqualified. This update supersedes
+older statements below that described 500M as a mandatory floor.
 
 ## Executive summary
 
@@ -53,12 +61,13 @@ not been profiled for large runs. Activation checkpointing is available in
 the current trainer, but has not been validated at target scale; distributed
 training is not implemented.
 
-The **500 million trainable-parameter minimum** is implemented as a firm
-constraint: the default profile has exactly 500,000,000 parameters, the
-short-context initialization profile has 601,436,160, and training validates
-the floor after tokenizer vocabulary handoff. The prior 13,808,640-parameter
-default is historical only. The 500M/600M/750M dimension-only candidates are
-described below and in
+The default profile has exactly 500,000,000 parameters, the short-context
+initialization profile has 601,436,160, and training validates configurable
+`ModelSizePolicy` bounds after tokenizer vocabulary handoff. The default
+policy has no universal 500M minimum; the 500M hardware-qualification profile
+opts into that minimum explicitly. The prior 13,808,640-parameter default is
+historical only. The 500M/600M/750M dimension-only candidates are described
+below and in
 [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md).
 
 ### Overall disposition
@@ -76,7 +85,7 @@ described below and in
 | Sequence packing / streaming | **Missing** | No packed-sequence path or sharded/streaming data reader for large corpora. |
 | Clinical/safety evaluation | **Missing** | No PAMHA clinical/safety evaluation result or validated safety-training pipeline is present. |
 | Hardware and run scale | **Blocked by external resources / unverified** | The inspected Python environment is CPU-only; no target GPU or benchmark throughput has been established. |
-| 500M minimum and 600M/750M comparisons | **Configured; not scale-qualified** | Default and initialization profiles meet the floor; memory, throughput, and quality remain unmeasured. |
+| Candidate-size profiles and comparisons | **Configured; not scale-qualified** | The default policy permits configurable sizes; candidate profiles exist, while target-hardware memory/throughput and approved task quality remain unmeasured. |
 
 In this report, **fully implemented and verified** means the stated
 implementation has direct code and synthetic-test evidence; it does not mean
@@ -112,7 +121,8 @@ embeddings, LayerNorm, GELU and dropout 0.1. Its exact count is **500,000,000
 unique trainable parameters**. The shorter-context `model-small.json` profile
 has 29 layers and exactly 601,436,160 parameters. During training, the
 configured vocabulary is replaced by the tokenizer's actual vocabulary; the
-default profile enforces the 500M minimum after that replacement.
+default profile's `model_size_policy` validates its configured bounds after
+that replacement. Its policy does not impose a 500M minimum.
 
 **Technical conclusion:** This architecture can optimize causal next-token
 likelihood and is a sound starting architecture for a small research
@@ -340,7 +350,7 @@ evaluation; and quality gates for deciding between model sizes. The external
 framework in [`PAMHA_MODEL_EVALUATION_FRAMEWORK.md`](PAMHA_MODEL_EVALUATION_FRAMEWORK.md)
 is a proposal, not evidence that these evaluation suites have run.
 
-## 8. Exact 500M-minimum scaling configurations and estimates
+## 8. Exact candidate scaling configurations and estimates
 
 The default and short-context profile below are implemented dimension-only
 configurations for the existing model, not trained or quality-qualified
@@ -365,8 +375,8 @@ These are exact counts for the listed dimensions and the current model
 implementation, not measured tokenizer/model artifacts. The unusual exact
 vocabulary sizes are deliberate arithmetic choices, not a recommendation that
 those vocabulary sizes are optimal. If the selected tokenizer's actual
-vocabulary differs, recompute count and increase other dimensions as needed;
-never shrink the model below 500M to fit hardware.
+vocabulary differs, recompute the count and choose dimensions within the
+approved model-size policy.
 
 For the present learned-position, tied-embedding, LayerNorm architecture, let
 `V` be vocabulary, `C` context, `d` width, `f` feed-forward width, and `L`
@@ -440,10 +450,10 @@ the permitted corpus and its measured bytes-per-token are known. Allow
 separate protected capacity for raw sources, prepared/sharded splits,
 tokenizer candidates, checkpoints, logs and backups.
 
-These proposed 500M-minimum candidates are **not currently runnable evidence**:
-the existing local environment has no CUDA device, the trainer has no
-distributed execution, and the 500M/600M/750M configurations have not been
-forwarded, trained, or memory-profiled.
+These candidates are **not currently runnable evidence**: the existing local
+environment has no CUDA device, the trainer has no distributed execution, and
+the 500M/600M/750M configurations have not been forwarded, trained, or
+memory-profiled on target hardware.
 
 ## 9. Readiness gaps and decision gates
 
@@ -469,16 +479,16 @@ forwarded, trained, or memory-profiled.
 
 ### Scale-specific gates
 
-* The firm minimum is 500M trainable parameters for every model configuration.
-  The committed default is exactly 500M. Compare it with 600M and 750M only after the approved
-  corpus, token budget, and hardware are known.
+* The committed default is a 500M candidate, not an unconditional minimum.
+  Apply the approved configurable policy and compare candidate sizes only
+  after the approved corpus, token budget, and hardware are known.
 * Confirm that useful, permitted token supply supports the chosen run; the
   30-token/parameter figures above are planning scenarios, not a rule.
 * At 500M and above, the single-process/in-memory trainer is a material
   systems risk. Qualify one-device memory/throughput and data capacity first;
   propose a distributed path only as a separate, tested engineering project
-  if measured evidence requires it. Do not reduce the 500M minimum to fit
-  available hardware.
+  if measured evidence requires it. Model size must follow the approved
+  policy rather than an unmeasured hardware constraint.
 * Keep domain, instruction, safety and evaluation sources in separate
   manifests and splits. A dialogue dataset must not simultaneously be used
   for tuning, model selection, and a final evaluation claim.

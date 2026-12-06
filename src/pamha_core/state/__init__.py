@@ -10,13 +10,13 @@ from enum import Enum
 from typing import Protocol
 
 from ..consent import verify_purpose_consent
-from ..integration import TenantPrincipal, authorize_tenant
-from ..intelligence.contracts import EngineConsentVerifier as StateConsentVerifier
 from ..data.governance.retention import (
 	DataRetentionPolicy,
 	retention_expiry,
 	validate_retention_policy,
 )
+from ..integration import TenantPrincipal, authorize_tenant
+from ..intelligence.contracts import EngineConsentVerifier as StateConsentVerifier
 
 DATA_PURPOSE_LONGITUDINAL_STATE = "pamha.longitudinal_state"
 STATE_WRITE_SCOPE = "state:observations:write"

@@ -3,10 +3,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Thread
+from urllib.error import URLError
+from urllib.request import urlopen
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import pytest
@@ -59,6 +62,25 @@ SCOPES = frozenset({
 	"recommendations:professionals:verification:import", "recommendations:groups:read",
 	"recommendations:groups:write", "recommendations:groups:moderate",
 })
+
+
+def _wait_for_recommendation_api(base_url: str, thread: Thread, *, timeout: float = 10.0) -> None:
+	deadline = time.monotonic() + timeout
+	last_error = "no readiness response"
+	while time.monotonic() < deadline:
+		if not thread.is_alive():
+			pytest.fail("Recommendation test server stopped before becoming ready")
+		remaining = deadline - time.monotonic()
+		try:
+			with urlopen(f"{base_url}/v1/health", timeout=min(0.5, remaining)) as response:
+				body = json.loads(response.read())
+				if response.status == 200 and body.get("status") == "ok":
+					return
+				last_error = f"unexpected readiness response: HTTP {response.status}, {body!r}"
+		except (OSError, URLError, TimeoutError, json.JSONDecodeError) as error:
+			last_error = f"{type(error).__name__}: {error}"
+		time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+	pytest.fail(f"Recommendation test server not ready within {timeout:.1f}s: {last_error}")
 
 
 class Consent:
@@ -694,6 +716,8 @@ def test_generic_wellness_and_peptok_examples_call_live_test_api(tmp_path):
 	thread.start()
 	try:
 		root = ROOT
+		base_url = f"http://127.0.0.1:{server.server_port}"
+		_wait_for_recommendation_api(base_url, thread)
 		environment = os.environ.copy()
 		existing_pythonpath = environment.get("PYTHONPATH", "")
 		environment["PYTHONPATH"] = os.pathsep.join(filter(None, [
@@ -713,13 +737,29 @@ def test_generic_wellness_and_peptok_examples_call_live_test_api(tmp_path):
 			"generic_platform.py", "wellness_platform.py", "peptok_reference.py",
 		)):
 			environment["PAMHA_SUBJECT_REF"] = f"{SUBJECT}:{example_index}"
-			result = subprocess.run(
-				[sys.executable, str(root / "examples" / "recommendations" / example)],
-				cwd=root, env=environment, capture_output=True, text=True, timeout=15,
-				check=False,
+			timeout = 60
+			try:
+				result = subprocess.run(
+					[sys.executable, str(root / "examples" / "recommendations" / example)],
+					cwd=root, env=environment, capture_output=True, text=True, timeout=timeout,
+					check=False,
+				)
+			except subprocess.TimeoutExpired as error:
+				pytest.fail(
+					f"{example} timed out after {timeout}s; "
+					f"stdout={error.stdout!r}; stderr={error.stderr!r}",
+				)
+			assert result.returncode == 0, (
+				f"{example} exited {result.returncode}; "
+				f"stdout={result.stdout!r}; stderr={result.stderr!r}"
 			)
-			assert result.returncode == 0, result.stderr
-			response = json.loads(result.stdout)
+			try:
+				response = json.loads(result.stdout)
+			except json.JSONDecodeError as error:
+				pytest.fail(
+					f"{example} emitted invalid JSON ({error}); "
+					f"stdout={result.stdout!r}; stderr={result.stderr!r}",
+				)
 			assert response["status"] == "generated", (example, response)
 			assert response["recommendations"], (example, response)
 			assert {

@@ -38,7 +38,8 @@ research documents, measuring peak VRAM, throughput, data utilization,
 checkpoint/recovery behavior, and held-out quality. Evaluate 8,192 or more
 only after those measurements justify the added cost. Longer learned
 positional embeddings change the exact model parameter count, so recalculate
-and preserve the 500M minimum for each qualified configuration.
+and validate the count against the approved model-size policy for each
+qualified configuration.
 
 The model uses PyTorch scaled-dot-product attention (SDPA). Investigate
 FlashAttention or another compatible efficient backend without changing the
@@ -66,24 +67,37 @@ Existing `batch_size`, `accumulation`, model `context_length`, `save_every`,
 | `activation_checkpointing` | `false` | Recomputes Transformer blocks during backward to trade additional compute for lower activation memory. Does not alter model weights or checkpoint format. |
 | `oom_retries` | `2` | On a CUDA OOM during gradient accumulation, retries the same effective batch with smaller microbatches and correspondingly higher accumulation. If exhausted, writes a recovery checkpoint when safe and stops with guidance. |
 | `checkpoint_retention` | `3` | Maximum periodic snapshots retained. `null` keeps all periodic snapshots; latest, best, and final roles remain separately managed. |
-| `allow_subminimum_for_testing` | `false` | Explicit opt-in for small software/compute tests. Pair with a lower `minimum_trainable_parameters`; this does not change the default 500M foundation-training floor or make the smaller model a PAMHA pretraining candidate. |
+| `model_size_policy` | `{"minimum_trainable_parameters": 1, "maximum_trainable_parameters": null}` | Inclusive configurable bounds checked after actual tokenizer vocabulary handoff. Candidate size still requires an approved qualification policy; parameter count alone does not qualify a model. |
 
 `configs/model-debug.json` is a synthetic-only small configuration used by the
 benchmark harness. It is not a production or foundation-model profile.
 
-Example benchmark:
+`benchmark_model_profiles.py` accepts multiple model configs and writes a
+machine-readable comparison with training and forward-pass inference
+throughput, CUDA peak memory, configuration hashes, hardware/software
+metadata, and benchmark conditions. Supply the approved token budget and
+current accelerator quote to estimate direct cost; supply one
+`EvaluationRun` per profile and an authorized acceptance policy to evaluate
+task-quality and pass/fail thresholds. Missing policy values or evaluation
+evidence leave every profile unqualified. Synthetic measurements are never
+qualification evidence.
+
+Example target-GPU benchmark:
 
 ```powershell
-python benchmark_training.py --config configs/model-debug.json --device cpu --warmup-steps 3 --steps 30
+python benchmark_model_profiles.py `
+  --config configs/default.json `
+  --config configs/model-600m.json `
+  --config configs/model-750m.json `
+  --device cuda --precision bf16 --warmup-steps 3 --steps 10 --repeats 3 `
+  --acceptance-policy configs/training/model-size-acceptance.pending.json `
+  --output artifacts/model-size-comparison.json
 ```
 
-The benchmark compares a reference synchronous loop with the hardened path
-using identical model dimensions, effective batch, context, seed, and
-synthetic-only data. It alternates execution order across three repetitions by
-default and reports medians and individual rates. It reports device, versions,
-steps/s, tokens/s, and peak CUDA memory when applicable. It measures
-software-path throughput, not model quality, corpus throughput, or full-run
-capacity.
+Use `benchmark_training.py` with the small debug profile for CPU mechanics
+tests. Neither script establishes task quality or full-run capacity from
+synthetic data. The local environment available for the current model-size
+policy change has PyTorch CPU-only; the target-GPU example has not been run.
 
 ## Resource and recovery behavior
 
@@ -141,5 +155,5 @@ The pipeline still tokenizes and holds prepared splits in host memory. Workers
 can increase host RAM use, and there is no streaming/sharded corpus reader.
 The optimizer state is FP32, there is no distributed training, and performance
 at 16/24 GB VRAM remains to be measured with the target CUDA/PyTorch stack and
-approved corpus. OOM retries cannot guarantee a 500M model fits on a
-16 GB device.
+approved corpus. OOM retries cannot guarantee the selected model profile fits
+on a 16 GB device.

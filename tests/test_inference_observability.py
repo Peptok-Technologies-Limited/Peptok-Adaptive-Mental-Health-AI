@@ -13,6 +13,7 @@ from pamha_core.inference.observability import (
     HealthChecker,
     InferenceMonitor,
     MetricsRegistry,
+    ServiceLevelObjective,
     StructuredJSONFormatter,
     current_trace,
     trace_span,
@@ -58,6 +59,7 @@ def test_structured_monitor_logs_correlated_metadata_without_exception_text():
     logger.addHandler(handler)
     metrics = MetricsRegistry()
     monitor = InferenceMonitor(metrics, logger)
+    trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
 
     with pytest.raises(ValueError):
         monitor.run(
@@ -66,11 +68,14 @@ def test_structured_monitor_logs_correlated_metadata_without_exception_text():
             tenant_id="tenant-a",
             model_id="test-model",
             model_version="v1",
+            traceparent=f"00-{trace_id}-00f067aa0ba902b7-01",
         )
 
     messages = [json.loads(line) for line in output.getvalue().splitlines()]
     assert messages[-1]["event"] == "inference_failed"
     assert messages[-1]["request_id"] == "request-1"
+    assert messages[-1]["trace_id"] == trace_id
+    assert messages[-1]["parent_span_id"] == "00f067aa0ba902b7"
     assert messages[-1]["error_type"] == "ValueError"
     assert "private prompt and response" not in output.getvalue()
     request_metric = next(
@@ -87,6 +92,64 @@ def test_structured_monitor_logs_correlated_metadata_without_exception_text():
 
 def test_trace_span_propagates_trace_id_and_resets_context():
     assert current_trace() is None
+
+
+def test_trace_span_accepts_and_propagates_w3c_traceparent():
+    incoming = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
+
+    with trace_span("request-1", traceparent=incoming) as server_span:
+        assert server_span.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+        assert server_span.parent_span_id == "00f067aa0ba902b7"
+        assert server_span.trace_flags == "00"
+        assert server_span.traceparent.startswith(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-",
+        )
+        with trace_span() as child_span:
+            assert child_span.trace_id == server_span.trace_id
+            assert child_span.parent_span_id == server_span.span_id
+            assert child_span.trace_flags == "00"
+
+    with pytest.raises(ValueError, match="all zeroes"):
+        with trace_span(traceparent="00-" + "0" * 32 + "-00f067aa0ba902b7-01"):
+            pass
+
+
+def test_service_level_objective_tracks_attainment_and_error_budget():
+    objective = ServiceLevelObjective(
+        "inference_availability",
+        target_fraction=0.99,
+        window_seconds=3600,
+    )
+    within_budget = objective.evaluate(good_events=995, total_events=1000)
+    assert within_budget.status == "met"
+    assert within_budget.actual_fraction == 0.995
+    assert within_budget.error_budget_total == pytest.approx(10)
+    assert within_budget.error_budget_remaining == pytest.approx(5)
+    assert within_budget.error_budget_remaining_fraction == pytest.approx(0.5)
+
+    breached = objective.evaluate(good_events=980, total_events=1000)
+    assert breached.status == "missed"
+    assert breached.error_budget_remaining == pytest.approx(-10)
+    alerts = AlertEvaluator((AlertRule(
+        "availability_budget",
+        "inference_availability_error_budget_remaining_fraction",
+        0.25,
+        0.0,
+        direction="below",
+    ),))
+    assert alerts.evaluate(breached.as_metrics())[0]["severity"] == "critical"
+
+    no_traffic = objective.evaluate(good_events=0, total_events=0)
+    assert no_traffic.status == "no_data"
+    assert no_traffic.as_metrics() == {}
+
+
+def test_service_level_objective_rejects_invalid_counts_and_targets():
+    with pytest.raises(ValueError, match="target_fraction"):
+        ServiceLevelObjective("availability", 1.0, 3600)
+    objective = ServiceLevelObjective("availability", 0.99, 3600)
+    with pytest.raises(ValueError, match="cannot exceed"):
+        objective.evaluate(good_events=2, total_events=1)
     with trace_span("request-1") as parent:
         with trace_span() as child:
             assert child.trace_id == parent.trace_id

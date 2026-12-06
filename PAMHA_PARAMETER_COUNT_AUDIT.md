@@ -54,16 +54,16 @@ The model's configured default vocabulary is 21,255, and
 `configs/tokenizer-training.json` selects that requested vocabulary.
 SentencePiece or WordPiece may produce a different actual vocabulary size.
 Training replaces the configured vocabulary with the actual tokenizer size,
-then checks `minimum_trainable_parameters` before constructing or optimizing
-the model. If the resulting count is below 500,000,000, training stops with an
-explicit `ValueError`; the model is never silently trained below the floor.
+then checks the configured `ModelSizePolicy` bounds before constructing or
+optimizing the model. The default policy permits any positive parameter count;
+the 500M hardware-qualification profile opts into a 500M minimum explicitly.
 If the actual vocabulary is larger, the model count increases by 1,280
-parameters per additional token and remains compliant.
+parameters per additional token.
 
 The model-count calculation is available as
-`ModelConfig.trainable_parameter_count`. Every `TrainingConfig` defaults to a
-500,000,000 minimum and rejects a lower configured minimum. After tokenizer
-handoff, training checks the actual model count before model construction.
+`ModelConfig.trainable_parameter_count`. Every `TrainingConfig` carries an
+inclusive configurable minimum and optional maximum. After tokenizer handoff,
+training checks the actual model count before model construction.
 
 ## Storage floor (theoretical)
 

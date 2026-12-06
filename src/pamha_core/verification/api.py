@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
 from http import HTTPStatus
 from typing import Any, Callable
 
-from ..api import Authenticator, StartResponse
+from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
 from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
@@ -19,6 +20,7 @@ from .service import ProfessionalVerificationService
 _REQUEST_FIELDS = {"contract_version", "subject_ref", "jurisdiction", "category_code", "claims"}
 _CLAIM_FIELDS = {"dimension", "claim_ref", "issuer"}
 _CLAIM_OPTIONAL_FIELDS = {"evidence_refs"}
+_LOGGER = logging.getLogger(__name__)
 
 
 def _json_response(start_response: StartResponse, status: HTTPStatus,
@@ -62,7 +64,7 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 			return _unauthorized(start_response)
 		try:
 			principal = authenticate(authorization[1])
-		except Exception:
+		except _AUTHENTICATION_REJECTION_ERRORS:
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
@@ -121,7 +123,11 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 		except ValueError as exc:
 			return _json_response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY,
 								 {"error": "invalid_request", "message": str(exc)})
-		except Exception:
+		except Exception as exc:  # noqa: BLE001 - provider and repository failures map to a generic WSGI 500.
+			_LOGGER.error(
+				"Verification service operation failed",
+				extra={"error_type": type(exc).__name__},
+			)
 			return _json_response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR,
 								 {"error": "processing_error", "message": "Verification could not be completed"})
 		return _json_response(start_response, HTTPStatus.OK, _serialize(response))

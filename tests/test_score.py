@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta, timezone
-from dataclasses import replace
 import json
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,7 @@ from pamha_core.score import (
 	WellbeingScoreEngine,
 	WellbeingScoreRequest,
 )
+from pamha_core.score.engine import INDICATORS
 from pamha_core.score.service import (
 	DATA_PURPOSE_WELLBEING_SCORE,
 	SCORE_CALCULATE_SCOPE,
@@ -21,7 +22,6 @@ from pamha_core.score.service import (
 	WellbeingScoreService,
 )
 from pamha_core.score.storage import SQLiteScoreRepository
-from pamha_core.score.engine import INDICATORS
 
 
 def _request(observations, *, period_days=7, as_of=None):

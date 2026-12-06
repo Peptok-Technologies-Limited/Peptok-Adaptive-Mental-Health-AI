@@ -9,26 +9,22 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .insights.contracts import (
 	InsightClassification,
-	InsightObservation,
 	InsightRecord,
 	InsightReport,
 	InsightRequest,
 )
 from .integration import AssessmentRequest, AssessmentResponse, WellnessOutput
 from .score.contracts import (
-	ObservationOrigin,
 	SCORE_CLINICAL_VALIDATION_STATUS,
 	SCORE_LIMITATIONS,
 	ScoreStatus,
 	WellbeingDimensionScore,
-	WellbeingObservation,
 	WellbeingScoreRequest,
 	WellbeingScoreResult,
 )
 from .verification.contracts import (
 	OverallDecision,
 	ProfessionalCategory,
-	ProfessionalClaim,
 	VerificationDimension,
 	VerificationRequest,
 	VerificationResponse,

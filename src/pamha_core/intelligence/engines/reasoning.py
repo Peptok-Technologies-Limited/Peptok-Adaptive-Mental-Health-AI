@@ -19,6 +19,7 @@ REASONING_PURPOSE = "mental_health_reasoning"
 REASONING_ENGINE_ID = "mental_health_reasoning"
 REASONING_PATH = "/v1/engines/mental_health_reasoning/analyses"
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_MAX_EVIDENCE_ITEMS = 6
 _INSIGHT_DESCRIPTIONS = {
 	"co_occurring_signals": (
 		"The cited reports appear together; this does not establish causation "
@@ -56,6 +57,7 @@ _UNCERTAINTY_DESCRIPTIONS = {
 _LIMITATIONS = (
 	"This service is not diagnostic and does not determine a condition, cause, or treatment.",
 	"Provider observations are limited to the supplied evidence and may be incomplete.",
+	"Provider uncertainty is qualitative and is not a calibrated probability.",
 )
 
 
@@ -100,6 +102,8 @@ class ReasoningInput:
 			not isinstance(item, ReasoningEvidence) for item in self.evidence
 		):
 			raise ValueError("evidence must be a tuple of ReasoningEvidence values")
+		if len(self.evidence) > _MAX_EVIDENCE_ITEMS:
+			raise ValueError(f"evidence must contain at most {_MAX_EVIDENCE_ITEMS} items")
 		references = tuple(item.reference for item in self.evidence)
 		if len(references) != len(set(references)):
 			raise ValueError("evidence references must be unique")
@@ -258,6 +262,7 @@ class ReasoningEngine:
 					"question": {"type": "string", "minLength": 1, "maxLength": 4000},
 					"evidence": {
 						"type": "array",
+						"maxItems": _MAX_EVIDENCE_ITEMS,
 						"items": {
 							"type": "object",
 							"required": ["reference", "text"],

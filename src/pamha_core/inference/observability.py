@@ -15,6 +15,11 @@ from typing import Any, Callable, Iterator, Mapping
 from .security import Principal
 
 _METRIC_NAME = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]*$")
+_SLO_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_TRACEPARENT = re.compile(
+	"^(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})-"
+	"(?P<span_id>[0-9a-f]{16})-(?P<flags>[0-9a-f]{2})$",
+)
 _ALLOWED_LABELS = frozenset({
 	"component", "error_type", "model_id", "model_version", "outcome",
 	"status", "tenant_id",
@@ -205,6 +210,11 @@ class TraceContext:
 	span_id: str
 	request_id: str
 	parent_span_id: str | None = None
+	trace_flags: str = "01"
+
+	@property
+	def traceparent(self) -> str:
+		return f"00-{self.trace_id}-{self.span_id}-{self.trace_flags}"
 
 
 _TRACE_CONTEXT: ContextVar[TraceContext | None] = ContextVar("pamha_trace_context", default=None)
@@ -215,13 +225,21 @@ def current_trace() -> TraceContext | None:
 
 
 @contextmanager
-def trace_span(request_id: str | None = None) -> Iterator[TraceContext]:
+def trace_span(
+	request_id: str | None = None,
+	*,
+	traceparent: str | None = None,
+) -> Iterator[TraceContext]:
 	parent = current_trace()
+	incoming = _parse_traceparent(traceparent) if traceparent is not None else None
+	if parent is not None and incoming is not None and incoming[0] != parent.trace_id:
+		raise ValueError("Nested traceparent must use the active trace ID")
 	context = TraceContext(
-		trace_id=parent.trace_id if parent else uuid.uuid4().hex,
+		trace_id=parent.trace_id if parent else (incoming[0] if incoming else uuid.uuid4().hex),
 		span_id=uuid.uuid4().hex[:16],
 		request_id=request_id or (parent.request_id if parent else uuid.uuid4().hex),
-		parent_span_id=parent.span_id if parent else None,
+		parent_span_id=parent.span_id if parent else (incoming[1] if incoming else None),
+		trace_flags=parent.trace_flags if parent else (incoming[2] if incoming else "01"),
 	)
 	token = _TRACE_CONTEXT.set(context)
 	try:
@@ -230,12 +248,25 @@ def trace_span(request_id: str | None = None) -> Iterator[TraceContext]:
 		_TRACE_CONTEXT.reset(token)
 
 
+def _parse_traceparent(value: str) -> tuple[str, str, str]:
+	if not isinstance(value, str):
+		raise ValueError("traceparent must be a string")
+	match = _TRACEPARENT.fullmatch(value)
+	if match is None or match["version"] != "00":
+		raise ValueError("traceparent must use the supported W3C version 00 format")
+	trace_id = match["trace_id"]
+	span_id = match["span_id"]
+	if trace_id == "0" * 32 or span_id == "0" * 16:
+		raise ValueError("traceparent identifiers must not be all zeroes")
+	return trace_id, span_id, match["flags"]
+
+
 class StructuredJSONFormatter(logging.Formatter):
 	"""JSON formatter that emits only explicitly approved diagnostic fields."""
 
 	_SAFE_FIELDS = ("component", "event", "request_id", "tenant_id", "model_id",
 					"model_version", "outcome", "duration_ms", "error_type",
-					"trace_id", "span_id", "actor_ref", "engine_id", "purpose",
+					"trace_id", "span_id", "parent_span_id", "actor_ref", "engine_id", "purpose",
 					"action", "decision", "occurred_at", "event_id")
 
 	def format(self, record: logging.LogRecord) -> str:
@@ -278,7 +309,8 @@ class InferenceMonitor:
 
 	def run(self, operation: Callable[[], Any], *, component: str = "generation",
 			request_id: str | None = None, tenant_id: str | None = None,
-			model_id: str | None = None, model_version: str | None = None) -> Any:
+			model_id: str | None = None, model_version: str | None = None,
+			traceparent: str | None = None) -> Any:
 		labels = {"component": component}
 		for key, value in (
 			("tenant_id", tenant_id), ("model_id", model_id),
@@ -287,17 +319,18 @@ class InferenceMonitor:
 			if value is not None:
 				labels[key] = value
 		started = time.perf_counter()
-		with trace_span(request_id) as trace:
+		with trace_span(request_id, traceparent=traceparent) as trace:
 			self.metrics.adjust_gauge("pamha_inference_active_requests", 1.0, labels=labels)
 			self.logger.info("inference_started", extra={
 				"component": component, "event": "inference_started",
 				"request_id": trace.request_id, "tenant_id": tenant_id,
 				"model_id": model_id, "model_version": model_version,
 				"trace_id": trace.trace_id, "span_id": trace.span_id,
+				"parent_span_id": trace.parent_span_id,
 			})
 			try:
 				result = operation()
-			except Exception as exc:
+			except Exception as exc:  # noqa: BLE001 - capture operation failures while preserving request cleanup.
 				duration = time.perf_counter() - started
 				error_type = type(exc).__name__
 				self.metrics.adjust_gauge("pamha_inference_active_requests", -1.0, labels=labels)
@@ -311,7 +344,7 @@ class InferenceMonitor:
 					"model_id": model_id, "model_version": model_version,
 					"outcome": "failure", "duration_ms": duration * 1000,
 					"error_type": error_type, "trace_id": trace.trace_id,
-					"span_id": trace.span_id,
+					"span_id": trace.span_id, "parent_span_id": trace.parent_span_id,
 				})
 				raise
 			duration = time.perf_counter() - started
@@ -332,6 +365,7 @@ class InferenceMonitor:
 				"model_id": model_id, "model_version": model_version,
 				"outcome": "success", "duration_ms": duration * 1000,
 				"trace_id": trace.trace_id, "span_id": trace.span_id,
+				"parent_span_id": trace.parent_span_id,
 			})
 			return result
 
@@ -386,7 +420,7 @@ class HealthChecker:
 				checks[name] = "ok" if ready else "unavailable"
 				if not ready:
 					details[name] = "dependency check returned false"
-			except Exception as exc:
+			except Exception as exc:  # noqa: BLE001 - dependency probes fail closed and expose only error types.
 				checks[name] = "unavailable"
 				details[name] = type(exc).__name__
 			if checks[name] != "ok":
@@ -456,6 +490,82 @@ class CircuitBreaker:
 
 
 @dataclass(frozen=True)
+class SLOEvaluation:
+	name: str
+	status: str
+	target_fraction: float
+	actual_fraction: float | None
+	total_events: int
+	good_events: int
+	error_budget_total: float | None
+	error_budget_remaining: float | None
+
+	@property
+	def error_budget_remaining_fraction(self) -> float | None:
+		if self.error_budget_total is None or self.error_budget_remaining is None:
+			return None
+		return self.error_budget_remaining / self.error_budget_total
+
+	def as_metrics(self) -> dict[str, float]:
+		if self.actual_fraction is None:
+			return {}
+		metrics = {f"{self.name}_attainment": self.actual_fraction}
+		remaining = self.error_budget_remaining_fraction
+		if remaining is not None:
+			metrics[f"{self.name}_error_budget_remaining_fraction"] = remaining
+		return metrics
+
+
+@dataclass(frozen=True)
+class ServiceLevelObjective:
+	"""Evaluate good-event objectives over a caller-selected rolling window."""
+
+	name: str
+	target_fraction: float
+	window_seconds: int
+
+	def __post_init__(self) -> None:
+		if not _SLO_NAME.fullmatch(self.name):
+			raise ValueError("SLO name must be lowercase snake_case")
+		if (
+			not math.isfinite(self.target_fraction)
+			or not 0 < self.target_fraction < 1
+		):
+			raise ValueError("SLO target_fraction must be between zero and one")
+		if (
+			not isinstance(self.window_seconds, int)
+			or isinstance(self.window_seconds, bool)
+			or self.window_seconds <= 0
+		):
+			raise ValueError("SLO window_seconds must be a positive integer")
+
+	def evaluate(self, *, good_events: int, total_events: int) -> SLOEvaluation:
+		for name, value in (("good_events", good_events), ("total_events", total_events)):
+			if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+				raise ValueError(f"{name} must be a non-negative integer")
+		if good_events > total_events:
+			raise ValueError("good_events cannot exceed total_events")
+		if total_events == 0:
+			return SLOEvaluation(
+				self.name, "no_data", self.target_fraction, None, 0, 0, None, None,
+			)
+
+		actual_fraction = good_events / total_events
+		error_budget_total = (1 - self.target_fraction) * total_events
+		error_budget_remaining = error_budget_total - (total_events - good_events)
+		return SLOEvaluation(
+			self.name,
+			"met" if actual_fraction >= self.target_fraction else "missed",
+			self.target_fraction,
+			actual_fraction,
+			total_events,
+			good_events,
+			error_budget_total,
+			error_budget_remaining,
+		)
+
+
+@dataclass(frozen=True)
 class AlertRule:
 	name: str
 	metric: str
@@ -501,6 +611,6 @@ class AlertEvaluator:
 __all__ = [
 	"AlertEvaluator", "AlertRule", "CircuitBreaker", "CircuitOpenError",
 	"HealthChecker", "HealthReport", "InferenceMonitor", "MetricsRegistry",
-	"StructuredJSONFormatter", "TraceContext", "configure_structured_logging",
-	"current_trace", "trace_span",
+	"ServiceLevelObjective", "SLOEvaluation", "StructuredJSONFormatter",
+	"TraceContext", "configure_structured_logging", "current_trace", "trace_span",
 ]

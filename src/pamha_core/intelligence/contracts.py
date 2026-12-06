@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
-from ..consent import ConsentVerificationUnavailable, verify_purpose_consent
+from ..consent import verify_purpose_consent
 from ..integration import TenantPrincipal
 
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")

@@ -168,7 +168,7 @@ def create_platform_wsgi_app(
 				)
 			try:
 				authorized = metrics_authorizer(environ)
-			except Exception as error:
+			except Exception as error:  # noqa: BLE001 - metrics authorization fails closed.
 				_LOGGER.error(
 					"Platform metrics authorization failed",
 					extra={
@@ -378,7 +378,7 @@ def _readiness_report(
 			continue
 		try:
 			result = check()
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - readiness callbacks fail closed.
 			_LOGGER.error(
 				"PAMHA readiness check failed",
 				extra={
@@ -411,7 +411,7 @@ def _capability_readiness(
 			continue
 		try:
 			ready = check()
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - readiness callbacks fail closed.
 			_LOGGER.error(
 				"Capability readiness check failed",
 				extra={

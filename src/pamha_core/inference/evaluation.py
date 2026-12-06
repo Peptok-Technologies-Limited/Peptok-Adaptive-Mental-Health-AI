@@ -168,7 +168,7 @@ class EvaluationRunner:
 						raise ValueError("termination_check_failed")
 				if case.require_deterministic and len({tuple(item.generated_tokens) for item in outputs}) != 1:
 					raise ValueError("determinism_check_failed")
-			except Exception as exc:
+			except Exception as exc:  # noqa: BLE001 - retain generator failures as individual evaluation results.
 				failure = str(exc) if isinstance(exc, ValueError) and str(exc) in {
 					"token_limit_exceeded", "required_output_check_failed",
 					"termination_check_failed", "determinism_check_failed",

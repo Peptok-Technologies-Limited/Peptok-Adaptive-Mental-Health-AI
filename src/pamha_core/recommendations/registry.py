@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from dataclasses import dataclass
 from datetime import datetime
-import math
 from pathlib import Path
-import re
 from typing import Any
-
 
 REQUIRED_RECOMMENDATION_FIELDS = {
 	"recommendation_id", "pillar_id", "category_id", "title", "description",

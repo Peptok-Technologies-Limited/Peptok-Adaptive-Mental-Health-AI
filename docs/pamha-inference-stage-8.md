@@ -167,16 +167,21 @@ capabilities, disables privilege escalation, sets process/CPU/memory limits,
 and defines an HTTP liveness check. Compose resource limits are local
 development defaults, not measured production sizing.
 
-`deployment/requirements-runtime.txt` records the runtime package versions. The
-Torch wheel/index is parameterized in the Dockerfile; CUDA builds must pin a
-PyTorch CUDA wheel compatible with the target driver/runtime and be scanned
-separately. Pin the Python base image digest and record an SBOM at release time;
-the current major/minor image tag is not an immutable supply-chain pin.
+`uv.lock` resolves the Python dependency graph, and CI verifies a hash-pinned
+runtime export in `deployment/requirements-runtime.lock`, including the CPU
+Torch wheel. Docker installs from that export using the PyTorch CPU index and
+pins its Python base image by digest; CUDA builds must lock a PyTorch wheel
+compatible with the target driver/runtime and scan it separately. CI is
+configured to produce a CycloneDX SBOM and GitHub artifact attestations for
+Python distributions. Trusted runs are configured to produce a short-retention
+OCI image artifact with BuildKit SBOM/provenance and a GitHub attestation for
+its digest. Container publishing and registry-bound image attestations remain
+release-environment work because this repository does not publish an image.
 
 GitHub Actions currently validates selected tests, lint, package build, and
 recommendation security. Extend/require the Stage 8 API/service tests and
 inference security scan before release. This repository does not publish an
-image, deploy to staging/production, scan a built image, perform secret scanning,
+image, deploy to staging/production, perform image vulnerability scanning or secret scanning,
 or gate releases with environment approvals. No production credentials belong
 in GitHub workflow files. A production release should require protected
 environment approval, immutable artifact digest promotion, vulnerability and

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from .models import (
@@ -22,7 +22,6 @@ from .models import (
 	SupportGroupRecommendation,
 )
 from .registry import RecommendationRegistry
-
 
 PillarDetails = (
 	ContentRecommendation | CopingToolRecommendation

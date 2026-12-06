@@ -159,7 +159,7 @@ class PostgresStateRepository:
 	def add_retraction(self, event: StateRetraction) -> None:
 		with self.database.connection_for_tenant(event.tenant_id) as connection:
 			try:
-				cursor = connection.execute("""
+				connection.execute("""
 					INSERT INTO pamha.state_retractions (
 						tenant_id, subject_ref, event_id, observation_id,
 						consent_ref, reason, retracted_at, retracted_by

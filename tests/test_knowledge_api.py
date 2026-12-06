@@ -12,8 +12,8 @@ from test_knowledge_repository import (
 	source,
 )
 
-from pamha_core.integration import TenantPrincipal
 from pamha_core.consent import ConsentVerificationUnavailable
+from pamha_core.integration import TenantPrincipal
 from pamha_core.knowledge.api import create_wsgi_app
 from pamha_core.knowledge.rag import RAGResponse
 from pamha_core.knowledge.repository import KnowledgeRepository

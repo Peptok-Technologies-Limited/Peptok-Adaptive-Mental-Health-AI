@@ -8,8 +8,8 @@ from pamha_core.recommendations.intelligence.contracts import (
 	SafetyDirective,
 )
 from pamha_core.safety import (
-	PAMHASafetyProvider,
 	SAFETY_POLICY_VERSION,
+	PAMHASafetyProvider,
 	SafetyAssessment,
 )
 

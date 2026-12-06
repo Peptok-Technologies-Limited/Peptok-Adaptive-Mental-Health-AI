@@ -1,6 +1,2 @@
-torch==2.15.0
-defusedxml==0.7.1
-PyJWT[crypto]==2.10.1
-psycopg[binary,pool]==3.3.9
-jsonschema==4.26.0
-gunicorn==26.2.0
+# Runtime dependencies, including the CPU Torch wheel, are hash-pinned in the lock.
+-r requirements-runtime.lock

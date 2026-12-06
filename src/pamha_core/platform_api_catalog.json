@@ -31,7 +31,7 @@
       "route_prefixes": ["/v1/knowledge/conversations"],
       "scopes": ["knowledge:read", "knowledge:answer", "knowledge:redistribute", "knowledge:admin", "knowledge:review", "knowledge:audit"],
       "description": "Stateless text conversation over caller-provided history, including voice transcripts; every request requires live host verification of purpose-specific conversation consent.",
-      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, generator, and host consent verifier are required; crisis detection is not provided."]
+      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, generator, and host consent verifier are required; missing consent or safety providers make the operation unavailable before answer generation; crisis detection is not provided."]
     },
     {
       "service_id": "emotion",
@@ -110,7 +110,7 @@
         "recommendations:safety:escalate"
       ],
       "description": "Provides scoped wellness recommendations and related content, coping, and professional-service routes.",
-      "limitations": ["Availability depends on configured providers, catalogs, tenant policy, and consent."]
+      "limitations": ["Recommendation generation requires a live purpose-specific consent decision and a current trusted safety decision; missing, invalid, or unavailable providers fail closed. Local reference availability does not imply a deployed product."]
     },
     {
       "service_id": "safety",
@@ -150,7 +150,41 @@
       "route_prefixes": ["/v1/verifications", "/v1/recommendations/professionals"],
       "scopes": ["verifications:submit", "verifications:monitor", "recommendations:professionals:read"],
       "description": "Supports provider-backed professional claim verification and professional-service discovery routes.",
-      "limitations": ["Verification is provider-backed and does not guarantee suitability, clinical quality, or a final professional approval."]
+      "limitations": ["A claim without an authorized provider returns unable_to_verify and requires review; mounting this API does not imply provider availability. Subject-scoped operations require live purpose-specific consent. Verification does not guarantee suitability, clinical quality, or final professional approval."]
+    }
+  ],
+  "product_capabilities": [
+    {
+      "capability_id": "pamha-memory",
+      "name": "PAMHA-Memory",
+      "status": "not_implemented",
+      "description": "The PAMHA-Memory product module is not implemented. Longitudinal state and history APIs are separate reference services and do not provide this product capability.",
+      "reference_surfaces": ["/v1/engines/longitudinal_intelligence/*", "/v1/insights/*", "/v1/scores/history"],
+      "required_integrations": ["host-authoritative purpose-specific consent verifier", "tenant-isolated persistence", "retention and deletion controls"]
+    },
+    {
+      "capability_id": "pamha-safety",
+      "name": "PAMHA-Safety",
+      "status": "not_implemented",
+      "description": "The PAMHA-Safety product module is not implemented. Existing safety interfaces consume externally assessed decisions; they do not detect crisis or provide emergency response.",
+      "reference_surfaces": ["/v1/engines/risk_intelligence/assessments", "/v1/knowledge/conversations", "/v1/recommendations/*"],
+      "required_integrations": ["trusted external safety assessor", "host-owned escalation router", "host-authoritative purpose-specific consent verifier"]
+    },
+    {
+      "capability_id": "pamha-adapt",
+      "name": "PAMHA-Adapt",
+      "status": "not_implemented",
+      "description": "The platform-wide PAMHA-Adapt product module is not implemented. The local Recommendations coordinator is a reference implementation, not a deployed adaptation product.",
+      "reference_surfaces": ["/v1/recommendations/*"],
+      "required_integrations": ["host-authoritative purpose-specific consent verifier", "trusted external safety provider", "configured pillar services and catalogs"]
+    },
+    {
+      "capability_id": "pamha-converse",
+      "name": "PAMHA-Converse",
+      "status": "not_implemented",
+      "description": "The PAMHA-Converse product module is not implemented. The stateless Knowledge conversation route is a guarded integration reference, not a live conversation product.",
+      "reference_surfaces": ["/v1/knowledge/conversations"],
+      "required_integrations": ["host-authoritative conversation-consent verifier", "trusted safety assessor", "response generator", "host-owned escalation router"]
     }
   ]
 }

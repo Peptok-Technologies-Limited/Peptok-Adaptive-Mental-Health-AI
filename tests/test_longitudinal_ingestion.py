@@ -225,7 +225,7 @@ def test_sqlite_batch_and_consent_tombstone_survive_repository_reopen(
 		reopened.add_observation(observations[0])
 
 
-def test_deterministic_analysis_requires_minimum_paired_days_and_returns_evidence():
+def test_deterministic_analysis_requires_thirty_paired_days_and_returns_evidence():
 	start = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 	scales = {
 		"sleep": {f"level-{index}": index / 4 for index in range(5)},
@@ -235,37 +235,38 @@ def test_deterministic_analysis_requires_minimum_paired_days_and_returns_evidenc
 		value_scales=scales,
 		protective_factor_pairs=(("sleep", "mood"),),
 	)
-	four_days = []
-	for index in range(4):
-		day = start - timedelta(days=4 - index)
-		four_days.extend((
-			_observation(f"sleep:{index}", "sleep", f"level-{index}", day),
-			_observation(f"mood:{index}", "mood", f"level-{index}", day),
+	twenty_nine_days = []
+	for index in range(29):
+		day = start - timedelta(days=29 - index)
+		twenty_nine_days.extend((
+			_observation(f"sleep:{index}", "sleep", f"level-{index % 5}", day),
+			_observation(f"mood:{index}", "mood", f"level-{index % 5}", day),
 		))
 
 	insufficient = analyzer.analyze(
-		tuple(four_days),
+		tuple(twenty_nine_days),
 		as_of=start + timedelta(days=1),
-		window_days=10,
+		window_days=40,
 	)
 	assert insufficient.associations == ()
 
-	fifth_day = start
-	observations = tuple(four_days) + (
-		_observation("sleep:4", "sleep", "level-4", fifth_day),
-		_observation("mood:4", "mood", "level-4", fifth_day),
+	thirtieth_day = start
+	observations = tuple(twenty_nine_days) + (
+		_observation("sleep:29", "sleep", "level-4", thirtieth_day),
+		_observation("mood:29", "mood", "level-4", thirtieth_day),
 	)
 	report = analyzer.analyze(
 		observations,
 		as_of=start + timedelta(days=1),
-		window_days=10,
+		window_days=40,
 	)
 
 	assert len(report.associations) == 1
-	assert report.associations[0]["relationship"] == "candidate_protective_association"
+	assert report.associations[0]["relationship"] == "positive_correlation"
 	assert report.associations[0]["correlation"] == 1.0
-	assert set(report.evidence_refs) >= {"sleep:0", "mood:0", "sleep:4", "mood:4"}
+	assert set(report.evidence_refs) >= {"sleep:0", "mood:0", "sleep:29", "mood:29"}
 	assert "not diagnoses or proof of causation" in report.limitations[0]
+	assert any("not clinically validated" in item for item in report.limitations)
 
 
 def test_engine_registers_batch_analysis_and_service_revocation_routes():

@@ -1,12 +1,11 @@
-from datetime import datetime, timedelta, timezone
 import io
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from pamha_core.client import PAMHAClient
 from pamha_core.integration import TenantPrincipal
-from pamha_core.verification.api import create_wsgi_app
 from pamha_core.verification import (
 	PROFESSIONAL_VERIFICATION_MONITOR_SCOPE,
 	PROFESSIONAL_VERIFICATION_SUBMIT_SCOPE,
@@ -22,6 +21,7 @@ from pamha_core.verification import (
 	VerificationSettings,
 	VerificationStatus,
 )
+from pamha_core.verification.api import create_wsgi_app
 from pamha_core.verification.service import VerificationSettingsProvider
 
 NOW = datetime.now(timezone.utc)

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from http import HTTPStatus
 from typing import Any, Callable
 
-from ..api import Authenticator, StartResponse
+from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
 from ..intelligence.api import EngineUnavailableError
@@ -24,6 +25,7 @@ _REQUEST_FIELDS = {
 _OPTIONAL_REQUEST_FIELDS = {"include_journal_analysis", "include_habit_analysis"}
 _OBSERVATION_FIELDS = {"observation_id", "indicator_code", "value", "observed_at", "origin"}
 _OPTIONAL_OBSERVATION_FIELDS = {"evidence_ref", "topic_codes"}
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticator,
@@ -46,7 +48,7 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 			return _unauthorized(start_response)
 		try:
 			principal = authenticate(authorization[1])
-		except Exception:
+		except _AUTHENTICATION_REJECTION_ERRORS:
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
@@ -123,7 +125,11 @@ def create_wsgi_app(service: WellbeingInsightService, authenticate: Authenticato
 				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
 				{"error": "analysis_unavailable"},
 			)
-		except Exception:
+		except Exception as exc:  # noqa: BLE001 - analyzer and backend failures map to a generic WSGI 500.
+			_LOGGER.error(
+				"Insights service operation failed",
+				extra={"error_type": type(exc).__name__},
+			)
 			return _json_response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR,
 								 {"error": "processing_error"})
 		return _json_response(start_response, HTTPStatus.OK, _serialize(report))

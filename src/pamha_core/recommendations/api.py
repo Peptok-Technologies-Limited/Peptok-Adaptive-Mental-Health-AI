@@ -9,7 +9,7 @@ from http import HTTPStatus
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote
 
-from ..api import Authenticator, StartResponse
+from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
 from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
@@ -82,7 +82,7 @@ def create_wsgi_app(
 						int(status.split(" ", 1)[0]),
 						(max(0.0, time.perf_counter() - started_at) * 1000),
 					)
-				except Exception:
+				except Exception:  # noqa: BLE001 - metrics failure must not block request processing.
 					_LOGGER.exception("Could not record request metrics request_id=%s", request_id)
 			response_headers = [*headers, ("X-Request-ID", request_id)]
 			if exc_info is None:
@@ -104,7 +104,7 @@ def create_wsgi_app(
 			return _unauthorized(start_response_with_request_id)
 		try:
 			principal = authenticate(authorization[1])
-		except Exception:
+		except _AUTHENTICATION_REJECTION_ERRORS:
 			return _unauthorized(start_response_with_request_id)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response_with_request_id)
@@ -156,7 +156,7 @@ def create_wsgi_app(
 				"error": "provider_unavailable",
 				"message": "A required external provider is not configured or available",
 			})
-		except Exception:
+		except Exception:  # noqa: BLE001 - recommendation failures map to a generic WSGI 500.
 			_LOGGER.exception("Recommendation request failed request_id=%s", request_id)
 			return _response(start_response_with_request_id, HTTPStatus.INTERNAL_SERVER_ERROR, {
 				"error": "processing_error", "message": "Recommendation request could not be completed",

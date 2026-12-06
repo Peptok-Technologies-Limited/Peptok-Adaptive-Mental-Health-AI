@@ -78,6 +78,44 @@ The included SQLite adapter requires `PAMHA_ENVIRONMENT` to be set to a local
 environment such as `development` or `test`; it deliberately refuses
 production use.
 
+## Provider ownership and failure contract
+
+The repository defines provider interfaces, not an operated provider fleet.
+Before enabling any provider-backed route, the deployment owner must record a
+named accountable team and on-call, provider and contract version, supported
+tenant/jurisdiction and data classes, region/subprocessor, credential source
+and rotation procedure, request deadline, retry/idempotency policy, breaker
+scope and recovery behavior, alert destination, and synthetic failure-test
+evidence. Unassigned ownership or missing operational evidence is a release
+blocker; do not treat an injected callback as a production integration.
+
+| Provider boundary | Required owner | Failure behavior | Retry rule |
+| --- | --- | --- | --- |
+| Identity/JWKS and token revocation | Identity/security operator | Reject authentication when keys or shared revocation state cannot be trusted | No application retry for authentication; use bounded provider timeouts and the identity provider's documented JWKS refresh |
+| Purpose-specific consent | Host privacy/consent operator | Deny or return unavailable before subject data is processed | No consent-result cache or automatic retry; every operation checks current host state |
+| Safety assessment and escalation | Named safety owner and host escalation operator | Withhold or return unavailable for missing, stale, invalid, or failed decisions; never substitute a local heuristic | Do not retry side effects; assessor reads may retry only under an explicit idempotency/deadline contract |
+| Professional verification | Verification-program owner | Return `unable_to_verify` and require review when no authorized source/provider can complete a claim | No automatic retry unless the provider contract makes the claim check idempotent |
+| Generation, booking, and other external actions | Model-serving or owning product operator | Return unavailable; do not return success-shaped fallback data | No retry for POST/action requests without a shared idempotency key and explicit retry-safe contract |
+| Secrets, database, and revocation storage | Platform/security operator | Fail startup or the affected operation closed; never log secret material | Rotation and failover are deployment-owned and must be tested against the real backing service |
+
+`PlatformRequestOrchestrator` retries only GET/HEAD and applies a service-level
+circuit breaker. Engine POST retries require declared retry safety and
+idempotency. These controls do not create per-provider health checks or
+per-provider breakers inside arbitrary mounted applications; provider adapters
+must enforce their own bounded deadlines and, where needed, provider-scoped
+breakers. Deployment readiness checks must verify configured providers rather
+than merely confirming that a WSGI application is mounted.
+
+Credential rotation must use an overlap window: provision the new credential,
+allow both key IDs only for the planned overlap, switch issuance to the new
+key, verify old and new credentials against the deployed verifier, then remove
+the old key and confirm it is rejected. Rotate through the deployment's secret
+manager and reload/restart consumers where required; `EnvironmentSecretProvider`
+does not provide live reload or a rotation controller. Cognito JWKS rotation
+must be verified against the actual pool and key-refresh behavior. The local
+service-token test exercises overlap, new-key issuance, and old-key retirement;
+it is not evidence of production credential rotation.
+
 ## Host identity, consent, audit, and deletion
 
 PAMHA does not create host users, tenants, permissions, or consent records.

@@ -8,7 +8,10 @@
     "feed_forward_dim": 5120,
     "dropout": 0.1
   },
-  "minimum_trainable_parameters": 500000000,
+  "model_size_policy": {
+    "minimum_trainable_parameters": 500000000,
+    "maximum_trainable_parameters": null
+  },
   "steps": 10,
   "epochs": null,
   "batch_size": 1,
@@ -31,6 +34,5 @@
   "prefetch_factor": 2,
   "activation_checkpointing": true,
   "oom_retries": 1,
-  "checkpoint_retention": 2,
-  "allow_subminimum_for_testing": false
+  "checkpoint_retention": 2
 }

@@ -4,12 +4,12 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from ...assessment_instruments import AssessmentInstrumentUnavailable
 from ...integration import (
 	ASSESSMENT_SUBMIT_SCOPE,
 	AssessmentRequest,
 	AssessmentService,
 )
-from ...assessment_instruments import AssessmentInstrumentUnavailable
 from ..api import EngineOperation
 from ..contracts import (
 	EngineConsentVerifier,
@@ -22,6 +22,7 @@ from ..contracts import (
 ENGINE_ID = "assessment"
 ROUTE = "/v1/engines/assessment/assessments"
 DATA_PURPOSE_ASSESSMENT = "pamha.assessment"
+_MAX_ASSESSMENT_FIELDS = 100
 
 
 class AssessmentIntelligenceEngine:
@@ -112,9 +113,14 @@ class AssessmentIntelligenceEngine:
 						"observed_at": {"type": "string", "format": "date-time"},
 						"capabilities": {
 							"type": "array",
+							"maxItems": _MAX_ASSESSMENT_FIELDS,
+							"uniqueItems": True,
 							"items": {"type": "string", "minLength": 1},
 						},
-						"signals": {"type": "object"},
+						"signals": {
+							"type": "object",
+							"maxProperties": _MAX_ASSESSMENT_FIELDS,
+						},
 						"instrument_id": {
 							"type": "string",
 							"pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,63}$",

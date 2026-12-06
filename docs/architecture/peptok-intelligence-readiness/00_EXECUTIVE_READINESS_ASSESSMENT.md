@@ -30,7 +30,7 @@ This is not equivalent to “nothing exists.” A number of deterministic and so
 4. **No verified live integration.** Peptok has a `PamhaClientService`, but the audit found no evidence of a live compatible PAMHA deployment. Peptok's bundled `pamha/serving` health endpoint is not proof of Insights, recommendations, or intelligence API compatibility.
 5. **Contract mismatch and scope limits.** PAMHA Insights can optionally include journal/habit analysis, while Peptok's strict `v1` request omits those flags. PAMHA's response includes `tenant_id`; Peptok's response validator does not require it but strict interoperability and nullable-field behavior still need contract tests. Current Peptok Insight requests contain only current-period check-ins; PAMHA's comparisons require prior-window observations.
 6. **Important capabilities are boundaries, not complete product services.** Clinical review, enterprise aggregation, social support catalogue integration and externally assessed risk are not turnkey Peptok workflows. Peptok has no automated content moderation path; existing report-and-human-review routes remain authoritative.
-7. **The 500-million-parameter floor is a repository constraint, not a demonstrated product requirement.** Its value, training feasibility, intended capability and alternatives require an explicit founder/technical decision before it becomes an implementation gate.
+7. **Model-size selection remains unapproved.** The unconditional 500-million-parameter floor has been removed in code; candidate size still needs an authorized policy based on target-hardware fit, cost, and task-quality evidence.
 8. **Unified serving requirements PAM-001–PAM-012 are not fully met.** PAMHA-Core already has WSGI composition, `/v1` contracts, capability discovery and some service-level resilience/observability primitives. However, the gateway does not normalize downstream error contracts, provide a distributed production gateway, global retry/idempotency behavior, complete multi-service orchestration, production secret lifecycle, or prove an independent live deployment. Peptok's FastAPI stub exposes only health.
 
 ## Does PAMHA power Peptok end to end?
@@ -41,7 +41,7 @@ This is not equivalent to “nothing exists.” A number of deterministic and so
 
 Start with **Phase 0 — readiness and contract foundation**, not model training:
 
-1. Obtain founder decisions on product claims, model/provider strategy, the 500M parameter floor, data-source permissions and whether/where ML is necessary.
+1. Obtain founder decisions on product claims, model/provider strategy, model-size acceptance policy, data-source permissions and whether/where ML is necessary.
 2. Reconcile and re-sign the data inventory; do not promote quarantined inputs until rights, privacy, provenance, clinical-content and evaluation approvals are recorded.
 3. Define versioned identity, tenant, consent, purpose, subject-reference, deletion and audit contracts across both systems.
 4. Complete and verify PAM-001–PAM-012 as the platform serving work package; reuse PAMHA-Core WSGI routes/catalogs where suitable, and decide explicitly whether a different ASGI framework is operationally needed.

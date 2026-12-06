@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
+import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import uuid
 from typing import Protocol
 
 from ..integration import TenantPrincipal, authorize_tenant
@@ -10,8 +11,8 @@ from .contracts import (
 	PROFESSIONAL_VERIFICATION_MONITOR_SCOPE,
 	PROFESSIONAL_VERIFICATION_SUBMIT_SCOPE,
 	OverallDecision,
-	ProfessionalClaim,
 	ProfessionalCategory,
+	ProfessionalClaim,
 	VerificationDimension,
 	VerificationRequest,
 	VerificationResponse,
@@ -29,6 +30,7 @@ _HUMAN_REVIEW_STATUSES = frozenset({
 	VerificationStatus.UNABLE_TO_VERIFY,
 	VerificationStatus.REVIEW_REQUIRED,
 })
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -194,7 +196,11 @@ class ProfessionalVerificationService:
 			by_ref = {analysis.claim_ref: analysis for analysis in analyses}
 			if set(by_ref) != {claim.claim_ref for claim in claims_with_evidence}:
 				raise ValueError("Evidence analyzer returned incomplete or unexpected claim results")
-		except Exception:
+		except Exception as error:  # noqa: BLE001 - analyzer failure forces human review and fail-closed output.
+			_LOGGER.error(
+				"Verification evidence analysis failed",
+				extra={"error_type": type(error).__name__},
+			)
 			return {claim.claim_ref: ("evidence_analysis_unavailable",) for claim in claims_with_evidence}
 		flags: dict[str, tuple[str, ...]] = {}
 		for claim in claims_with_evidence:
@@ -238,7 +244,11 @@ class ProfessionalVerificationService:
 		try:
 			provider = next((candidate for candidate in self.providers if candidate.supports(
 				claim.dimension, category)), None)
-		except Exception:
+		except Exception as error:  # noqa: BLE001 - provider discovery failure must not imply verification.
+			_LOGGER.error(
+				"Verification provider discovery failed",
+				extra={"error_type": type(error).__name__},
+			)
 			provider = None
 		if provider is None:
 			return VerificationResult(
@@ -256,7 +266,11 @@ class ProfessionalVerificationService:
 		try:
 			result = provider.verify(
 				tenant_id, request.subject_ref, claim, category, monitoring=monitoring)
-		except Exception:
+		except Exception as error:  # noqa: BLE001 - provider failures require a conservative unavailable result.
+			_LOGGER.error(
+				"Verification provider call failed",
+				extra={"error_type": type(error).__name__},
+			)
 			return VerificationResult(
 				claim_ref=claim.claim_ref,
 				dimension=claim.dimension,

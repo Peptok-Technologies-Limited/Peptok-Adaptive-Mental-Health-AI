@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from http import HTTPStatus
 from typing import Any, Callable
 
-from ..api import Authenticator, StartResponse
+from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..consent import ConsentVerificationUnavailable
 from ..integration import TenantPrincipal
@@ -21,6 +22,7 @@ from .service import WellbeingScoreService
 _SCORE_FIELDS = {"contract_version", "subject_ref", "consent_ref", "as_of", "period_days", "observations"}
 _OBSERVATION_FIELDS = {"observation_id", "indicator_code", "value", "observed_at", "origin"}
 _OBSERVATION_OPTIONAL_FIELDS = {"evidence_ref"}
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
@@ -44,7 +46,7 @@ def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
 			return _unauthorized(start_response)
 		try:
 			principal = authenticate(authorization[1])
-		except Exception:
+		except _AUTHENTICATION_REJECTION_ERRORS:
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
@@ -127,7 +129,11 @@ def create_wsgi_app(service: WellbeingScoreService, authenticate: Authenticator,
 		except ValueError as exc:
 			return _json_response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY,
 								 {"error": "invalid_request", "message": str(exc)})
-		except Exception:
+		except Exception as exc:  # noqa: BLE001 - scoring and repository failures map to a generic WSGI 500.
+			_LOGGER.error(
+				"Score service operation failed",
+				extra={"error_type": type(exc).__name__},
+			)
 			return _json_response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR,
 								 {"error": "processing_error"})
 		return _json_response(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "processing_error"})

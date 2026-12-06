@@ -4,6 +4,8 @@ PAMHA's long-term objective is a proprietary language model, independently initi
 
 This repository currently provides training and evaluation infrastructure, a causal Transformer toolkit, auditable corpus preparation, tenant-scoped registry operations, WSGI assessment/verification/score/insight APIs, a synchronous inference reference API, a Python SDK, and versioned contracts. It does not yet demonstrate a trained PAMHA language model, a corpus that establishes mental-health understanding, or domain-specific model evaluation. PAMHA-Score and PAMHA-Insights are provisional deterministic prototypes, not clinically validated services; their definitions and limits are in [the methodology guide](docs/pamha-insights-score.md). Verification requires reviewed category mappings and authorized external providers. PAMHA-Memory, PAMHA-Safety, the platform-wide PAMHA-Adapt module, and PAMHA-Converse remain unimplemented. The separate [PAMHA Recommendations reference implementation](recommendations/README.md) includes a scoped coordinator, four local pillar service surfaces, API and SDK, but is not a deployed product and has no live Safety or Verify integrations. See [the platform architecture](docs/pamha-architecture.md) for deployment boundaries.
 
+The runtime [capability catalog](src/pamha_core/platform_api_catalog.json) distinguishes those unimplemented product modules from mounted service adapters and local reference routes. Missing safety, professional-verification, or host-consent providers fail closed; an API mount or catalog entry is not evidence of a live provider or product capability.
+
 Corpus preparation uses local registered files and does not download source datasets. No external pretrained model is used.
 
 ## Six architectural layers

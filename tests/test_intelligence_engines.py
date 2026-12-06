@@ -2,7 +2,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import pytest
+from jsonschema import Draft202012Validator
 
+from pamha_core.assessment_instruments import AssessmentInstrumentUnavailable
 from pamha_core.data.deletion import DeletionOutcome, DeletionTargetReceipt
 from pamha_core.integration import (
 	AssessmentResponse,
@@ -11,7 +13,6 @@ from pamha_core.integration import (
 )
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineRequestContext, EngineResponseStatus
-from pamha_core.assessment_instruments import AssessmentInstrumentUnavailable
 from pamha_core.intelligence.engines.assessment import (
 	DATA_PURPOSE_ASSESSMENT,
 	AssessmentIntelligenceEngine,
@@ -155,6 +156,21 @@ def test_assessment_engine_returns_unavailable_when_instrument_approval_cannot_b
 
 	assert result.status is EngineResponseStatus.UNAVAILABLE
 	assert result.result == {}
+
+
+def test_assessment_operation_bounds_capabilities_and_signals():
+	engine = AssessmentIntelligenceEngine(object(), Consent())
+	operation, = engine.operations()
+	validator = Draft202012Validator(operation.request_data_schema)
+	base = {
+		"observed_at": datetime.now(timezone.utc).isoformat(),
+		"capabilities": ["wellbeing"],
+		"signals": {f"signal-{index}": index for index in range(101)},
+	}
+	assert not validator.is_valid(base)
+	base["signals"] = {"mood": 1}
+	base["capabilities"] = [f"capability-{index}" for index in range(101)]
+	assert not validator.is_valid(base)
 
 
 def test_longitudinal_adapter_records_and_projects_consent_scoped_state():

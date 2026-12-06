@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING, Protocol
 from .postgres import PostgresDatabase
 
 if TYPE_CHECKING:
+	from ..knowledge.repository import KnowledgeRepository
 	from ..recommendations.storage import RecommendationRepository
 	from ..score.storage import ScoreRepository
 	from ..state import StateRepository
-	from ..knowledge.repository import KnowledgeRepository
 
 _REQUIRED_CORE_TARGETS = frozenset({"recommendations", "scores"})
 _PROCESSING_LEASE = timedelta(minutes=5)
@@ -271,6 +271,48 @@ class PostgresDeletionCoordinator:
 	) -> DeletionOutcome:
 		request = self.request_erasure(tenant_id, subject_ref, actor_ref=actor_ref)
 		return self.process(tenant_id, request.request_id)
+
+	def reapply_tombstones(
+		self,
+		tenant_id: str,
+		subject_refs: tuple[str, ...],
+		*,
+		actor_ref: str,
+	) -> tuple[DeletionOutcome, ...]:
+		"""Replay a trusted recovery manifest before restored services accept traffic."""
+		if not isinstance(subject_refs, tuple):
+			raise TypeError("subject_refs must be a tuple from the verified recovery manifest")
+		if not isinstance(tenant_id, str) or not tenant_id.strip():
+			raise ValueError("tenant_id must be a non-empty string")
+		if not isinstance(actor_ref, str) or not actor_ref.strip():
+			raise ValueError("actor_ref must be a non-empty string")
+		if any(not isinstance(subject_ref, str) or not subject_ref.strip() for subject_ref in subject_refs):
+			raise ValueError("subject_refs must contain non-empty references")
+		if len(subject_refs) != len(set(subject_refs)):
+			raise ValueError("subject_refs must not contain duplicates")
+
+		outcomes = []
+		for subject_ref in subject_refs:
+			request = self.request_erasure(
+				tenant_id, subject_ref, actor_ref=actor_ref,
+			)
+			request_id = uuid.UUID(request.request_id)
+			now = datetime.now(timezone.utc)
+			with self.database.connection_for_tenant(tenant_id) as connection:
+				row = connection.execute("""
+					UPDATE pamha.deletion_requests
+					SET status = 'pending', lease_expires_at = NULL,
+						updated_at = %s, last_error_code = NULL
+					WHERE tenant_id = %s AND request_id = %s
+					RETURNING request_id
+				""", (now, tenant_id, request_id)).fetchone()
+			if row is None:
+				raise RuntimeError("Recovery tombstone has no durable deletion request")
+			outcome = self.process(tenant_id, request.request_id)
+			if not outcome.complete:
+				raise RuntimeError("Restored data remains until every deletion target verifies absence")
+			outcomes.append(outcome)
+		return tuple(outcomes)
 
 	def _save_receipt(
 		self,

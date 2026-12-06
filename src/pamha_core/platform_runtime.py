@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import logging
 import json
+import logging
 import math
 import os
 import re
 import threading
 import time
 import uuid
-from contextvars import ContextVar, Token
+from contextvars import ContextVar
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Callable, Iterable
@@ -187,7 +187,7 @@ class PlatformRequestOrchestrator:
 							"Capability service is temporarily unavailable.", request_id,
 						)
 						break
-					except Exception as error:
+					except Exception as error:  # noqa: BLE001 - capability invocation boundary maps failures to 503.
 						self.logger.error(
 							"PAMHA service invocation failed",
 							extra={

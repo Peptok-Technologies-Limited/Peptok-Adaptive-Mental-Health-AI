@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import MISSING, asdict, dataclass, fields, is_dataclass
 from datetime import datetime
 from enum import Enum
-import json
-import math
 from typing import Any
-
 
 SUPPORTED_SCHEMA_VERSIONS = frozenset({"v1"})
 INITIAL_COPING_TOOL_TYPES = frozenset({"journaling", "gratitude", "breathing", "habit_tracking"})

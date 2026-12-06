@@ -73,7 +73,7 @@ def create_wsgi_app(
 		if path == "/v1/knowledge/health/ready" and method == "GET":
 			try:
 				repository.health_check()
-			except Exception as exc:
+			except Exception as exc:  # noqa: BLE001 - readiness checks fail closed and return only error type.
 				_LOGGER.error("Knowledge readiness check failed error_type=%s", type(exc).__name__)
 				return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
 					"status": "not_ready", "request_id": request_id,

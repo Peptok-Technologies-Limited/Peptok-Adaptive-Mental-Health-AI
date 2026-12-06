@@ -85,7 +85,7 @@ To train a model with the standalone tokenizer, use the same verified corpus ver
 python train.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --tokenizer-dir data/tokenizers/pamha-core-corpus-v1/selected --config configs/default.json --output checkpoints/pamha-core-run
 ```
 
-Training verifies that the tokenizer's dataset identity and training-split checksum exactly match the corpus. Model vocabulary size is set from the loaded tokenizer, then the configured 500M minimum is enforced before model construction; an actual vocabulary too small to meet the floor causes training to stop explicitly. Tokenizer assets and metadata are copied into the training run for inference compatibility. The inference registry loader supports SentencePiece BPE/Unigram and WordPiece artifacts and verifies the declared special IDs and checksums.
+Training verifies that the tokenizer's dataset identity and training-split checksum exactly match the corpus. Model vocabulary size is set from the loaded tokenizer, then the configured `ModelSizePolicy` bounds are enforced before model construction. Tokenizer assets and metadata are copied into the training run for inference compatibility. The inference registry loader supports SentencePiece BPE/Unigram and WordPiece artifacts and verifies the declared special IDs and checksums.
 
 ## Validation and release boundary
 

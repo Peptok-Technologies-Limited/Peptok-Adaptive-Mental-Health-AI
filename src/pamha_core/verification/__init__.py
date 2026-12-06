@@ -1,9 +1,10 @@
+from .category_registry import StaticProfessionalCategoryRegistry
 from .contracts import (
 	PROFESSIONAL_VERIFICATION_MONITOR_SCOPE,
 	PROFESSIONAL_VERIFICATION_SUBMIT_SCOPE,
 	OverallDecision,
-	ProfessionalClaim,
 	ProfessionalCategory,
+	ProfessionalClaim,
 	VerificationDimension,
 	VerificationRequest,
 	VerificationResponse,
@@ -19,7 +20,6 @@ from .service import (
 	VerificationSettings,
 	VerificationSettingsProvider,
 )
-from .category_registry import StaticProfessionalCategoryRegistry
 
 __all__ = [
 	"PROFESSIONAL_VERIFICATION_MONITOR_SCOPE",

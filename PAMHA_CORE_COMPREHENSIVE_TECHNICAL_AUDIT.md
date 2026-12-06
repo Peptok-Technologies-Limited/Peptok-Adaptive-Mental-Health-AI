@@ -6,15 +6,16 @@
 
 This audit distinguishes code paths and synthetic tests from real assets and empirical model results. Percentages and future resource estimates are planning judgments, not measurements or probabilities. No training was run and no data was acquired.
 
-**Updated model-size constraint:** The subsequent firm requirement is at least
-500 million trainable parameters for every proposed PAMHA pretraining model.
-The committed default configuration is now exactly 500,000,000 parameters;
-the shorter-context `model-small.json` profile is 601,436,160. Training
-enforces the 500M minimum after tokenizer vocabulary handoff. Any smaller
-counts mentioned in historical audit text are superseded. The exact
-500M/600M/750M dimensions and planning estimates are in
+**Model-size implementation update (2026-12-06):** the previously adopted
+firm 500M requirement has since been replaced by configurable inclusive
+`ModelSizePolicy` bounds. The default profile remains 500,000,000 parameters,
+but the default policy imposes no 500M floor; the hardware-qualification
+profile retains an explicit 500M bound. Candidate profiles and benchmark
+tooling now exist, but there is still no approved target hardware, policy
+threshold, or quality evidence. The exact 500M/600M/750M dimensions and
+planning estimates are in
 [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md);
-if resources cannot support them, defer rather than reduce the minimum.
+these configurations are not model-size approvals.
 
 ## 1. Executive summary
 
@@ -207,10 +208,16 @@ These ranges are estimates for planning, not measured compatibility guarantees. 
 | Stage | Plausible starting resource | What it can establish |
 |---|---|---|
 | Software smoke tests, existing 1-14M configurations, context 128-256 | CPU can execute synthetic correctness tests; these configurations are for code/infrastructure validation only, not pretraining candidates. | End-to-end mechanics and code correctness only; no pretraining-quality evidence. |
-| First compliant pretraining candidate, at least 500M parameters | The 500M/600M/750M dimension-only candidates require a qualified CUDA GPU; initial capacity planning is 48-80 GB for 500M/600M and 80 GB-class for 750M, subject to measured activation and optimizer memory. | A controlled from-scratch experiment only after approved data, tokenizer, and evaluation gates; no guaranteed capability. |
+| Policy-selected pretraining candidate | The 500M/600M/750M dimension-only candidates require a qualified CUDA GPU; initial capacity planning is 48-80 GB for 500M/600M and 80 GB-class for 750M, subject to measured activation and optimizer memory. These are planning estimates, not minimum-size requirements or measured fit results. | A controlled from-scratch experiment only after approved data, tokenizer, and evaluation gates; no guaranteed capability. |
 | Larger proprietary pretraining, roughly 1B-10B+ parameters and billions to tens/hundreds of billions of tokens | Multi-GPU 80-GB-class accelerator cluster or equivalent distributed memory, high-throughput storage/network, fault-tolerant orchestration and substantial compute budget. For orientation, 16 bytes/parameter of FP32 Adam-like state alone is about 16 GB per 1B parameters before activations; sharding/mixed precision alter the estimate. | A scalable model-development program, not guaranteed competitive or clinically competent behavior. |
 
-The immediate essential infrastructure is first to secure and review a lawful, sufficiently broad corpus, qualify the tokenizer and local pipeline, and identify a GPU able to profile a model at or above the 500M minimum. Synthetic CPU tests may validate software mechanics but are not a smaller pretraining experiment. Distributed training and larger compute should wait for evidence that data quality, tokenizer, architecture and evaluation justify them; hardware constraints do not reduce the 500M floor.
+The immediate essential infrastructure is first to secure and review a lawful,
+sufficiently broad corpus, qualify the tokenizer and local pipeline, and select
+an authorized model-size policy and target GPU. Synthetic CPU tests may
+validate software mechanics but are not a substitute for target-hardware
+measurements or a pretraining experiment. Distributed training and larger
+compute should wait for evidence that data quality, tokenizer, architecture
+and evaluation justify them.
 
 ## 10. Proprietary foundation-model maturity
 

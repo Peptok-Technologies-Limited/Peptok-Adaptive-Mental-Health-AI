@@ -37,7 +37,11 @@ from pamha_core.intelligence.model_providers import (
 	PAMHAReasoningProvider,
 	create_model_backed_providers,
 )
-from pamha_core.knowledge.rag import KnowledgeRAG, SafetyAssessment
+from pamha_core.knowledge.rag import (
+	AnswerValidation,
+	KnowledgeRAG,
+	SafetyAssessment,
+)
 from pamha_core.knowledge.repository import KnowledgeChunk
 
 
@@ -355,11 +359,19 @@ def test_grounded_knowledge_answer_is_consented_safety_gated_and_cited():
 		def assess(self, query, context):
 			return SafetyAssessment(allowed=True)
 
+	class AnswerValidator:
+		def validate(self, query, evidence, draft):
+			assert query == "What might help?"
+			assert evidence == (chunk,)
+			assert draft.text == "A general educational response."
+			return AnswerValidation(approved=True)
+
 	repository = Repository()
 	rag = KnowledgeRAG(
 		repository,
 		Gate(),
 		PAMHAGroundedAnswerGenerator(inference),
+		AnswerValidator(),
 	)
 	engine = MentalHealthKnowledgeEngine(repository, rag, _Consent())
 	context = _context("mental_health_knowledge", "pamha.knowledge.answer")

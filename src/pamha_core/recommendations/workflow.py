@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import json
+import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
-import json
-import uuid
 
 from .models import Recommendation, RecommendationStatus
 from .validation import RecommendationBundle, RecommendationValidationService

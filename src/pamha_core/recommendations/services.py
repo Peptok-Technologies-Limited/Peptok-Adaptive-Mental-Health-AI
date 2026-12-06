@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -12,10 +13,12 @@ from ..data.governance.retention import (
 	retention_expiry,
 	validate_retention_policy,
 )
-from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ..integration import TenantPrincipal, authorize_tenant
+from ..intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from .models import RecommendationFeedback
 from .storage import RecommendationRepository
+
+_LOGGER = logging.getLogger(__name__)
 
 CONTENT_READ_SCOPE = "recommendations:content:read"
 CONTENT_WRITE_SCOPE = "recommendations:content:write"
@@ -1360,7 +1363,11 @@ class ProfessionalHelpService:
 			result = self.verification_lookup.status_for(
 				tenant_id, professional["professional_ref"], professional["jurisdiction"],
 			)
-		except Exception:
+		except Exception as error:  # noqa: BLE001 - verification lookup failures must remain pending, never verified.
+			_LOGGER.error(
+				"Professional verification lookup failed",
+				extra={"error_type": type(error).__name__},
+			)
 			return {"status": "pending_verification"}
 		if not isinstance(result, dict) or result.get("status") not in _PROFESSIONAL_STATUSES:
 			return {"status": "pending_verification"}

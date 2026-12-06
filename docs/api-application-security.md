@@ -133,6 +133,15 @@ Both `prepare_corpus.py` and inference load the configured factory
 automatically in production. Embedded callers may inject the same shared
 checker directly with `pamha_core.data.cli.main(revocation_checker=...)`.
 
+Service-token HMAC rotation uses overlapping `kid` values: deploy both current
+and next keys to verifiers, switch the issuer's active key, wait for the
+maximum token lifetime and operational overlap, then remove the retired key.
+The deployment factory currently builds authenticators from its configured
+secret snapshot; rotating a secret does not itself reload running consumers.
+The unit test covers overlap and retirement semantics, but the live Cognito
+JWKS refresh, revocation-store failover, and secret-manager rotation path still
+require deployment failure-injection tests.
+
 For registry authority decisions, the CLI requires `--identity-token-file`,
 derives the recorded identity from the configured Cognito issuer and signed
 subject, and requires a mapped authority role plus recent MFA. The three

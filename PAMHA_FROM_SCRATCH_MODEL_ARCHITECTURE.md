@@ -5,7 +5,7 @@
 
 ## Executive recommendation
 
-Keep the repository's decoder-only, causal Transformer as the first architecture family. The firm minimum for every proposed pretraining model is **500 million trainable parameters**. The committed `configs/default.json` now configures exactly 500,000,000 trainable parameters; `configs/model-small.json` configures 601,436,160. The previous 13.8M default is historical only. Do not reduce the minimum to fit hardware or available data; if 500M+ cannot be supported, pause until the required resources exist.
+Keep the repository's decoder-only, causal Transformer as the first architecture family. Model-size bounds are configurable through `TrainingConfig.model_size_policy`; there is no unconditional 500-million-parameter floor. `configs/default.json` remains a 500M candidate, while `configs/model-600m.json`, `configs/model-750m.json`, and `configs/model-small.json` provide additional exact-count candidates. These are not approved or quality-qualified sizes. Select a size only through an authorized policy and measured hardware, cost, and task-quality evidence.
 
 PAMHA's objective is a proprietary language model whose foundational knowledge and learned representations are deliberately developed for mental-health understanding alongside broad language capability. That orientation must be present in the approved foundation data mixture and evaluated before later domain adaptation; it is not established by conversational fine-tuning. The configured 500M default and the 600M/750M comparison candidates are specified in [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md). They use the existing model implementation, not new architecture components. They remain unqualified until the actual tokenizer vocabulary, approved broad-language and mental-health knowledge corpora, and GPU measurements are verified. A 500M parameter count does not guarantee foundation-model quality.
 
@@ -49,8 +49,8 @@ embeddings, LayerNorm, GELU, standard multi-head attention, two-linear-layer
 feed-forward blocks, and tied input/output embeddings. The alternatives below
 are future experiments, not part of those exact counts. Any such change needs
 an explicit architecture version, updated parameter arithmetic, and
-verification that the resulting model still has at least 500M trainable
-parameters.
+verification that the resulting model satisfies the approved
+`ModelSizePolicy`.
 
 | Component | Initial recommendation | Rationale and caveat |
 |---|---|---|
@@ -88,7 +88,7 @@ Before choosing vocabulary size:
 - review normalization choices with speakers and language specialists; NFKC is not automatically harmless for every script;
 - do not imply African-language competence from names or a short probe list.
 
-Do not select vocabulary size only to obtain a round-number parameter count. If tokenizer evidence selects a different actual vocabulary size, recompute the model count and adjust dimensions while preserving at least 500M trainable parameters. If the planned coverage includes multiple African languages, measure each language's representation before promising coverage. Preserve exact tokenizer version, config, corpus identity, and hashes alongside every checkpoint.
+Do not select vocabulary size only to obtain a round-number parameter count. If tokenizer evidence selects a different actual vocabulary size, recompute the model count and adjust dimensions to satisfy the approved model-size policy. If the planned coverage includes multiple African languages, measure each language's representation before promising coverage. Preserve exact tokenizer version, config, corpus identity, and hashes alongside every checkpoint.
 
 ## Random initialization and lineage
 
@@ -105,7 +105,7 @@ Forbid unreviewed external checkpoints and embedding imports by pipeline policy 
 
 ## Decision gate
 
-Approve the model size only after the corpus audit reports the usable deduplicated token count, language/category mix, and rights-cleared coverage. If corpus volume cannot support the chosen token budget, defer or reject the run; do not reduce the model below 500M trainable parameters or treat parameter count alone as evidence of foundation-model quality.
+Approve the model size only after the corpus audit reports the usable deduplicated token count, language/category mix, and rights-cleared coverage. If corpus volume cannot support the chosen token budget, defer or reject the run; parameter count alone is not evidence of foundation-model quality.
 
 ## References
 

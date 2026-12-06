@@ -68,6 +68,29 @@ def test_capability_catalog_reflects_mounted_service_apps():
 	assert services["safety"]["mounted"] is False
 	assert services["screening"]["status"] == "not_implemented"
 	assert "required_services" not in services["conversation"]
+	product_capabilities = {
+		item["capability_id"]: item for item in catalog["product_capabilities"]
+	}
+	assert set(product_capabilities) == {
+		"pamha-memory", "pamha-safety", "pamha-adapt", "pamha-converse",
+	}
+	assert all(
+		item["status"] == "not_implemented"
+		for item in product_capabilities.values()
+	)
+	assert product_capabilities["pamha-converse"]["reference_surfaces"] == [
+		"/v1/knowledge/conversations",
+	]
+	assert "trusted safety assessor" in product_capabilities[
+		"pamha-converse"
+	]["required_integrations"]
+	openapi = json.loads(_call(app, "/openapi.json")["body"])
+	product_schema = openapi["components"]["schemas"]["ProductCapability"]
+	Draft202012Validator.check_schema(product_schema)
+	assert all(
+		Draft202012Validator(product_schema).is_valid(item)
+		for item in product_capabilities.values()
+	)
 
 
 def test_platform_gateway_forwards_routes_with_correlation_and_version_headers():

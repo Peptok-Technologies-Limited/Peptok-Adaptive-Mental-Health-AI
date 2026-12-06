@@ -84,6 +84,48 @@ variable "flow_log_retention_days" {
   }
 }
 
+variable "operations_alert_email" {
+  description = "Approved operational on-call email; the SNS subscription must be confirmed before alerting is relied upon."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", var.operations_alert_email))
+    error_message = "operations_alert_email must be a valid email address for an approved on-call destination."
+  }
+}
+
+variable "operations_alerting_approved" {
+  description = "Explicit approval that the on-call destination and database alarm thresholds are reviewed."
+  type        = bool
+  default     = false
+}
+
+variable "database_alarm_thresholds" {
+  description = "Owner-approved RDS alarm thresholds and evaluation window, selected from the measured deployment baseline."
+  type = object({
+    cpu_percent          = number
+    free_storage_bytes   = number
+    database_connections = number
+    evaluation_periods   = number
+    datapoints_to_alarm  = number
+  })
+
+  validation {
+    condition = (
+      var.database_alarm_thresholds.cpu_percent > 0 &&
+      var.database_alarm_thresholds.cpu_percent <= 100 &&
+      var.database_alarm_thresholds.free_storage_bytes > 0 &&
+      var.database_alarm_thresholds.database_connections > 0 &&
+      var.database_alarm_thresholds.evaluation_periods >= 1 &&
+      floor(var.database_alarm_thresholds.evaluation_periods) == var.database_alarm_thresholds.evaluation_periods &&
+      var.database_alarm_thresholds.datapoints_to_alarm >= 1 &&
+      floor(var.database_alarm_thresholds.datapoints_to_alarm) == var.database_alarm_thresholds.datapoints_to_alarm &&
+      var.database_alarm_thresholds.datapoints_to_alarm <= var.database_alarm_thresholds.evaluation_periods
+    )
+    error_message = "Alarm thresholds must be positive, CPU must not exceed 100%, and alarm datapoints must fit the evaluation window."
+  }
+}
+
 variable "database_engine_version" {
   description = "Explicitly selected supported PostgreSQL major/minor version."
   type        = string
