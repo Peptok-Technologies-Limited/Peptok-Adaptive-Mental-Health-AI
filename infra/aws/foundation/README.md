@@ -20,8 +20,9 @@ PAMHA application. It contains:
   access logs and object-change notifications, all-VPC flow-log metadata, and
   encrypted CloudWatch log groups with explicit retention.
 - A separately encrypted operations-alert SNS topic, an on-call email
-  subscription, and RDS CPU, free-storage, and connection alarms. Alarm
-  thresholds, the recipient, and explicit approval are required inputs; SNS
+  subscription, RDS CPU/free-storage/connection alarms, and inference
+  availability/p95-latency/error-budget-burn alarms. Database and application
+  thresholds, the recipient, and explicit approvals are required inputs; SNS
   email confirmation is a separate operator action.
 - Separate ECS task and execution roles. The task role has no AWS data
   permissions; the execution role can pull from one configured ECR repository,
@@ -71,11 +72,18 @@ test notification through each alarm path after deployment. The email endpoint
 is stored in Terraform state; protect the state backend and do not commit the
 address in a `.tfvars` file.
 
-These database alarms do not define application availability or latency SLOs.
-The application has no deployed CloudWatch metric exporter or service task.
-Those objectives, their rolling windows, burn alerts, and responsible owners
-must be approved and connected as part of the separately reviewed application
-integration.
+The inference image can emit low-cardinality CloudWatch Embedded Metric Format
+events to stdout when `PAMHA_METRICS_EXPORTER=cloudwatch_emf`. The application
+availability, p95-latency, and error-budget-burn alarms consume those metrics
+in the `PAMHA/Inference` namespace. The AWS foundation does not create an
+application task or connect its stdout to the configured CloudWatch log group,
+so no metrics ingestion or alert delivery is established by this module.
+
+Supply `application_slo_thresholds` only after the service owner approves
+availability, latency, error-budget, and evaluation-window targets from a
+measured operating baseline, and set `application_slo_approved=true` only
+after review. The values have no defaults and must not be interpreted as
+clinical, safety, or model-quality thresholds.
 
 ## Inputs and deployment
 
@@ -94,10 +102,15 @@ integration.
    `operations_alert_email`, the `database_alarm_thresholds` object, and
    `operations_alerting_approved=true`. Do not rely on email alarms until the
    recipient confirms the SNS subscription.
-5. Configure remote Terraform state in a separate versioned, encrypted,
+5. Approve the application SLO baseline separately and supply the
+   `application_slo_thresholds` object with
+   `application_slo_approved=true`. Do not rely on these alarms until the
+   application stdout is delivered to CloudWatch, metric emission is confirmed,
+   and controlled alarm-path notifications are tested.
+6. Configure remote Terraform state in a separate versioned, encrypted,
    access-controlled backend with locking. This module deliberately does not
    manage its own state backend.
-6. Use short-lived AWS identity federation, review `terraform plan`, and apply
+7. Use short-lived AWS identity federation, review `terraform plan`, and apply
    only from a protected environment with an authorized approver. Verify the
    account, region, planned monthly cost, KMS policies, RDS subnet/security
    group, retention settings, alarm thresholds, and notification destination

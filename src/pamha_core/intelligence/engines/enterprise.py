@@ -118,6 +118,9 @@ class EnterprisePrivacyBudgetStore(Protocol):
 
 	Implementations must reject duplicate release IDs and atomically reject
 	reservations that would exceed the tenant's configured lifetime budget.
+	The first reservation fixes the tenant's maximum; later policy mismatches
+	must fail rather than implicitly changing the cap. Backend failures must
+	raise, never return an approval-shaped result.
 	"""
 
 	durable: bool
@@ -133,6 +136,10 @@ class EnterprisePrivacyBudgetStore(Protocol):
 
 class EnterprisePrivacyBudgetExhausted(RuntimeError):
 	"""No privacy budget remains for this tenant's aggregate release."""
+
+
+class EnterprisePrivacyBudgetUnavailable(RuntimeError):
+	"""The durable privacy budget ledger could not verify a reservation."""
 
 
 class PrivacyPreservingEnterpriseAggregateProvider:
@@ -330,7 +337,15 @@ class EnterpriseEngine:
 				raise ValueError("Provider returned unrequested metrics")
 		except EnterprisePrivacyBudgetExhausted:
 			return self._withheld(context, "The tenant's privacy release budget is exhausted.")
-		except (EngineUnavailableError, ConnectionError, OSError, TimeoutError, TypeError, ValueError):
+		except (
+			EngineUnavailableError,
+			EnterprisePrivacyBudgetUnavailable,
+			ConnectionError,
+			OSError,
+			TimeoutError,
+			TypeError,
+			ValueError,
+		):
 			return self._unavailable(context, "Tenant-scoped aggregate data could not be verified.")
 		return EngineResponse(
 			engine_id=ENTERPRISE_ENGINE_ID,

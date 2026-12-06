@@ -13,6 +13,11 @@ from ..inference.observability import (
 	MetricsRegistry,
 	trace_span,
 )
+from ..timeouts import (
+	current_request_clock,
+	current_request_deadline,
+	request_deadline_scope,
+)
 from .contracts import EngineRequestContext, EngineResponse
 
 _LOGGER = logging.getLogger("pamha.intelligence.orchestration")
@@ -98,8 +103,12 @@ class IntelligenceRequestOrchestrator:
 		if policy.max_retries and idempotency_key is None:
 			raise ValueError("Safe retries require an Idempotency-Key")
 
-		started = self._clock()
+		outer_deadline = current_request_deadline()
+		clock = current_request_clock() if outer_deadline is not None else self._clock
+		started = clock()
 		deadline = started + policy.timeout_seconds
+		if outer_deadline is not None:
+			deadline = min(deadline, outer_deadline)
 		execution_context = replace(context, deadline_monotonic=deadline)
 		with self._breakers_lock:
 			breaker = self._breakers.setdefault(
@@ -120,13 +129,14 @@ class IntelligenceRequestOrchestrator:
 					try:
 						def invoke() -> EngineResponse:
 							result = handler(execution_context)
-							if self._clock() > deadline:
+							if clock() >= deadline:
 								raise OperationTimeoutError(
 									"Intelligence operation completed after its deadline"
 								)
 							return result
 
-						result = breaker.call(invoke)
+						with request_deadline_scope(deadline, clock=clock):
+							result = breaker.call(invoke)
 						if not isinstance(result, EngineResponse):
 							raise TypeError("Intelligence operation returned an invalid response")
 						self.metrics.increment(
@@ -138,9 +148,14 @@ class IntelligenceRequestOrchestrator:
 						raise
 					except (ConnectionError, TimeoutError) as error:
 						last_error = error
-						if attempt + 1 >= attempt_limit or self._clock() >= deadline:
+						if attempt + 1 >= attempt_limit or clock() >= deadline:
 							raise
-						self._sleep(min(0.05 * (2 ** attempt), 0.5))
+						remaining = deadline - clock()
+						if remaining <= 0:
+							raise OperationTimeoutError(
+								"Intelligence operation deadline exceeded"
+							) from error
+						self._sleep(min(0.05 * (2 ** attempt), 0.5, remaining))
 				if last_error is not None:
 					raise last_error
 				raise RuntimeError("Intelligence operation completed without a result")

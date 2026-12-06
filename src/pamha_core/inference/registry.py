@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+from ..timeouts import connect_sqlite
 from .manifest import DEPLOYMENT_STATES, validate_manifest
 from .storage import ArtifactStore, LocalArtifactStore, sha256_file
 
@@ -42,11 +43,12 @@ class ModelRegistry:
 
 	@contextmanager
 	def _connection(self) -> Iterator[sqlite3.Connection]:
-		connection = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+		connection = connect_sqlite(
+			self.database, timeout_seconds=30, isolation_level=None,
+		)
 		connection.row_factory = sqlite3.Row
 		try:
 			connection.execute("PRAGMA foreign_keys = ON")
-			connection.execute("PRAGMA busy_timeout = 30000")
 			yield connection
 		finally:
 			connection.close()

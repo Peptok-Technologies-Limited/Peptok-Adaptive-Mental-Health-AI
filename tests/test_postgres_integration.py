@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import multiprocessing
 import os
+import time
+import tracemalloc
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from io import BytesIO
 
 import psycopg
 import pytest
@@ -21,8 +26,26 @@ from pamha_core.data.deletion import (
 	RecommendationDeletionTarget,
 	ScoreDeletionTarget,
 )
+from pamha_core.data.enterprise_budget import PostgresEnterprisePrivacyBudgetStore
 from pamha_core.data.migrate_postgres import apply_postgres_migrations
 from pamha_core.data.postgres import PostgresDatabase
+from pamha_core.data.rate_limit import PostgresTenantRateLimiter
+from pamha_core.integration import TenantPrincipal
+from pamha_core.intelligence.api import EngineOperation
+from pamha_core.intelligence.contracts import EngineResponse, EngineResponseStatus
+from pamha_core.intelligence.engines.enterprise import (
+	EnterprisePrivacyBudgetUnavailable,
+)
+from pamha_core.intelligence.runtime import ENGINE_IDS
+from pamha_core.knowledge.postgres_retrieval import PostgresKnowledgeVectorIndex
+from pamha_core.knowledge.repository import KnowledgeRetrievalLimitError
+from pamha_core.platform_runtime import PlatformSettings
+from pamha_core.production import (
+	ProductionProviderBundle,
+	ProductionServiceProvider,
+	ProductionServices,
+	create_production_application,
+)
 from pamha_core.recommendations.postgres import PostgresRecommendationRepository
 from pamha_core.score.contracts import ScoreStatus, WellbeingScoreResult
 from pamha_core.score.postgres import PostgresScoreRepository
@@ -30,6 +53,44 @@ from pamha_core.score.postgres import PostgresScoreRepository
 
 def _dsn_for_role(admin_dsn: str, role: str, password: str) -> str:
 	return make_conninfo(admin_dsn, user=role, password=password, sslmode="disable")
+
+
+def _check_rate_limit_in_process(arguments: tuple[str, str, int, float]) -> bool:
+	dsn, tenant_id, max_requests, window_seconds = arguments
+
+	class CredentialProvider:
+		def dsn_for_tenant(self, _tenant_id: str) -> str:
+			return dsn
+
+	database = PostgresDatabase(
+		CredentialProvider(), environment="testing", max_pool_size=1,
+	)
+	try:
+		return PostgresTenantRateLimiter(
+			database,
+			max_requests=max_requests,
+			window_seconds=window_seconds,
+		).check(tenant_id).allowed
+	finally:
+		database.close()
+
+
+def _reserve_privacy_budget_in_process(arguments: tuple[str, str, str, float, float]) -> bool:
+	dsn, tenant_id, release_id, epsilon, maximum_epsilon = arguments
+
+	class CredentialProvider:
+		def dsn_for_tenant(self, _tenant_id: str) -> str:
+			return dsn
+
+	database = PostgresDatabase(
+		CredentialProvider(), environment="testing", max_pool_size=1,
+	)
+	try:
+		return PostgresEnterprisePrivacyBudgetStore(database).reserve(
+			tenant_id, release_id, epsilon, maximum_epsilon,
+		)
+	finally:
+		database.close()
 
 
 @pytest.fixture(scope="module")
@@ -54,17 +115,35 @@ def postgres_repositories():
 			SELECT checksum_sha256 FROM pamha.schema_migrations
 			WHERE version = '002_token_revocations'
 		""").fetchone()
+		rate_limit_migration = connection.execute("""
+			SELECT checksum_sha256 FROM pamha.schema_migrations
+			WHERE version = '007_tenant_rate_limit'
+		""").fetchone()
+		privacy_budget_migration = connection.execute("""
+			SELECT checksum_sha256 FROM pamha.schema_migrations
+			WHERE version = '008_enterprise_privacy_budget'
+		""").fetchone()
+		vector_index_migration = connection.execute("""
+			SELECT checksum_sha256 FROM pamha.schema_migrations
+			WHERE version = '009_knowledge_vector_index'
+		""").fetchone()
 	assert migration is not None
 	assert len(migration[0]) == 64
 	assert revocation_migration is not None
 	assert len(revocation_migration[0]) == 64
+	assert rate_limit_migration is not None
+	assert len(rate_limit_migration[0]) == 64
+	assert privacy_budget_migration is not None
+	assert len(privacy_budget_migration[0]) == 64
+	assert vector_index_migration is not None
+	assert len(vector_index_migration[0]) == 64
 
 	tenant_dsns: dict[str, str] = {}
 	revocation_reader_dsns: dict[str, str] = {}
 	revocation_writer_dsns: dict[str, str] = {}
 	revocation_maintenance_dsns: dict[str, str] = {}
 	with psycopg.connect(admin_dsn) as connection:
-		for suffix in ("a", "b"):
+		for suffix in ("a", "b", "c"):
 			tenant_id = f"synthetic-tenant-{suffix}-{uuid.uuid4().hex[:8]}"
 			role_sets = (
 				("data", "pamha_runtime", tenant_dsns),
@@ -209,6 +288,466 @@ def test_postgres_repositories_enforce_tenant_rls_and_coordinated_erasure(postgr
 		scores.save(
 			tenant_a, replace(score, score_id=f"score-{uuid.uuid4().hex}", calculated_at=now),
 		)
+
+
+def test_postgres_rate_limiter_shares_atomic_budget_across_processes(postgres_repositories):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant_a, tenant_b = tenants
+	dsns = database.credential_provider.dsns
+	max_requests = 4
+	context = multiprocessing.get_context("spawn")
+	with context.Pool(processes=8) as pool:
+		results = pool.map(
+			_check_rate_limit_in_process,
+			[(dsns[tenant_a], tenant_a, max_requests, 30.0)] * 8,
+		)
+	assert sum(results) == max_requests
+
+	tenant_b_limiter = PostgresTenantRateLimiter(
+		database, max_requests=1, window_seconds=0.1,
+	)
+	assert tenant_b_limiter.check(tenant_b).allowed
+	assert not tenant_b_limiter.check(tenant_b).allowed
+	time.sleep(0.15)
+	assert tenant_b_limiter.check(tenant_b).allowed
+
+
+def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
+	postgres_repositories,
+	monkeypatch,
+):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant_a, tenant_b = tenants
+	admin_dsn = os.environ["PAMHA_TEST_POSTGRES_DSN"]
+	built_contexts = []
+	closed = []
+
+	class CloseFlag:
+		def close(self):
+			closed.append(True)
+
+	class IdempotencyStore:
+		durable = True
+		shared = True
+		encrypted_at_rest = True
+
+		def execute(self, *_args, **_kwargs):
+			return {}
+
+	class Secrets:
+		def get_secret(self, _name):
+			return "synthetic-secret"
+
+	class Engine:
+		def __init__(self, engine_id):
+			self.engine_id = engine_id
+
+		def operations(self):
+			def handle(context, _data):
+				return EngineResponse(
+					self.engine_id,
+					context.request_id,
+					EngineResponseStatus.COMPLETED,
+					{"accepted": True},
+				)
+
+			return (EngineOperation(
+				path=f"/v1/engines/{self.engine_id}/test",
+				engine_id=self.engine_id,
+				required_scope="test:read",
+				purpose="synthetic_test",
+				handler=handle,
+				subject_scoped=False,
+			),)
+
+	def build_services(context):
+		def readiness_check():
+			with context.database.connection_for_tenant(tenant_a) as connection:
+				return connection.execute("SELECT 1").fetchone() is not None
+
+		def build_service(context):
+			built_contexts.append(context)
+			return lambda _environ, _start_response: [b"synthetic"]
+
+		applications = {
+			service_id: ProductionServiceProvider(
+				build_application=build_service,
+				readiness_check=readiness_check,
+				tenant_isolated=True,
+				durable=True,
+				encrypted_at_rest=True,
+				uses_shared_knowledge_vector_index=service_id == "knowledge",
+			)
+			for service_id in (
+				"inference", "insights", "knowledge", "recommendations", "scores",
+			)
+		}
+
+		def authenticate(token):
+			if token != "synthetic-token":
+				raise PermissionError("Invalid synthetic token")
+			return TenantPrincipal(
+				tenant_a,
+				"synthetic-analyst",
+				frozenset({"test:read"}),
+				frozenset({"synthetic-role"}),
+			)
+
+		return ProductionServices(
+			authenticator=authenticate,
+			engines={engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
+			engine_readiness_check=readiness_check,
+			applications=applications,
+			idempotency_store=IdempotencyStore(),
+			metrics_authorizer=lambda _environ: True,
+			closeables=(CloseFlag(),),
+		)
+
+	def read_migration_checksums(environment):
+		assert environment == "testing"
+		with psycopg.connect(admin_dsn) as connection:
+			return dict(connection.execute(
+				"SELECT version, checksum_sha256 FROM pamha.schema_migrations",
+			).fetchall())
+
+	providers = ProductionProviderBundle(
+		database_credentials=database.credential_provider,
+		build_services=build_services,
+		read_migration_checksums=read_migration_checksums,
+		database_encrypted_at_rest=True,
+	)
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "testing")
+	application = create_production_application(
+		settings=PlatformSettings(),
+		secrets=Secrets(),
+		environment="testing",
+		providers=providers,
+	)
+	assert len(built_contexts) == 5
+	assert all(context is built_contexts[0] for context in built_contexts)
+	assert built_contexts[0].database.environment == "testing"
+	assert built_contexts[0].rate_limiter.distributed is True
+
+	def request(path, *, token=None, body=b""):
+		response = {}
+
+		def start_response(status, headers, exc_info=None):
+			response["status"] = status
+
+		environ = {
+			"PATH_INFO": path,
+			"REQUEST_METHOD": "POST" if body else "GET",
+			"CONTENT_TYPE": "application/json",
+			"CONTENT_LENGTH": str(len(body)),
+			"wsgi.input": BytesIO(body),
+		}
+		if token is not None:
+			environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+		response["body"] = b"".join(application(environ, start_response))
+		return response
+
+	assert request("/health/ready")["status"].startswith("200 ")
+	with built_contexts[0].database.connection_for_tenant(tenant_a) as connection:
+		initial_events = connection.execute("""
+			SELECT count(*) AS count
+			FROM pamha.tenant_rate_limit_events
+			WHERE tenant_id = %s
+		""", (tenant_a,)).fetchone()["count"]
+	engine_path = f"/v1/engines/{ENGINE_IDS[0]}/test"
+	assert request(engine_path, token="invalid", body=b"{}")[
+		"status"
+	].startswith("401 ")
+	assert request(engine_path, token="synthetic-token", body=b"{}")[
+		"status"
+	].startswith("200 ")
+	with built_contexts[0].database.connection_for_tenant(tenant_a) as connection:
+		own_events = connection.execute("""
+			SELECT count(*) AS count
+			FROM pamha.tenant_rate_limit_events
+			WHERE tenant_id = %s
+		""", (tenant_a,)).fetchone()["count"]
+	with built_contexts[0].database.connection_for_tenant(tenant_b) as connection:
+		other_tenant_events = connection.execute("""
+			SELECT count(*) AS count
+			FROM pamha.tenant_rate_limit_events
+			WHERE tenant_id = %s
+		""", (tenant_a,)).fetchone()["count"]
+	assert own_events == initial_events + 1
+	assert other_tenant_events == 0
+
+	recommendations = PostgresRecommendationRepository(built_contexts[0].database)
+	subject = f"synthetic-composition-subject-{uuid.uuid4().hex}"
+	recommendations.create(
+		tenant_a,
+		"journal_entry",
+		f"composition-entry-{uuid.uuid4().hex}",
+		subject,
+		{"subject_ref": subject, "entry": "synthetic composition fixture"},
+		actor_ref="synthetic-composition-actor",
+		retain_history=True,
+	)
+	deletion = PostgresDeletionCoordinator(
+		built_contexts[0].database,
+		(RecommendationDeletionTarget(recommendations),),
+		required_targets=frozenset({"recommendations"}),
+	)
+	outcome = deletion.erase_subject(
+		tenant_a, subject, actor_ref="synthetic-composition-actor",
+	)
+	assert outcome.complete
+	assert not recommendations.contains_subject(tenant_a, subject)
+
+	application.close()
+	application.close()
+	assert closed == [True]
+
+
+def test_postgres_enterprise_privacy_budget_is_tenant_scoped_and_atomic(postgres_repositories):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant_a, tenant_b = tenants
+	store = PostgresEnterprisePrivacyBudgetStore(database)
+	assert store.durable is True
+	assert store.reserve(tenant_a, "shared-release", 0.1, 1.0)
+	assert store.reserve(tenant_b, "shared-release", 0.1, 1.0)
+	assert not store.reserve(tenant_a, "shared-release", 0.1, 1.0)
+	with pytest.raises(ValueError, match="persisted tenant policy"):
+		store.reserve(tenant_a, "policy-change", 0.1, 2.0)
+
+	dsns = database.credential_provider.dsns
+	context = multiprocessing.get_context("spawn")
+	with context.Pool(processes=8) as pool:
+		distinct_results = pool.map(
+			_reserve_privacy_budget_in_process,
+			[
+				(dsns[tenant_a], tenant_a, f"concurrent-{index}", 0.25, 1.0)
+				for index in range(8)
+			],
+		)
+		duplicate_results = pool.map(
+			_reserve_privacy_budget_in_process,
+			[
+				(dsns[tenant_b], tenant_b, "concurrent-duplicate", 0.25, 1.0)
+				for _ in range(8)
+			],
+		)
+	assert sum(distinct_results) == 3
+	assert sum(duplicate_results) == 1
+	assert not store.reserve(tenant_a, "over-budget", 0.2, 1.0)
+
+	with database.connection_for_tenant(tenant_a) as connection:
+		tenant_a_ledger = connection.execute("""
+			SELECT count(*) AS releases, sum(epsilon) AS epsilon
+			FROM pamha.enterprise_privacy_budget_releases
+			WHERE tenant_id = %s
+		""", (tenant_a,)).fetchone()
+	with database.connection_for_tenant(tenant_b) as connection:
+		tenant_b_ledger = connection.execute("""
+			SELECT count(*) AS releases, sum(epsilon) AS epsilon
+			FROM pamha.enterprise_privacy_budget_releases
+			WHERE tenant_id = %s
+		""", (tenant_b,)).fetchone()
+		cross_tenant_rows = connection.execute("""
+			SELECT count(*) AS count
+			FROM pamha.enterprise_privacy_budget_releases
+			WHERE tenant_id = %s
+		""", (tenant_a,)).fetchone()
+	assert tenant_a_ledger["releases"] == 4
+	assert tenant_a_ledger["epsilon"] == Decimal("0.85")
+	assert tenant_b_ledger["releases"] == 2
+	assert tenant_b_ledger["epsilon"] == Decimal("0.35")
+	assert cross_tenant_rows["count"] == 0
+	with pytest.raises(errors.InsufficientPrivilege), database.connection_for_tenant(
+		tenant_b,
+	) as connection:
+		connection.execute("""
+			INSERT INTO pamha.enterprise_privacy_budgets (
+				tenant_id, maximum_epsilon
+			) VALUES (%s, 1.0)
+		""", (tenant_a,))
+	with pytest.raises(errors.InsufficientPrivilege), database.connection_for_tenant(
+		tenant_a,
+	) as connection:
+		connection.execute("""
+			UPDATE pamha.enterprise_privacy_budgets
+			SET maximum_epsilon = 2.0
+			WHERE tenant_id = %s
+		""", (tenant_a,))
+
+
+def test_postgres_knowledge_vector_search_is_bounded_and_tenant_scoped(postgres_repositories):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant_a, tenant_b = tenants
+	index = PostgresKnowledgeVectorIndex(
+		database,
+		max_vectors_per_tenant=3,
+		max_query_vector_products=6,
+		max_candidates=3,
+	)
+	index.upsert_embeddings(
+		tenant_a,
+		"synthetic-embedding",
+		"1",
+		{
+			"stable-a": [1.0, 0.0],
+			"stable-b": [1.0, 0.0],
+			"orthogonal": [0.0, 1.0],
+		},
+	)
+	index.upsert_embeddings(
+		tenant_b,
+		"synthetic-embedding",
+		"1",
+		{"stable-a": [0.0, 1.0]},
+	)
+
+	ranked = index.search(
+		tenant_a, [1.0, 0.0], "synthetic-embedding", "1", limit=2,
+	)
+	assert [candidate.chunk_id for candidate in ranked] == ["stable-a", "stable-b"]
+	assert [candidate.similarity for candidate in ranked] == [1.0, 1.0]
+	other_tenant = index.search(
+		tenant_b, [0.0, 1.0], "synthetic-embedding", "1",
+	)
+	assert [candidate.chunk_id for candidate in other_tenant] == ["stable-a"]
+
+	with pytest.raises(KnowledgeRetrievalLimitError, match="vector-work budget"):
+		index.search(
+			tenant_a,
+			[1.0, 0.0, 0.0],
+			"synthetic-embedding",
+			"1",
+		)
+	with pytest.raises(KnowledgeRetrievalLimitError, match="corpus quota"):
+		index.upsert_embeddings(
+			tenant_a,
+			"synthetic-embedding",
+			"1",
+			{"over-quota": [0.0, 1.0]},
+		)
+
+	assert index.delete_chunks(tenant_a, ["orthogonal", "orthogonal"]) == 1
+	assert index.upsert_embeddings(
+		tenant_a,
+		"synthetic-embedding",
+		"1",
+		{"replacement": [0.0, 1.0]},
+	) == 1
+
+
+def test_postgres_knowledge_vector_search_benchmark_at_tenant_quota(
+	postgres_repositories,
+	request,
+):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant = tenants[2]
+	index = PostgresKnowledgeVectorIndex(database)
+	vector_size = 384
+	for batch_start in range(0, index.max_vectors_per_tenant, 500):
+		batch = {}
+		for item in range(
+			batch_start,
+			min(batch_start + 500, index.max_vectors_per_tenant),
+		):
+			vector = [0.0] * vector_size
+			vector[item % vector_size] = 1.0
+			batch[f"benchmark-{item:05d}"] = vector
+		assert index.upsert_embeddings(
+			tenant,
+			"benchmark-embedding",
+			"1",
+			batch,
+		) == len(batch)
+
+	query_vector = [1.0] + [0.0] * (vector_size - 1)
+	elapsed_seconds = []
+	expected_ids = None
+	tracemalloc.start()
+	try:
+		for _ in range(3):
+			started_at = time.perf_counter()
+			result = index.search(
+				tenant,
+				query_vector,
+				"benchmark-embedding",
+				"1",
+				limit=20,
+			)
+			elapsed_seconds.append(time.perf_counter() - started_at)
+			result_ids = [candidate.chunk_id for candidate in result]
+			assert result_ids == sorted(result_ids)
+			if expected_ids is None:
+				expected_ids = result_ids
+			else:
+				assert result_ids == expected_ids
+			assert len(result) == 20
+		_, peak_client_bytes = tracemalloc.get_traced_memory()
+	finally:
+		tracemalloc.stop()
+
+	assert max(elapsed_seconds) < index.timeout_seconds
+	assert peak_client_bytes < 8 * 1024 * 1024
+	request.node.user_properties.extend((
+		("knowledge_vectors", index.max_vectors_per_tenant),
+		("embedding_dimensions", vector_size),
+		("query_vector_products", index.max_vectors_per_tenant * vector_size),
+		("maximum_query_seconds", round(max(elapsed_seconds), 4)),
+		("peak_client_bytes", peak_client_bytes),
+	))
+
+
+def test_postgres_enterprise_privacy_budget_rolls_back_partial_reservation(
+	postgres_repositories,
+):
+	database, _, _, tenants, *_ = postgres_repositories
+	tenant_a = tenants[0]
+	admin_dsn = os.environ["PAMHA_TEST_POSTGRES_DSN"]
+	function_name = f"reject_privacy_release_{uuid.uuid4().hex}"
+	trigger_name = f"reject_privacy_release_{uuid.uuid4().hex}"
+	with psycopg.connect(admin_dsn) as connection:
+		connection.execute(sql.SQL("""
+			CREATE FUNCTION public.{}() RETURNS trigger
+			LANGUAGE plpgsql AS $body$
+			BEGIN
+				RAISE EXCEPTION 'synthetic release insert failure';
+			END
+			$body$
+		""").format(sql.Identifier(function_name)))
+		connection.execute(sql.SQL("""
+			CREATE TRIGGER {}
+			BEFORE INSERT ON pamha.enterprise_privacy_budget_releases
+			FOR EACH ROW EXECUTE FUNCTION public.{}()
+		""").format(sql.Identifier(trigger_name), sql.Identifier(function_name)))
+
+	try:
+		with pytest.raises(EnterprisePrivacyBudgetUnavailable):
+			PostgresEnterprisePrivacyBudgetStore(database).reserve(
+				tenant_a, "rollback-release", 0.25, 1.0,
+			)
+		with database.connection_for_tenant(tenant_a) as connection:
+			budget_rows = connection.execute("""
+				SELECT count(*) AS count
+				FROM pamha.enterprise_privacy_budgets
+				WHERE tenant_id = %s
+			""", (tenant_a,)).fetchone()["count"]
+			release_rows = connection.execute("""
+				SELECT count(*) AS count
+				FROM pamha.enterprise_privacy_budget_releases
+				WHERE tenant_id = %s
+			""", (tenant_a,)).fetchone()["count"]
+		assert budget_rows == 0
+		assert release_rows == 0
+	finally:
+		with psycopg.connect(admin_dsn) as connection:
+			connection.execute(sql.SQL("DROP TRIGGER {} ON pamha.enterprise_privacy_budget_releases").format(
+				sql.Identifier(trigger_name),
+			))
+			connection.execute(sql.SQL("DROP FUNCTION public.{}()").format(
+				sql.Identifier(function_name),
+			))
+
+	assert PostgresEnterprisePrivacyBudgetStore(database).reserve(
+		tenant_a, "rollback-release", 0.25, 1.0,
+	)
 
 
 def test_postgres_deletion_retries_partial_failure_and_replays_restore_tombstones(

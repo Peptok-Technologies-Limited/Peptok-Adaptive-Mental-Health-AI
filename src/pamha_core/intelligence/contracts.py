@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -11,6 +10,7 @@ from typing import Any, Protocol
 
 from ..consent import verify_purpose_consent
 from ..integration import TenantPrincipal
+from ..timeouts import current_request_time
 
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -34,6 +34,7 @@ class EngineConsentVerifier(Protocol):
 class EngineResponseStatus(str, Enum):
 	COMPLETED = "completed"
 	INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+	ESCALATION_REQUIRED = "escalation_required"
 	WITHHELD = "withheld"
 	UNAVAILABLE = "unavailable"
 
@@ -91,7 +92,7 @@ class EngineRequestContext:
 		"""Return the remaining cooperative deadline, or None when not orchestrated."""
 		if self.deadline_monotonic is None:
 			return None
-		current = time.monotonic() if now is None else now
+		current = current_request_time() if now is None else now
 		return max(0.0, self.deadline_monotonic - current)
 
 

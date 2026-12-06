@@ -4,13 +4,15 @@ import json
 import logging
 import math
 import re
+import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Protocol, TextIO
 
 from .security import Principal
 
@@ -29,6 +31,8 @@ _SENSITIVE_LABELS = frozenset({
 	"token", "response", "text",
 })
 _HISTOGRAM_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+_EMF_NAMESPACE = "PAMHA/Inference"
+_EMF_SERVICE = "inference"
 
 
 def _validate_metric(name: str, labels: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -193,6 +197,56 @@ class MetricsRegistry:
 		return "\n".join(lines) + ("\n" if lines else "")
 
 
+class InferenceMetricsExporter(Protocol):
+	def export_request(self, *, duration_seconds: float, succeeded: bool) -> None: ...
+
+
+class CloudWatchEMFExporter:
+	"""Write low-cardinality inference metrics in CloudWatch EMF log format."""
+
+	def __init__(self, *, stream: TextIO | None = None, clock: Callable[[], float] = time.time):
+		if not callable(clock):
+			raise TypeError("clock must be callable")
+		self._stream = sys.stdout if stream is None else stream
+		self._clock = clock
+		self._lock = threading.Lock()
+
+	def export_request(self, *, duration_seconds: float, succeeded: bool) -> None:
+		if (
+			isinstance(duration_seconds, bool)
+			or not isinstance(duration_seconds, (int, float))
+			or not math.isfinite(duration_seconds)
+			or duration_seconds < 0
+		):
+			raise ValueError("duration_seconds must be finite and non-negative")
+		if type(succeeded) is not bool:
+			raise TypeError("succeeded must be a boolean")
+		timestamp_ms = int(self._clock() * 1000)
+		if timestamp_ms < 0:
+			raise ValueError("clock must return a non-negative Unix timestamp")
+		event = {
+			"_aws": {
+				"Timestamp": timestamp_ms,
+				"CloudWatchMetrics": [{
+					"Namespace": _EMF_NAMESPACE,
+					"Dimensions": [["Service"]],
+					"Metrics": [
+						{"Name": "InferenceRequestsTotal", "Unit": "Count"},
+						{"Name": "InferenceRequestsGood", "Unit": "Count"},
+						{"Name": "InferenceRequestLatencySeconds", "Unit": "Seconds"},
+					],
+				}],
+			},
+			"Service": _EMF_SERVICE,
+			"InferenceRequestsTotal": 1,
+			"InferenceRequestsGood": int(succeeded),
+			"InferenceRequestLatencySeconds": float(duration_seconds),
+		}
+		with self._lock:
+			self._stream.write(json.dumps(event, allow_nan=False, separators=(",", ":")) + "\n")
+			self._stream.flush()
+
+
 def _format_labels(labels: Mapping[str, str]) -> str:
 	if not labels:
 		return ""
@@ -303,9 +357,15 @@ class InferenceMonitor:
 	"""Observes calls after the caller has authenticated and authorized the request."""
 
 	def __init__(self, metrics: MetricsRegistry | None = None,
-				 logger: logging.Logger | None = None):
+				 logger: logging.Logger | None = None,
+				 metrics_exporter: InferenceMetricsExporter | None = None):
+		if metrics_exporter is not None and not callable(
+			getattr(metrics_exporter, "export_request", None)
+		):
+			raise TypeError("metrics_exporter must implement export_request")
 		self.metrics = metrics or MetricsRegistry()
 		self.logger = logger or logging.getLogger("pamha_core.inference")
+		self.metrics_exporter = metrics_exporter
 
 	def run(self, operation: Callable[[], Any], *, component: str = "generation",
 			request_id: str | None = None, tenant_id: str | None = None,
@@ -338,6 +398,7 @@ class InferenceMonitor:
 					**labels, "outcome": "failure", "error_type": error_type,
 				})
 				self.metrics.observe("pamha_inference_duration_seconds", duration, labels=labels)
+				self._export_request_metrics(duration, succeeded=False)
 				self.logger.error("inference_failed", extra={
 					"component": component, "event": "inference_failed",
 					"request_id": trace.request_id, "tenant_id": tenant_id,
@@ -352,6 +413,7 @@ class InferenceMonitor:
 				**labels, "outcome": "success",
 			})
 			self.metrics.observe("pamha_inference_duration_seconds", duration, labels=labels)
+			self._export_request_metrics(duration, succeeded=True)
 			self.metrics.adjust_gauge("pamha_inference_active_requests", -1.0, labels=labels)
 			prompt_tokens = getattr(result, "prompt_tokens", None)
 			generated_tokens = getattr(result, "generated_tokens", None)
@@ -368,6 +430,21 @@ class InferenceMonitor:
 				"parent_span_id": trace.parent_span_id,
 			})
 			return result
+
+	def _export_request_metrics(self, duration_seconds: float, *, succeeded: bool) -> None:
+		if self.metrics_exporter is None:
+			return
+		try:
+			self.metrics_exporter.export_request(
+				duration_seconds=duration_seconds,
+				succeeded=succeeded,
+			)
+		except Exception as exc:  # noqa: BLE001 - metrics failures are logged without masking inference outcomes.
+			self.logger.error("inference_metrics_export_failed", extra={
+				"component": "metrics",
+				"event": "metrics_export_failed",
+				"error_type": type(exc).__name__,
+			})
 
 
 _MODEL_STATES = frozenset({
@@ -609,8 +686,21 @@ class AlertEvaluator:
 
 
 __all__ = [
-	"AlertEvaluator", "AlertRule", "CircuitBreaker", "CircuitOpenError",
-	"HealthChecker", "HealthReport", "InferenceMonitor", "MetricsRegistry",
-	"ServiceLevelObjective", "SLOEvaluation", "StructuredJSONFormatter",
-	"TraceContext", "configure_structured_logging", "current_trace", "trace_span",
+	"AlertEvaluator",
+	"AlertRule",
+	"CircuitBreaker",
+	"CircuitOpenError",
+	"CloudWatchEMFExporter",
+	"HealthChecker",
+	"HealthReport",
+	"InferenceMetricsExporter",
+	"InferenceMonitor",
+	"MetricsRegistry",
+	"SLOEvaluation",
+	"ServiceLevelObjective",
+	"StructuredJSONFormatter",
+	"TraceContext",
+	"configure_structured_logging",
+	"current_trace",
+	"trace_span",
 ]

@@ -2,7 +2,7 @@
 
 ## Reference algorithm
 
-`unweighted_match_proportion_v1` checks configured factors from the JSON ranking configuration: `need`, `interest`, `goal`, `language`, `geography`, and `format`. A factor is considered only when both the context and candidate provide comparable data. Relevance is the number of matching available factors divided by the number of available factors.
+`unweighted_match_proportion_v1` checks configured factors from the JSON ranking configuration: `need`, `interest`, `goal`, `language`, `geography`, and `format`. A factor is considered only when both the context and candidate provide comparable data. The API returns `ranking.factor_match_score`: the number of matching available factors divided by the number of available factors. It also returns the method and configuration version, and marks the value as uncalibrated. The central record's optional `relevance_score` is not used to store this ranking result.
 
 Candidates without a match are omitted unless the user explicitly selected the candidate's pillar; focused candidates may then receive a zero score. Ties are ordered deterministically by match count, pillar ID, and opaque resource reference. Selection round-robins across pillars and enforces the tenant's total and per-pillar limits.
 

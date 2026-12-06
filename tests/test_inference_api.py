@@ -79,7 +79,7 @@ def _call(app, *, path="/v1/generations", method="POST", payload=None, key="vali
     return captured, response
 
 
-def _app(*, quota=None, engine=None, authenticate=None):
+def _app(*, quota=None, engine=None, authenticate=None, rate_limiter=None):
     tenant_manager = TenantManager()
     tenant_manager.register_tenant(
         "tenant-a",
@@ -105,6 +105,7 @@ def _app(*, quota=None, engine=None, authenticate=None):
         guard,
         health=health,
         metrics=metrics,
+        rate_limiter=rate_limiter,
     )
     return app, metrics
 
@@ -125,6 +126,23 @@ def test_wsgi_generation_authenticates_authorizes_and_returns_no_prompt_metrics(
     assert result["output_tokens"] == 1
     assert result["request_id"] == status["headers"]["X-Request-ID"]
     assert "private text" not in metrics.render_prometheus()
+
+
+def test_wsgi_generation_fails_closed_when_shared_limiter_is_unavailable():
+    class FailingLimiter:
+        def check(self, _tenant_id):
+            raise OSError("database unavailable")
+
+    app, _ = _app(rate_limiter=FailingLimiter())
+    response, body = _call(app, payload={
+        "model_id": "pamha-core",
+        "model_version": "1.0.0",
+        "prompt": "private text",
+        "options": {"max_new_tokens": 1, "greedy": True},
+    })
+
+    assert response["status"].startswith("503 ")
+    assert json.loads(body)["error"] == "rate_limiter_unavailable"
 
 
 def test_wsgi_authentication_dependency_failure_is_not_reported_as_unauthorized():

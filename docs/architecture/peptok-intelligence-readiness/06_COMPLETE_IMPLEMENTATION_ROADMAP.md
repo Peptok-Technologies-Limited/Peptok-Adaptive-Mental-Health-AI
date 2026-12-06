@@ -387,11 +387,12 @@ or provider. These are source-readiness statuses, not deployment sign-off.
 
 Source-level changes in the current worktree include:
 
-- The stateless conversation endpoint now requires live host verification of
-  `pamha.conversation.process` consent before extracting conversation text for
-  RAG, and passes the verified tenant/subject/consent context to the generation
-  adapter. Missing or unavailable consent verification returns an explicit
-  service-unavailable response; denied consent returns forbidden.
+- Knowledge answer, conversation, and engine entry points now share live host
+  verification of `pamha.knowledge.answer` consent before RAG processing.
+  Escalation responses expose dispatch and human-acknowledgement state
+  separately, with scoped status, retry, and acknowledgement operations
+  delegated to a host-owned workflow. That durable workflow is not shipped in
+  this repository and remains a deployment dependency.
 - `PrivacyPreservingEnterpriseAggregateProvider` performs deterministic
   aggregation over an injected host-owned source. It enforces approved metric
   ranges, tenant consistency, unique subjects, complete same-cohort coverage,

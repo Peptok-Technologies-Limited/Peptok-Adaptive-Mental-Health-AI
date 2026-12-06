@@ -37,9 +37,11 @@ from pamha_core.intelligence.model_providers import (
 	PAMHAReasoningProvider,
 	create_model_backed_providers,
 )
+from pamha_core.knowledge.orchestration import HandoffReceipt
 from pamha_core.knowledge.rag import (
 	AnswerValidation,
 	KnowledgeRAG,
+	RAGResponse,
 	SafetyAssessment,
 )
 from pamha_core.knowledge.repository import KnowledgeChunk
@@ -432,3 +434,82 @@ def test_knowledge_safety_gate_blocks_model_before_generation():
 	assert response.status is EngineResponseStatus.WITHHELD
 	assert response.result == {}
 	assert service.calls == []
+
+
+def test_knowledge_engine_preserves_dispatch_and_acknowledgement_separately():
+	class Repository:
+		def record_retrieval(self, *args):
+			raise AssertionError("Escalated answers are not completed retrievals")
+
+	class EscalatingRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse(
+				"escalation_required", "", (), (), True, "safety-decision:opaque-1",
+			)
+
+	class Router:
+		def route(self, principal, *, request_id, decision_ref):
+			assert principal.tenant_id == "tenant-1"
+			assert request_id == "request-1"
+			assert decision_ref == "safety-decision:opaque-1"
+			return HandoffReceipt(
+				"handoff:opaque-1", "dispatched", "pending", 1,
+			)
+
+		def retry(self, principal, *, request_id, handoff_ref):
+			raise AssertionError("Unexpected retry")
+
+		def get_status(self, principal, *, handoff_ref):
+			raise AssertionError("Unexpected status lookup")
+
+		def acknowledge(
+			self, principal, *, request_id, handoff_ref, acknowledgement_ref,
+		):
+			raise AssertionError("Unexpected acknowledgement")
+
+	engine = MentalHealthKnowledgeEngine(
+		Repository(), EscalatingRAG(), _Consent(), Router(),
+	)
+	response = engine.answer(
+		_context("mental_health_knowledge", "pamha.knowledge.answer"),
+		{"query": "I need immediate help."},
+	)
+
+	assert response.status is EngineResponseStatus.ESCALATION_REQUIRED
+	assert response.result["answer"] == ""
+	assert response.result["escalation_required"] is True
+	assert response.result["dispatch_status"] == "dispatched"
+	assert response.result["acknowledgement_status"] == "pending"
+	assert response.result["handoff_ref"] == "handoff:opaque-1"
+	assert response.result["retry_count"] == 1
+
+	unavailable = MentalHealthKnowledgeEngine(
+		Repository(), EscalatingRAG(), _Consent(),
+	).answer(
+		_context("mental_health_knowledge", "pamha.knowledge.answer"),
+		{"query": "I need immediate help."},
+	)
+	assert unavailable.result["dispatch_status"] == "unavailable"
+	assert unavailable.result["acknowledgement_status"] == "unavailable"
+	assert unavailable.result["handoff_ref"] is None
+
+
+def test_knowledge_engine_checks_answer_consent_before_rag():
+	class Repository:
+		pass
+
+	class RAG:
+		def answer(self, tenant_id, query, **kwargs):
+			raise AssertionError("Denied consent must prevent answer processing")
+
+	class DeniedConsent:
+		def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+			assert purpose == "pamha.knowledge.answer"
+			return False
+
+	engine = MentalHealthKnowledgeEngine(Repository(), RAG(), DeniedConsent())
+	with pytest.raises(PermissionError, match="consent"):
+		engine.answer(
+			_context("mental_health_knowledge", "pamha.knowledge.answer"),
+			{"query": "private text"},
+		)

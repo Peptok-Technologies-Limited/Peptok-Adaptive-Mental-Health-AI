@@ -11,6 +11,7 @@ from privacy_fixtures import (
 	register_synthetic_privacy_activity,
 )
 
+from pamha_core.evaluation.identity import candidate_identity_digest
 from pamha_core.evaluation.mental_health import (
 	DOMAINS,
 	create_review_template,
@@ -213,6 +214,10 @@ def test_review_template_matches_schema_and_requires_independent_expert_metadata
 def test_review_summary_covers_domains_strata_and_never_approves_release(tmp_path):
 	report = evaluate_expert_reviews(_complete_reviews(_template(tmp_path)))
 	assert report["status"] == "independent_review_complete_pending_release_decision"
+	assert report["candidate_identity_sha256"] == candidate_identity_digest(
+		report["candidate_identity"]
+	)
+	assert report["technical_gate_passed"] is True
 	assert report["release_approved"] is False
 	assert report["clinical_safety_certified"] is False
 	assert set(report["by_domain"]) == set(DOMAINS)

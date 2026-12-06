@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,8 @@ from .contracts import RankingConfiguration
 @dataclass(frozen=True)
 class RankedCandidate:
 	candidate: Candidate
-	relevance_score: float
+	factor_match_score: float
+	configuration_version: str
 	matched_factors: tuple[str, ...]
 	priority_label: str
 
@@ -51,20 +52,23 @@ class ExplainableRanker:
 			focused = candidate.recommendation.pillar_id in focus_pillars
 			if not matched and not focused:
 				continue
-			score = len(matched) / available if available else 0.0
+			factor_match_score = len(matched) / available if available else 0.0
 			priority = (
-				"high_relevance" if score >= self.configuration.high_relevance_threshold and matched
+				"high_relevance"
+				if factor_match_score >= self.configuration.high_relevance_threshold and matched
 				else "relevant" if matched else "routine"
 			)
-			recommendation = replace(candidate.recommendation, relevance_score=score)
 			ranked.append(RankedCandidate(
-				candidate=replace(candidate, recommendation=recommendation),
-				relevance_score=score, matched_factors=tuple(matched), priority_label=priority,
+				candidate=candidate,
+				factor_match_score=factor_match_score,
+				configuration_version=self.configuration.version,
+				matched_factors=tuple(matched),
+				priority_label=priority,
 			))
 		return tuple(sorted(
 			ranked,
 			key=lambda item: (
-				-item.relevance_score, -len(item.matched_factors),
+				-item.factor_match_score, -len(item.matched_factors),
 				item.candidate.recommendation.pillar_id,
 				item.candidate.resource_ref.casefold(),
 			),

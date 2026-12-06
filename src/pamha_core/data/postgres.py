@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,6 +12,8 @@ from psycopg import Connection
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+
+from ..timeouts import current_request_deadline, remaining_timeout
 
 
 class TenantDatabaseCredentialProvider(Protocol):
@@ -100,16 +103,34 @@ class PostgresDatabase:
 		*,
 		environment: str | None = None,
 		max_pool_size: int = 10,
+		connect_timeout_seconds: float = 5.0,
+		pool_timeout_seconds: float = 10.0,
+		statement_timeout_seconds: float = 30.0,
 	):
 		if not callable(getattr(credential_provider, "dsn_for_tenant", None)):
 			raise TypeError("credential_provider must implement dsn_for_tenant")
 		if not isinstance(max_pool_size, int) or isinstance(max_pool_size, bool) or max_pool_size < 1:
 			raise ValueError("max_pool_size must be a positive integer")
+		for name, value in (
+			("connect_timeout_seconds", connect_timeout_seconds),
+			("pool_timeout_seconds", pool_timeout_seconds),
+			("statement_timeout_seconds", statement_timeout_seconds),
+		):
+			if (
+				isinstance(value, bool)
+				or not isinstance(value, (int, float))
+				or not math.isfinite(value)
+				or value <= 0
+			):
+				raise ValueError(f"{name} must be positive and finite")
 		self.credential_provider = credential_provider
 		self.environment = environment or os.environ.get("PAMHA_ENVIRONMENT", "").strip()
 		if self.environment not in {"development", "testing", "staging", "production"}:
 			raise RuntimeError("PAMHA_ENVIRONMENT must explicitly identify the database environment")
 		self.max_pool_size = max_pool_size
+		self.connect_timeout_seconds = float(connect_timeout_seconds)
+		self.pool_timeout_seconds = float(pool_timeout_seconds)
+		self.statement_timeout_seconds = float(statement_timeout_seconds)
 		self._pools: dict[str, ConnectionPool[Connection]] = {}
 		self._pool_lock = RLock()
 
@@ -118,7 +139,18 @@ class PostgresDatabase:
 		if not isinstance(tenant_id, str) or not tenant_id.strip():
 			raise ValueError("tenant_id must be a non-empty string")
 		pool = self._pool_for_tenant(tenant_id)
-		with pool.connection() as connection:
+		checkout_timeout = remaining_timeout(self.pool_timeout_seconds)
+		with pool.connection(timeout=checkout_timeout) as connection:
+			deadline = current_request_deadline()
+			if deadline is not None:
+				statement_timeout = remaining_timeout(
+					self.statement_timeout_seconds,
+				)
+				timeout_ms = max(1, int(statement_timeout * 1000))
+				connection.execute(
+					"SELECT set_config('statement_timeout', %s, true)",
+					(f"{timeout_ms}ms",),
+				)
 			row = connection.execute("SELECT pamha.current_tenant_id()").fetchone()
 			if row is None or row["current_tenant_id"] != tenant_id:
 				raise PermissionError("Database login role is not bound to the requested tenant")
@@ -143,14 +175,18 @@ class PostgresDatabase:
 			pool = self._pools.get(tenant_id)
 			if pool is not None:
 				return pool
+			connect_timeout = remaining_timeout(self.connect_timeout_seconds)
 			dsn = self.credential_provider.dsn_for_tenant(tenant_id)
 			self.validate_dsn(dsn, environment=self.environment)
 			pool = ConnectionPool(
 				conninfo=dsn,
 				min_size=1,
 				max_size=self.max_pool_size,
-				timeout=10,
-				kwargs={"row_factory": dict_row, "connect_timeout": 10},
+				timeout=self.pool_timeout_seconds,
+				kwargs={
+					"row_factory": dict_row,
+					"connect_timeout": connect_timeout,
+				},
 				open=False,
 			)
 			pool.open(wait=False)

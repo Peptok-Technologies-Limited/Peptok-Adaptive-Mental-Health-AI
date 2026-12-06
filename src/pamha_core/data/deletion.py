@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Protocol
 
+from ..knowledge.repository import KnowledgeErasureIncompleteError
 from .postgres import PostgresDatabase
 
 if TYPE_CHECKING:
@@ -100,9 +101,12 @@ class KnowledgeDeletionTarget:
 		self.repository = repository
 
 	def delete_subject(self, tenant_id: str, subject_ref: str, actor_ref: str) -> int:
-		return self.repository.delete_subject(
-			tenant_id, subject_ref, actor=actor_ref,
-		)
+		try:
+			return self.repository.delete_subject(
+				tenant_id, subject_ref, actor=actor_ref,
+			)
+		except KnowledgeErasureIncompleteError as error:
+			return error.deleted_records
 
 	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool | None:
 		return self.repository.contains_subject(tenant_id, subject_ref)

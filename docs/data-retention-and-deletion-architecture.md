@@ -101,6 +101,13 @@ erasure without a schema/ingestion change. A manifest stored only in the same
 stale backup cannot prove that it contains tombstones created after that
 backup.
 
+The enterprise differential-privacy budget is also durable release evidence.
+Its tenant policy and per-release epsilon ledger are included in PostgreSQL
+backups and have no automatic expiry. Restored services must reconcile releases
+published after the selected backup against an independently retained release
+record or a WAL recovery point before allowing new aggregates; otherwise a
+restore could forget already-spent privacy budget.
+
 ## Retention configuration
 
 [`data-retention-policy.example.json`](../configs/data-retention-policy.example.json)

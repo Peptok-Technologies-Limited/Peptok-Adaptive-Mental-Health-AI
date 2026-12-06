@@ -34,7 +34,8 @@ dataset.
 Record one decision for a source, an exact set of registered documents, one
 purpose, and one authority. Supported purposes are `internal_research`,
 `tokenizer_fitting`, `foundation_model_pretraining`,
-`supervised_finetuning`, `model_evaluation`, and `commercial_deployment`;
+`domain_adaptive_pretraining`, `supervised_finetuning`,
+`preference_alignment`, `model_evaluation`, and `commercial_deployment`;
 approval of one does not authorize another. `model_evaluation` is reserved for
 `evaluation_only` datasets and uses the distinct `APPROVED_FOR_EVALUATION`
 decision. It does not permit training, tokenizer fitting, or deployment.
@@ -58,9 +59,10 @@ purposes:
 
 | Dataset class | Permitted purpose for consideration |
 |---|---|
-| `general_language_pretraining` | `tokenizer_fitting`, `foundation_model_pretraining` |
-| `psychology_academic_research`, `mental_health_education`, `clinical_guidance_reference` | `tokenizer_fitting`, `foundation_model_pretraining`, with approved health-content review |
-| `governed_conversational_data`, `synthetic_training_examples`, `human_reviewed_instruction` | `supervised_finetuning` only |
+| `general_language_pretraining` | `tokenizer_fitting`, `foundation_model_pretraining`, `domain_adaptive_pretraining` |
+| `psychology_academic_research`, `mental_health_education`, `clinical_guidance_reference` | `tokenizer_fitting`, `foundation_model_pretraining`, `domain_adaptive_pretraining`, with approved health-content review |
+| `governed_conversational_data`, `synthetic_training_examples` | `supervised_finetuning` only |
+| `human_reviewed_instruction` | `supervised_finetuning`, `preference_alignment` |
 | `synthetic_tokenizer_corpus` | `tokenizer_fitting` only, with the provenance and quality gates in the [synthetic tokenizer corpus policy](synthetic-tokenizer-corpus.md) |
 | `evaluation_only` | `model_evaluation` only; no training purpose |
 | `unclassified` | No model-training or evaluation purpose |
@@ -70,8 +72,9 @@ current decisions from all three authorities. For an evaluation set, the
 three decisions must explicitly authorize `model_evaluation`, and the
 approval snapshot must still be current when evaluation review is submitted.
 In particular, tokenizer
-approval does not authorize foundation pretraining or fine-tuning. Internal
-research remains human-only and does not authorize model or tokenizer
+approval does not authorize foundation pretraining, DAPT, SFT, or preference
+alignment. Preference datasets must contain human-reviewed preference labels.
+Internal research remains human-only and does not authorize model or tokenizer
 training.
 
 A source-quality assessment is also required before model-training approval.

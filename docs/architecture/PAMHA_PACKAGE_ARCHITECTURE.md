@@ -22,15 +22,15 @@ src/pamha_core/
 │   └── preparation/        # Dataset preparation and verification
 ├── training/
 │   ├── pretraining/        # Current general-language trainer
-│   ├── domain_adaptation/  # DAPT extension point; not implemented
-│   ├── fine_tuning/        # SFT extension point; not implemented
+│   ├── domain_adaptation/  # Purpose-approved DAPT mechanics
+│   ├── fine_tuning/        # Prompt-masked SFT mechanics
 │   └── checkpoint/         # Checkpoint and recovery implementation
 ├── evaluation/
 │   ├── language/           # Current language-model evaluation
 │   ├── mental_health/      # Evaluation extension point
 │   ├── safety/             # Evaluation extension point
 │   └── benchmarking/       # Evaluation benchmark extension point
-├── alignment/              # Post-training alignment extension point
+├── alignment/              # DPO-style preference training mechanics
 ├── inference/
 └── safety/                 # Model safety extension point
 
@@ -43,10 +43,9 @@ tests/
 ```
 
 The package boundaries are not claims that all six layers are complete.
-Domain-adaptive training, fine-tuning, alignment, dedicated mental-health and
-safety evaluation suites, and model safety behavior remain unimplemented.
-The directories provide clear ownership for future work without suggesting
-that these capabilities already exist.
+DAPT, SFT, and preference-alignment training mechanics are implemented, but no
+approved stage datasets, trained PAMHA weights, dedicated mental-health and
+safety evaluation suites, or validated model safety behavior are established.
 
 ## Layer ownership and current evidence
 
@@ -54,8 +53,8 @@ that these capabilities already exist.
 | --- | --- | --- |
 | Foundation architecture, configuration, attention, embeddings, initialization | `pamha_core.model`, `pamha_core.configs` | Decoder-only baseline implemented; no trained PAMHA weights are established. |
 | Tokenizer and general-language objective | `pamha_core.tokenizer`, `pamha_core.training.pretraining` | Tokenizer tooling and generic causal training exist. |
-| Mental-health specialization | `pamha_core.training.domain_adaptation`, `pamha_core.data` | DAPT package is an extension point; no distinct DAPT lifecycle or approved corpus exists. |
-| Post-training and alignment | `pamha_core.training.fine_tuning`, `pamha_core.alignment` | Extension points only; no SFT or preference optimization pipeline exists. |
+| Mental-health specialization | `pamha_core.training.domain_adaptation`, `pamha_core.data` | DAPT objective, approved-data gate, checkpoint resume, and provenance exist; no approved DAPT corpus or trained checkpoint is established. |
+| Post-training and alignment | `pamha_core.training.fine_tuning`, `pamha_core.alignment` | Prompt-masked SFT and DPO-style preference mechanics exist; signed stage examples, purpose approvals, and an aligned checkpoint remain outstanding. |
 | Safety and evaluation | `pamha_core.safety`, `pamha_core.evaluation` | Language evaluation exists; dedicated mental-health and safety suites are not established. |
 | Data and knowledge infrastructure | `pamha_core.data`, `pamha_core.knowledge` | Registry, governance, preparation, and experimental retrieval components exist. |
 | Research, compute, inference, and integration | `pamha_core.training`, `pamha_core.inference`, platform packages | Single-machine training and checkpoint recovery exist; distributed training is deferred. |

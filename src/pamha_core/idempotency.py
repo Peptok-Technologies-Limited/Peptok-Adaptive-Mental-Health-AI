@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .storage_security import require_local_sqlite
+from .timeouts import connect_sqlite
 
 _KEY = re.compile(r"^[A-Za-z0-9._:-]{8,200}$")
 
@@ -181,15 +182,11 @@ class SQLiteIdempotencyStore:
 		return dict(response)
 
 	def _connect(self) -> sqlite3.Connection:
-		connection = sqlite3.connect(
+		return connect_sqlite(
 			self.database_path,
-			timeout=self.busy_timeout_seconds,
+			timeout_seconds=self.busy_timeout_seconds,
 			isolation_level=None,
 		)
-		connection.execute(
-			f"PRAGMA busy_timeout = {max(1, int(self.busy_timeout_seconds * 1000))}"
-		)
-		return connection
 
 
 __all__ = [

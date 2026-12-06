@@ -22,6 +22,6 @@ The integrating platform remains responsible for authentication, tenant identity
 
 Eligibility and safety are gates, not ranking weights. Missing information must never be treated as satisfied eligibility. Adapter failures must not become fabricated resources, successful handoffs, or safety clearance. Provider errors are explicit in response status or unavailable-source/pillar metadata.
 
-The initial ranker is a deterministic heuristic, not a calibrated model. `relevance_score`, `priority_label`, confidence, engagement, and clinical effectiveness are separate concepts; confidence is reported as uncalibrated. A high relevance label does not mean clinical urgency.
+The initial ranker is a deterministic heuristic, not a calibrated model. Its API result exposes `ranking.factor_match_score` with method and configuration version; the score is an uncalibrated, unweighted factor-match ratio, not a probability. The central record's optional `relevance_score` is not populated by ranking. `priority_label`, confidence, engagement, and clinical effectiveness remain separate concepts; confidence is reported as uncalibrated. A high relevance label does not mean clinical urgency.
 
 The current SQLite repository is a local reference backend and does not encrypt data at rest. External PAMHA modules and provider services are adapter interfaces, not implied live connections. Production deployment requires durable encrypted storage, operational deletion/retention, provider availability controls, security review, monitoring, and recovery procedures.

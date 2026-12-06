@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
+
+from ..evaluation.identity import candidate_identity_digest
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,9 @@ def build_qualification_report(
 	benchmark_report: Mapping[str, Any],
 	evaluation_runs: Mapping[str, Mapping[str, Any]],
 	policy: ModelAcceptancePolicy | None,
+	*,
+	candidate_identity: Mapping[str, Any] | None = None,
+	candidate_run_id: str | None = None,
 ) -> dict[str, Any]:
 	"""Apply one approved policy and dataset identity consistently across profiles."""
 	profiles = benchmark_report.get("profiles")
@@ -127,10 +133,42 @@ def build_qualification_report(
 		raise ValueError("Benchmark report must contain one or more profiles")
 	if not isinstance(evaluation_runs, Mapping):
 		raise ValueError("evaluation_runs must be a mapping")
+	if any(not isinstance(run, Mapping) for run in evaluation_runs.values()):
+		raise TypeError("Each evaluation run must be a mapping")
 	if any(not isinstance(profile, Mapping) for profile in profiles.values()):
 		raise ValueError("Each benchmark profile must be an object")
 	if policy is None:
 		policy = ModelAcceptancePolicy()
+	candidate_identity_sha256 = None
+	candidate_dataset_mismatch = False
+	candidate_model_mismatch = False
+	if candidate_identity is not None:
+		candidate_identity_sha256 = candidate_identity_digest(candidate_identity)
+		if not isinstance(candidate_run_id, str) or not re.fullmatch(
+			r"[0-9a-f]{64}", candidate_run_id,
+		):
+			raise ValueError("candidate_run_id must be a lowercase SHA-256 digest")
+		expected_candidate_dataset = (
+			candidate_identity["dataset_id"],
+			candidate_identity["dataset_version"],
+			candidate_identity["dataset_sha256"],
+		)
+		candidate_dataset_mismatch = any(
+			(
+				run.get("dataset_id"),
+				run.get("dataset_version"),
+				run.get("dataset_sha256"),
+			) != expected_candidate_dataset
+			for run in evaluation_runs.values()
+		)
+		candidate_model_mismatch = any(
+			run.get("checkpoint_sha256") != candidate_identity["checkpoint_sha256"]
+			or run.get("generation_config_sha256")
+			!= candidate_identity["generation_config_sha256"]
+			or run.get("evaluator_version") != candidate_identity["evaluator_version"]
+			or run.get("inference_run_id", run.get("candidate_run_id")) != candidate_run_id
+			for run in evaluation_runs.values()
+		)
 	conditions = benchmark_report.get("comparison_conditions", {})
 	if not isinstance(conditions, Mapping):
 		raise ValueError("comparison_conditions must be an object")
@@ -154,11 +192,15 @@ def build_qualification_report(
 			)
 		if dataset_mismatch:
 			reasons.append("candidate evaluation runs do not use the same dataset identity")
+		if candidate_dataset_mismatch:
+			reasons.append("task-quality evaluation dataset does not match candidate identity")
+		if candidate_model_mismatch:
+			reasons.append("task-quality evaluation model or evaluator does not match candidate identity")
 		results[name] = {
 			"qualified": not reasons,
 			"reasons": reasons,
 		}
-	return {
+	report = {
 		"policy_approved": policy.approved,
 		"missing_policy_requirements": list(policy.missing_requirements),
 		"evaluation_dataset_consistent": not dataset_mismatch,
@@ -169,6 +211,14 @@ def build_qualification_report(
 			else "unqualified"
 		),
 	}
+	if candidate_identity is not None:
+		report["candidate_identity"] = dict(candidate_identity)
+		report["candidate_identity_sha256"] = candidate_identity_sha256
+		report["candidate_run_id"] = candidate_run_id
+		report["technical_gate_passed"] = report["qualification_status"] == "qualified"
+		report["release_approved"] = False
+		report["clinical_safety_certified"] = False
+	return report
 
 
 def _qualification_reasons(

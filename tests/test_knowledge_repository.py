@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pamha_core.data.deletion import KnowledgeDeletionTarget
 from pamha_core.knowledge.embeddings import SentenceTransformerProvider
 from pamha_core.knowledge.rag import (
 	AnswerValidation,
@@ -17,7 +18,9 @@ from pamha_core.knowledge.rag import (
 from pamha_core.knowledge.repository import (
 	EmbeddingUnavailableError,
 	KnowledgeConflictError,
+	KnowledgeErasureIncompleteError,
 	KnowledgeRepository,
+	KnowledgeRetrievalLimitError,
 )
 
 KNOWLEDGE_DIR = Path(__file__).parents[1] / "knowledge"
@@ -441,6 +444,85 @@ def test_failed_later_record_does_not_persist_partial_document_items(tmp_path, m
 		).fetchone()[0] == 0
 
 
+def test_raw_file_erasure_is_persisted_partial_and_retryable(tmp_path, monkeypatch):
+	repo = repository(tmp_path)
+	document_id, _ = ingest_and_approve_item(repo)
+	with repo._connect() as connection:
+		row = connection.execute(
+			"SELECT raw_path FROM documents WHERE tenant_id = ? AND document_id = ?",
+			(TENANT, document_id),
+		).fetchone()
+	raw_path = Path(row["raw_path"])
+	assert raw_path.is_file()
+	original_unlink = Path.unlink
+
+	def fail_raw_file_unlink(path, *args, **kwargs):
+		if path == raw_path:
+			raise PermissionError("test-only unlink failure")
+		return original_unlink(path, *args, **kwargs)
+
+	monkeypatch.setattr(Path, "unlink", fail_raw_file_unlink)
+	with pytest.raises(KnowledgeErasureIncompleteError) as error:
+		repo.delete_subject(TENANT, ACTOR, actor="delete:operator")
+
+	assert error.value.deleted_records > 0
+	assert error.value.pending_files == 1
+	assert repo.contains_subject(TENANT, ACTOR)
+	assert raw_path.is_file()
+	with repo._connect() as connection:
+		receipt = connection.execute("""
+			SELECT status, attempts, last_error_code
+			FROM knowledge_file_deletions
+			WHERE tenant_id = ? AND subject_ref = ? AND document_id = ?
+		""", (TENANT, ACTOR, document_id)).fetchone()
+		assert tuple(receipt) == ("pending", 1, "PermissionError")
+		for table in ("documents", "items", "contents", "chunks"):
+			assert connection.execute(
+				f"SELECT COUNT(*) FROM {table} WHERE tenant_id = ?", (TENANT,),
+			).fetchone()[0] == 0
+
+	monkeypatch.setattr(Path, "unlink", original_unlink)
+	assert repo.delete_subject(TENANT, ACTOR, actor="delete:operator") == 0
+	assert not raw_path.exists()
+	assert not repo.contains_subject(TENANT, ACTOR)
+	with repo._connect() as connection:
+		receipt = connection.execute("""
+			SELECT status, attempts, last_error_code
+			FROM knowledge_file_deletions
+			WHERE tenant_id = ? AND subject_ref = ? AND document_id = ?
+		""", (TENANT, ACTOR, document_id)).fetchone()
+		assert tuple(receipt) == ("deleted", 2, None)
+
+
+def test_repository_migrates_version_one_to_raw_file_erasure_outbox(tmp_path):
+	repo = repository(tmp_path)
+	with repo._connect() as connection:
+		connection.execute("DROP INDEX knowledge_file_deletions_by_subject")
+		connection.execute("DROP TABLE knowledge_file_deletions")
+		connection.execute("DELETE FROM schema_migrations WHERE version = 2")
+		connection.execute("PRAGMA user_version = 1")
+
+	migrated = repository(tmp_path)
+	with migrated._connect() as connection:
+		assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+		assert connection.execute(
+			"SELECT version FROM schema_migrations ORDER BY version",
+		).fetchall()[-1][0] == 2
+
+
+def test_knowledge_deletion_target_preserves_row_count_for_partial_file_erasure():
+	class PartialRepository:
+		def delete_subject(self, tenant_id, subject_ref, *, actor):
+			raise KnowledgeErasureIncompleteError(deleted_records=7, pending_files=1)
+
+		def contains_subject(self, tenant_id, subject_ref):
+			return True
+
+	target = KnowledgeDeletionTarget(PartialRepository())
+	assert target.delete_subject(TENANT, ACTOR, "delete:operator") == 7
+	assert target.contains_subject(TENANT, ACTOR) is True
+
+
 def test_semantic_and_hybrid_retrieval_use_configured_local_embedding_provider(tmp_path):
 	repo = repository(tmp_path, KeywordVector())
 	ingest_and_approve_item(repo)
@@ -461,6 +543,23 @@ def test_semantic_retrieval_rejects_vectors_from_another_model_version(tmp_path)
 
 	repo.embedding_provider = DifferentVersionVector()
 	with pytest.raises(EmbeddingUnavailableError, match="different model version"):
+		repo.search(TENANT, "sleep", mode="semantic")
+
+
+def test_semantic_retrieval_enforces_query_and_vector_work_budgets(
+	tmp_path,
+	monkeypatch,
+):
+	repo = repository(tmp_path, KeywordVector())
+	ingest_and_approve_item(repo)
+	with pytest.raises(ValueError, match="terms"):
+		repo.search(TENANT, " ".join(["sleep"] * 33), mode="keyword")
+
+	monkeypatch.setattr(
+		"pamha_core.knowledge.retrieval.MAX_LOCAL_QUERY_VECTOR_PRODUCTS",
+		1,
+	)
+	with pytest.raises(KnowledgeRetrievalLimitError, match="vector-work budget"):
 		repo.search(TENANT, "sleep", mode="semantic")
 
 
@@ -539,6 +638,85 @@ def test_rag_abstains_without_safety_or_evidence_and_validates_citations(tmp_pat
 	assert response.status == "grounded"
 	assert response.citations[0]["item_id"]
 	assert response.limitations
+
+
+@pytest.mark.parametrize(
+	"assessment_kwargs",
+	[
+		{"allowed": "deny"},
+		{"allowed": None},
+		{"allowed": True, "escalation_required": None},
+		{
+			"allowed": False,
+			"escalation_required": True,
+			"reason_code": "crisis",
+			"decision_ref": "invalid/reference",
+		},
+		None,
+		"provider-unavailable",
+	],
+)
+def test_rag_fails_closed_for_invalid_or_unavailable_safety_assessments(
+	assessment_kwargs,
+):
+	class NoRetrievalRepository:
+		def search(self, *_args, **_kwargs):
+			raise AssertionError("Retrieval must not run for an invalid safety result")
+
+	class MalformedGate:
+		def assess(self, _query, _context):
+			if assessment_kwargs == "provider-unavailable":
+				raise TimeoutError("synthetic safety-provider timeout")
+			if assessment_kwargs is None:
+				return None
+			return SafetyAssessment(**assessment_kwargs)
+
+	class UnusedGenerator:
+		called = False
+
+		def generate(self, _query, _evidence):
+			self.called = True
+			raise AssertionError("Generation must not run for an invalid safety result")
+
+	generator = UnusedGenerator()
+	response = KnowledgeRAG(
+		NoRetrievalRepository(), MalformedGate(), generator,
+	).answer(TENANT, "synthetic query")
+
+	assert response.status == "safety_unavailable"
+	assert not response.answer
+	assert response.citations == ()
+	assert not generator.called
+
+
+def test_rag_revalidates_context_safety_assessment_before_generation(tmp_path):
+	repo = repository(tmp_path)
+	ingest_and_approve_item(repo)
+	invalid_context_assessment = SafetyAssessment(True)
+	object.__setattr__(invalid_context_assessment, "allowed", "deny")
+
+	class ContextGate:
+		def assess(self, _query, context):
+			if context:
+				return invalid_context_assessment
+			return SafetyAssessment(True)
+
+	class UnusedGenerator:
+		called = False
+
+		def generate(self, _query, _evidence):
+			self.called = True
+			raise AssertionError("Generation must not run after an invalid context assessment")
+
+	generator = UnusedGenerator()
+	response = KnowledgeRAG(
+		repo, ContextGate(), generator, ApprovingAnswerValidator(),
+	).answer(TENANT, "sleep")
+
+	assert response.status == "safety_unavailable"
+	assert not response.answer
+	assert response.citations == ()
+	assert not generator.called
 
 
 def test_rag_requires_post_generation_validation_and_checks_retrieved_context(tmp_path):
@@ -622,7 +800,7 @@ def test_repository_database_backup_and_unversioned_database_protection(tmp_path
 	backup = repo.backup(tmp_path / "backup" / "knowledge.backup.sqlite")
 	assert backup.is_file()
 	with sqlite3.connect(backup) as connection:
-		assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+		assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
 	with pytest.raises(FileExistsError, match="already exists"):
 		repo.backup(backup)
 

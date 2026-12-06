@@ -34,4 +34,5 @@ services:
       timeout: 3s
       retries: 3
       start_period: 60s
+    stop_grace_period: 35s
     restart: unless-stopped

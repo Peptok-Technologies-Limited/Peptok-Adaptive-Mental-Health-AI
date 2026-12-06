@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..storage_security import require_local_sqlite
+from ..timeouts import connect_sqlite
 from . import (
 	EvidenceClass,
 	RetractionReason,
@@ -92,7 +93,7 @@ class SQLiteStateRepository:
 				connection.execute("ALTER TABLE state_retractions ADD COLUMN retracted_by TEXT")
 
 	def _connect(self) -> sqlite3.Connection:
-		connection = sqlite3.connect(self.path, timeout=5)
+		connection = connect_sqlite(self.path, timeout_seconds=5)
 		connection.row_factory = sqlite3.Row
 		connection.execute("PRAGMA foreign_keys = ON")
 		return connection

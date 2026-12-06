@@ -3,6 +3,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ...knowledge.orchestration import (
+	ANSWER_PURPOSE,
+	SafetyEscalationRouter,
+	answer_with_handoff,
+	validate_escalation_router,
+)
 from ...knowledge.rag import KnowledgeRAG
 from ...knowledge.repository import EmbeddingUnavailableError, KnowledgeRepository
 from ..api import EngineOperation, EngineUnavailableError
@@ -17,7 +23,6 @@ from ..contracts import (
 ENGINE_ID = "mental_health_knowledge"
 ROUTE = "/v1/engines/mental_health_knowledge/search"
 ANSWER_ROUTE = "/v1/engines/mental_health_knowledge/answers"
-ANSWER_PURPOSE = "pamha.knowledge.answer"
 _MAX_QUERY_CHARACTERS = 4000
 
 
@@ -29,12 +34,15 @@ class MentalHealthKnowledgeEngine:
 		repository: KnowledgeRepository,
 		rag: KnowledgeRAG | None = None,
 		consent_verifier: EngineConsentVerifier | None = None,
+		escalation_router: SafetyEscalationRouter | None = None,
 	):
 		if (rag is None) != (consent_verifier is None):
 			raise ValueError("Knowledge answers require both KnowledgeRAG and a consent verifier")
+		validate_escalation_router(escalation_router)
 		self.repository = repository
 		self.rag = rag
 		self.consent_verifier = consent_verifier
+		self.escalation_router = escalation_router
 
 	def search(
 		self, context: EngineRequestContext, data: Mapping[str, Any],
@@ -105,9 +113,12 @@ class MentalHealthKnowledgeEngine:
 	) -> EngineResponse:
 		if self.rag is None or self.consent_verifier is None:
 			raise EngineUnavailableError("Grounded knowledge answering is not configured")
+		if not isinstance(context, EngineRequestContext):
+			raise TypeError("context must be an EngineRequestContext")
+		if "knowledge:read" not in context.principal.scopes:
+			raise PermissionError("Missing required scope: knowledge:read")
 		if context.purpose != ANSWER_PURPOSE:
 			raise PermissionError("Knowledge answers require purpose-specific consent")
-		authorize_engine_context(context, "knowledge:read", self.consent_verifier)
 		if set(data) - {"query", "filters", "top_k", "mode"}:
 			raise ValueError("Unsupported knowledge answer fields")
 		query = data.get("query")
@@ -124,15 +135,18 @@ class MentalHealthKnowledgeEngine:
 		mode = data.get("mode", "hybrid")
 		if mode not in {"keyword", "semantic", "hybrid"}:
 			raise ValueError("mode must be keyword, semantic, or hybrid")
-		response = self.rag.answer(
-			context.tenant_id,
+		outcome = answer_with_handoff(
+			self.rag,
+			context,
+			self.consent_verifier,
+			self.escalation_router,
 			query.strip(),
 			filters=filters,
 			top_k=top_k,
 			mode=mode,
 			purpose="internal",
-			inference_context=context,
 		)
+		response = outcome.response
 		if response.status in {"grounded", "no_reliable_knowledge"}:
 			self.repository.record_retrieval(
 				context.tenant_id,
@@ -163,6 +177,22 @@ class MentalHealthKnowledgeEngine:
 				limitations=response.limitations,
 			)
 		if response.status in {"safety_blocked", "escalation_required"}:
+			if response.status == "escalation_required":
+				return EngineResponse(
+					engine_id=ENGINE_ID,
+					request_id=context.request_id,
+					status=EngineResponseStatus.ESCALATION_REQUIRED,
+					result={
+						"answer": "",
+						"citations": [],
+						"escalation_required": True,
+						"dispatch_status": outcome.dispatch_status,
+						"acknowledgement_status": outcome.acknowledgement_status,
+						"handoff_ref": outcome.handoff_ref,
+						"retry_count": outcome.retry_count,
+					},
+					limitations=response.limitations,
+				)
 			return EngineResponse(
 				engine_id=ENGINE_ID,
 				request_id=context.request_id,

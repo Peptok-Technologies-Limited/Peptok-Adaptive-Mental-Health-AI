@@ -1,8 +1,10 @@
 import hashlib
 import io
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import torch
@@ -10,10 +12,15 @@ import torch
 from pamha_core.auth.cognito import CognitoIdentity
 from pamha_core.configs import ModelConfig
 from pamha_core.inference import ModelLoader, ModelManager, ModelRegistry
+from pamha_core.inference.observability import CloudWatchEMFExporter
 from pamha_core.inference.service import (
-	_load_cognito_tenant_policies,
-	_load_tenants,
-	create_app,
+    METRICS_EXPORTER_ENV,
+    MODEL_RELEASE_VERIFIER_FACTORY_ENV,
+    _load_cognito_tenant_policies,
+    _load_tenants,
+    create_app,
+    load_inference_metrics_exporter,
+    load_model_release_verifier,
 )
 from pamha_core.model import PAMHACore
 from pamha_core.tokenizer import ByteTokenizer
@@ -25,6 +32,12 @@ class _ApprovedSyntheticReleaseVerifier:
             manifest["description"] == "Synthetic infrastructure fixture only."
             and "Not trained or clinically validated." in manifest["limitations"]
         )
+
+
+class _RejectingSyntheticReleaseVerifier:
+    def verify_release(self, manifest):
+        _ = manifest
+        return False
 
 
 def _register_active_model(root: Path) -> None:
@@ -86,6 +99,57 @@ def _register_active_model(root: Path) -> None:
     )
     manager.validate("pamha-core", "1.0.0")
     manager.activate("pamha-core", "1.0.0", cause="integration fixture")
+
+
+def test_load_model_release_verifier_from_configured_factory(monkeypatch):
+    module = ModuleType("synthetic_release_provider")
+    module.create_verifier = _ApprovedSyntheticReleaseVerifier
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv(
+        MODEL_RELEASE_VERIFIER_FACTORY_ENV,
+        "synthetic_release_provider:create_verifier",
+    )
+
+    verifier = load_model_release_verifier()
+
+    assert isinstance(verifier, _ApprovedSyntheticReleaseVerifier)
+
+
+def test_load_model_release_verifier_rejects_missing_or_invalid_factory(
+    monkeypatch,
+):
+    monkeypatch.delenv(MODEL_RELEASE_VERIFIER_FACTORY_ENV, raising=False)
+    with pytest.raises(RuntimeError, match=MODEL_RELEASE_VERIFIER_FACTORY_ENV):
+        load_model_release_verifier()
+
+    with pytest.raises(RuntimeError, match=MODEL_RELEASE_VERIFIER_FACTORY_ENV):
+        load_model_release_verifier("../untrusted:factory")
+
+    with pytest.raises(RuntimeError, match="Unable to import"):
+        load_model_release_verifier(
+            "missing_synthetic_release_provider:create_verifier")
+
+
+def test_load_model_release_verifier_rejects_invalid_factory_result(monkeypatch):
+    module = ModuleType("invalid_release_provider")
+    module.create_verifier = lambda: object()
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv(
+        MODEL_RELEASE_VERIFIER_FACTORY_ENV,
+        "invalid_release_provider:create_verifier",
+    )
+
+    with pytest.raises(TypeError, match="must return a verifier"):
+        load_model_release_verifier()
+
+
+def test_configured_cloudwatch_metrics_exporter_is_selected(monkeypatch):
+    monkeypatch.setenv(METRICS_EXPORTER_ENV, "cloudwatch_emf")
+    assert isinstance(load_inference_metrics_exporter(), CloudWatchEMFExporter)
+    assert load_inference_metrics_exporter("none") is None
+
+    with pytest.raises(RuntimeError, match=METRICS_EXPORTER_ENV):
+        load_inference_metrics_exporter("unknown")
 
 
 def test_service_authenticator_hashes_configured_keys_and_derives_tenant(tmp_path):
@@ -227,9 +291,20 @@ def test_service_factory_preloads_registered_model_and_serves_inference(tmp_path
     monkeypatch.setenv("PAMHA_PRECISION", "fp32")
     monkeypatch.setenv("PAMHA_REQUIRED_MODELS", "pamha-core")
 
-    with pytest.raises(RuntimeError, match="release verifier"):
+    with pytest.raises(RuntimeError, match=MODEL_RELEASE_VERIFIER_FACTORY_ENV):
         create_app()
-    app = create_app(release_verifier=_ApprovedSyntheticReleaseVerifier())
+    module = ModuleType("synthetic_release_provider")
+    module.create_verifier = _ApprovedSyntheticReleaseVerifier
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv(
+        MODEL_RELEASE_VERIFIER_FACTORY_ENV,
+        "synthetic_release_provider:create_verifier",
+    )
+    module.create_verifier = _RejectingSyntheticReleaseVerifier
+    with pytest.raises(PermissionError, match="no valid independent release approval"):
+        create_app()
+    module.create_verifier = _ApprovedSyntheticReleaseVerifier
+    app = create_app()
     body = json.dumps({
         "model_id": "pamha-core",
         "model_version": "1.0.0",

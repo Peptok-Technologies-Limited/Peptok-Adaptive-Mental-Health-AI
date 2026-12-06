@@ -12,7 +12,7 @@ The score fields are independent optional values in `[0, 1]`:
 - `priority`: relative presentation order.
 - `confidence`: confidence in the recommendation record/rationale.
 
-They are not clinical effectiveness, urgency, risk, or evidence quality. No score is computed by this foundation.
+They are not clinical effectiveness, urgency, risk, or evidence quality. No score is computed by this foundation. The recommendation engine does not store its ranking heuristic in `relevance_score`; it returns a separately named `ranking.factor_match_score` with its method and configuration version, explicitly marked as uncalibrated.
 
 ## Supporting records
 

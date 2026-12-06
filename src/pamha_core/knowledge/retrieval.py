@@ -13,6 +13,16 @@ from .repository import (
 	KnowledgeChunk,
 	KnowledgePermissionError,
 	KnowledgeRepository,
+	KnowledgeRetrievalLimitError,
+)
+from .retrieval_limits import (
+	MAX_LOCAL_EMBEDDING_DIMENSIONS,
+	MAX_LOCAL_QUERY_VECTOR_PRODUCTS,
+	MAX_LOCAL_RANKED_CANDIDATES,
+	MAX_LOCAL_SEMANTIC_CANDIDATES,
+	MAX_QUERY_CHARACTERS,
+	MAX_QUERY_TERMS,
+	MAX_TOP_K,
 )
 
 _TOKEN = re.compile(r"[\w'-]+", re.UNICODE)
@@ -49,8 +59,20 @@ class KnowledgeRetriever:
 			raise ValueError("tenant_id is required")
 		if not isinstance(query, str) or not query.strip():
 			raise ValueError("query must be a non-empty string")
-		if not isinstance(top_k, int) or isinstance(top_k, bool) or not 1 <= top_k <= 100:
-			raise ValueError("top_k must be between 1 and 100")
+		if len(query) > MAX_QUERY_CHARACTERS:
+			raise ValueError(
+				f"query must not exceed {MAX_QUERY_CHARACTERS} characters",
+			)
+		if len(_TOKEN.findall(query)) > MAX_QUERY_TERMS:
+			raise ValueError(
+				f"query must not exceed {MAX_QUERY_TERMS} terms",
+			)
+		if (
+			not isinstance(top_k, int)
+			or isinstance(top_k, bool)
+			or not 1 <= top_k <= MAX_TOP_K
+		):
+			raise ValueError(f"top_k must be between 1 and {MAX_TOP_K}")
 		if mode not in {"keyword", "semantic", "hybrid"}:
 			raise ValueError("mode must be keyword, semantic, or hybrid")
 		if purpose not in {"internal", "third_party"}:
@@ -117,8 +139,9 @@ class KnowledgeRetriever:
 		with self.repository._connect() as connection:
 			rows = connection.execute(
 				"SELECT chunk_id, bm25(chunk_search) AS score FROM chunk_search "
-				"WHERE chunk_search MATCH ? AND tenant_id = ? ORDER BY score LIMIT 1000",
-				(match, tenant_id),
+				"WHERE chunk_search MATCH ? AND tenant_id = ? "
+				"ORDER BY score, chunk_id LIMIT ?",
+				(match, tenant_id, MAX_LOCAL_RANKED_CANDIDATES),
 			).fetchall()
 		return [row["chunk_id"] for row in rows
 				if self._passes_metadata(tenant_id, row["chunk_id"], filters)]
@@ -138,18 +161,46 @@ class KnowledgeRetriever:
 		query_vector = [float(value) for value in query_vectors[0]]
 		if any(not math.isfinite(value) for value in query_vector):
 			raise EmbeddingUnavailableError("Embedding provider returned non-finite query values")
+		if len(query_vector) > MAX_LOCAL_EMBEDDING_DIMENSIONS:
+			raise EmbeddingUnavailableError(
+				"Embedding dimension exceeds the local retrieval limit",
+			)
 		with self.repository._connect() as connection:
+			counts = connection.execute(
+				"""
+				SELECT count(*) AS total,
+					sum(CASE WHEN embedding_model = ? AND embedding_version = ?
+						THEN 1 ELSE 0 END) AS matching
+				FROM chunks
+				WHERE tenant_id = ? AND embedding_json IS NOT NULL
+				""",
+				(provider.model_id, provider.model_version, tenant_id),
+			).fetchone()
+			if counts["total"] > MAX_LOCAL_SEMANTIC_CANDIDATES:
+				raise KnowledgeRetrievalLimitError(
+					"Tenant local embedding corpus exceeds the semantic retrieval limit",
+				)
+			matching_count = counts["matching"] or 0
+			if matching_count * len(query_vector) > MAX_LOCAL_QUERY_VECTOR_PRODUCTS:
+				raise KnowledgeRetrievalLimitError(
+					"Tenant local semantic query exceeds its vector-work budget",
+				)
+			if counts["total"] and not matching_count:
+				raise EmbeddingUnavailableError(
+					"Indexed embeddings use a different model version; "
+					"reprocess items before semantic retrieval",
+				)
 			rows = connection.execute(
 				"SELECT chunk_id, embedding_json, embedding_model, embedding_version FROM chunks WHERE tenant_id = ? "
-				"AND embedding_json IS NOT NULL", (tenant_id,),
+				"AND embedding_model = ? AND embedding_version = ? "
+				"AND embedding_json IS NOT NULL LIMIT ?",
+				(
+					tenant_id, provider.model_id, provider.model_version,
+					MAX_LOCAL_SEMANTIC_CANDIDATES + 1,
+				),
 			).fetchall()
 		scored: list[tuple[float, str]] = []
-		matching_model_found = False
 		for row in rows:
-			if (row["embedding_model"] != provider.model_id
-					or row["embedding_version"] != provider.model_version):
-				continue
-			matching_model_found = True
 			if not self._passes_metadata(tenant_id, row["chunk_id"], filters):
 				continue
 			vector = json.loads(row["embedding_json"])
@@ -157,12 +208,10 @@ class KnowledgeRetriever:
 				continue
 			score = _cosine(query_vector, vector)
 			scored.append((score, row["chunk_id"]))
-		if rows and not matching_model_found:
-			raise EmbeddingUnavailableError(
-				"Indexed embeddings use a different model version; reprocess items before semantic retrieval"
-			)
-		scored.sort(key=lambda pair: pair[0], reverse=True)
-		return [chunk_id for _, chunk_id in scored[:1000]]
+		scored.sort(key=lambda pair: (-pair[0], pair[1]))
+		return [
+			chunk_id for _, chunk_id in scored[:MAX_LOCAL_RANKED_CANDIDATES]
+		]
 
 	def _passes_metadata(
 		self, tenant_id: str, chunk_id: str, filters: dict[str, Any],
@@ -311,7 +360,7 @@ def _reciprocal_rank_fusion(first: list[str], second: list[str]) -> list[str]:
 	for ranked in (first, second):
 		for rank, item_id in enumerate(ranked, start=1):
 			scores[item_id] = scores.get(item_id, 0.0) + 1.0 / (60 + rank)
-	return sorted(scores, key=scores.get, reverse=True)
+	return sorted(scores, key=lambda item_id: (-scores[item_id], item_id))
 
 
 def _rank_by_evidence_and_recency(chunks: list[KnowledgeChunk]) -> list[KnowledgeChunk]:
@@ -329,4 +378,4 @@ def _rank_by_evidence_and_recency(chunks: list[KnowledgeChunk]) -> list[Knowledg
 			except ValueError:
 				recency = 0.8
 		return chunk.score * (0.8 + quality * 0.2) * (0.9 + recency * 0.1)
-	return sorted(chunks, key=key, reverse=True)
+	return sorted(chunks, key=lambda chunk: (-key(chunk), chunk.chunk_id))

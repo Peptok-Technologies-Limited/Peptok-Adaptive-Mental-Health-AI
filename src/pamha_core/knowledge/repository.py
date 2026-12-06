@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -13,10 +14,12 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..storage_security import require_local_sqlite
+from ..timeouts import connect_sqlite
 from .registry import TaxonomyRegistry
+from .retrieval_limits import MAX_QUERY_CHARACTERS
 
 _LOGGER = logging.getLogger(__name__)
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _PERMITTED = "permitted"
 _ITEM_STATUSES = {"approved", "rejected", "restricted", "withdrawn"}
 _SOURCE_REVIEW_STATUSES = {"approved", "restricted", "rejected"}
@@ -35,6 +38,10 @@ class KnowledgeError(RuntimeError):
 	pass
 
 
+class KnowledgeRetrievalLimitError(KnowledgeError):
+	"""Raised when a tenant corpus or retrieval operation exceeds its work budget."""
+
+
 class KnowledgeNotFoundError(KnowledgeError):
 	pass
 
@@ -45,6 +52,13 @@ class KnowledgeConflictError(KnowledgeError):
 
 class KnowledgePermissionError(PermissionError):
 	pass
+
+
+class KnowledgeErasureIncompleteError(KnowledgeError):
+	def __init__(self, deleted_records: int, pending_files: int):
+		super().__init__("Knowledge raw-file erasure is incomplete")
+		self.deleted_records = deleted_records
+		self.pending_files = pending_files
 
 
 class EmbeddingUnavailableError(KnowledgeError):
@@ -108,10 +122,9 @@ class KnowledgeRepository:
 
 	@contextmanager
 	def _connect(self):
-		connection = sqlite3.connect(self.database_path, timeout=10.0)
+		connection = connect_sqlite(self.database_path, timeout_seconds=10)
 		connection.row_factory = sqlite3.Row
 		connection.execute("PRAGMA foreign_keys = ON")
-		connection.execute("PRAGMA busy_timeout = 10000")
 		try:
 			yield connection
 			connection.commit()
@@ -239,10 +252,35 @@ class KnowledgeRepository:
 					);
 				""")
 				connection.execute(
-					"INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-					(_SCHEMA_VERSION, _utcnow()),
+					"INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?)",
+					(_utcnow(),),
 				)
-				connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+				connection.execute("PRAGMA user_version = 1")
+				version = 1
+			if version == 1:
+				connection.executescript("""
+					BEGIN IMMEDIATE;
+					CREATE TABLE knowledge_file_deletions (
+						receipt_id TEXT PRIMARY KEY,
+						tenant_id TEXT NOT NULL,
+						subject_ref TEXT NOT NULL,
+						document_id TEXT NOT NULL,
+						raw_path TEXT NOT NULL,
+						status TEXT NOT NULL CHECK (status IN ('pending', 'deleted')),
+						attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+						last_error_code TEXT,
+						created_at TEXT NOT NULL,
+						updated_at TEXT NOT NULL,
+						UNIQUE (tenant_id, subject_ref, document_id)
+					);
+					CREATE INDEX knowledge_file_deletions_by_subject
+						ON knowledge_file_deletions(tenant_id, subject_ref, status);
+				""")
+				connection.execute(
+					"INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)",
+					(_utcnow(),),
+				)
+				connection.execute("PRAGMA user_version = 2")
 
 	def health_check(self) -> None:
 		"""Fail closed if the live database or FTS index cannot serve reads."""
@@ -262,12 +300,14 @@ class KnowledgeRepository:
 		if destination.exists():
 			raise FileExistsError(f"Backup destination already exists: {destination}")
 		destination.parent.mkdir(parents=True, exist_ok=True)
-		with self._connect() as source, sqlite3.connect(destination) as target:
+		with self._connect() as source, connect_sqlite(
+			destination, timeout_seconds=10,
+		) as target:
 			source.backup(target)
 		return destination
 
 	def contains_subject(self, tenant_id: str, subject_ref: str) -> bool:
-		"""Report whether tenant knowledge records are associated with a subject."""
+		"""Report database records or unresolved/restored raw files for a subject."""
 		self._require_identity(tenant_id, subject_ref)
 		with self._connect() as connection:
 			row = connection.execute("""
@@ -276,14 +316,28 @@ class KnowledgeRepository:
 					WHERE tenant_id = ? AND actor = ?
 				) AS present
 			""", (tenant_id, subject_ref)).fetchone()
-		return bool(row["present"])
+			file_receipts = connection.execute("""
+				SELECT raw_path, status FROM knowledge_file_deletions
+				WHERE tenant_id = ? AND subject_ref = ?
+			""", (tenant_id, subject_ref)).fetchall()
+		if row["present"]:
+			return True
+		for receipt in file_receipts:
+			if receipt["status"] != "deleted":
+				return True
+			if self._path_exists(self._managed_raw_path(receipt["raw_path"])):
+				return True
+		return False
 
 	def delete_subject(self, tenant_id: str, subject_ref: str, *, actor: str) -> int:
-		"""Delete subject-attributed knowledge records and raw documents."""
+		"""Delete database rows and raw files; return database rows removed.
+
+		An incomplete raw-file erase raises KnowledgeErasureIncompleteError with
+		the database row count and number of files still requiring retry.
+		"""
 		self._require_identity(tenant_id, subject_ref)
 		self._require_identity(tenant_id, actor)
 		deleted = 0
-		raw_paths: list[Path] = []
 		with self._connect() as connection:
 			document_rows = connection.execute("""
 				SELECT d.raw_path, d.document_id
@@ -295,7 +349,24 @@ class KnowledgeRepository:
 				)
 			""", (tenant_id, tenant_id, subject_ref)).fetchall()
 			document_ids = tuple(row["document_id"] for row in document_rows)
-			raw_paths.extend(Path(row["raw_path"]) for row in document_rows)
+			for row in document_rows:
+				raw_path = self._managed_raw_path(row["raw_path"])
+				receipt = connection.execute("""
+					SELECT raw_path FROM knowledge_file_deletions
+					WHERE tenant_id = ? AND subject_ref = ? AND document_id = ?
+				""", (tenant_id, subject_ref, row["document_id"])).fetchone()
+				if receipt is None:
+					connection.execute("""
+						INSERT INTO knowledge_file_deletions (
+							receipt_id, tenant_id, subject_ref, document_id, raw_path,
+							status, attempts, last_error_code, created_at, updated_at
+						) VALUES (?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?)
+					""", (
+						uuid.uuid4().hex, tenant_id, subject_ref, row["document_id"],
+						str(raw_path), _utcnow(), _utcnow(),
+					))
+				elif receipt["raw_path"] != str(raw_path):
+					raise KnowledgeError("Knowledge raw-file deletion receipt path mismatch")
 			cursor = connection.execute("""
 				DELETE FROM audit_events
 				WHERE tenant_id = ? AND actor = ?
@@ -322,31 +393,93 @@ class KnowledgeRepository:
 					parameters,
 				)
 				deleted += cursor.rowcount
-				connection.execute(
+				cursor = connection.execute(
 					f"DELETE FROM chunks WHERE tenant_id = ? AND item_id IN "
 					f"(SELECT item_id FROM items WHERE tenant_id = ? AND document_id IN ({placeholders}))",
 					(tenant_id, tenant_id, *document_ids),
 				)
-				connection.execute(
+				deleted += cursor.rowcount
+				cursor = connection.execute(
 					f"DELETE FROM contents WHERE tenant_id = ? AND item_id IN "
 					f"(SELECT item_id FROM items WHERE tenant_id = ? AND document_id IN ({placeholders}))",
 					(tenant_id, tenant_id, *document_ids),
 				)
-				connection.execute(
+				deleted += cursor.rowcount
+				cursor = connection.execute(
 					f"DELETE FROM items WHERE tenant_id = ? AND document_id IN ({placeholders})",
 					(tenant_id, *document_ids),
 				)
+				deleted += cursor.rowcount
 				cursor = connection.execute(
 					f"DELETE FROM documents WHERE tenant_id = ? AND document_id IN ({placeholders})",
 					(tenant_id, *document_ids),
 				)
 				deleted += cursor.rowcount
-		for raw_path in raw_paths:
+		with self._connect() as connection:
+			file_receipts = connection.execute("""
+				SELECT receipt_id, document_id, raw_path, status, attempts
+				FROM knowledge_file_deletions
+				WHERE tenant_id = ? AND subject_ref = ?
+				ORDER BY created_at, receipt_id
+			""", (tenant_id, subject_ref)).fetchall()
+
+		pending_files = 0
+		for receipt in file_receipts:
+			error_code = None
 			try:
-				raw_path.unlink(missing_ok=True)
-			except OSError:
-				_LOGGER.exception("Unable to remove knowledge raw document path=%s", raw_path)
+				raw_path = self._managed_raw_path(receipt["raw_path"])
+				if receipt["status"] == "deleted" and not self._path_exists(raw_path):
+					continue
+				try:
+					raw_path.unlink()
+				except FileNotFoundError:
+					pass
+				if self._path_exists(raw_path):
+					raise OSError("Knowledge raw file remains after unlink")
+				status = "deleted"
+			except (KnowledgeError, OSError) as error:
+				status = "pending"
+				error_code = type(error).__name__
+				pending_files += 1
+				_LOGGER.error(
+					"Knowledge raw-file deletion remains pending document_id=%s error_type=%s",
+					receipt["document_id"],
+					error_code,
+				)
+			with self._connect() as connection:
+				connection.execute("""
+					UPDATE knowledge_file_deletions
+					SET status = ?, attempts = attempts + 1,
+						last_error_code = ?, updated_at = ?
+					WHERE receipt_id = ? AND tenant_id = ? AND subject_ref = ?
+				""", (
+					status, error_code, _utcnow(), receipt["receipt_id"],
+					tenant_id, subject_ref,
+				))
+		if pending_files:
+			raise KnowledgeErasureIncompleteError(deleted, pending_files)
 		return deleted
+
+	def _managed_raw_path(self, raw_path: str) -> Path:
+		if not isinstance(raw_path, str) or not raw_path:
+			raise KnowledgeError("Knowledge raw-file path is invalid")
+		root = os.path.normcase(os.path.abspath(self.documents_dir))
+		candidate = os.path.normcase(os.path.abspath(raw_path))
+		try:
+			common_path = os.path.commonpath((root, candidate))
+		except ValueError as error:
+			raise KnowledgeError("Knowledge raw-file path is outside managed storage") from error
+		if common_path != root or candidate == root:
+			raise KnowledgeError("Knowledge raw-file path is outside managed storage")
+		return Path(candidate)
+
+	@staticmethod
+	def _path_exists(path: Path) -> bool:
+		try:
+			path.lstat()
+		except FileNotFoundError:
+			return False
+		return True
 
 	def register_source(self, tenant_id: str, source: dict[str, Any], actor: str) -> None:
 		self._require_identity(tenant_id, actor)
@@ -1011,8 +1144,10 @@ class KnowledgeRepository:
 		from .retrieval import KnowledgeRetriever
 		if not isinstance(query, str) or not query.strip():
 			raise ValueError("query must be a non-empty string")
-		if len(query) > 4_000:
-			raise ValueError("query exceeds the configured character limit")
+		if len(query) > MAX_QUERY_CHARACTERS:
+			raise ValueError(
+				f"query must not exceed {MAX_QUERY_CHARACTERS} characters",
+			)
 		return KnowledgeRetriever(self).search(
 			tenant_id, query, filters=filters, top_k=top_k, mode=mode, purpose=purpose,
 		)

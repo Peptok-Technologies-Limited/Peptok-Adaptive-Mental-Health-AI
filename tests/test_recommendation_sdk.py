@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import time
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -18,12 +20,14 @@ from pamha_core.recommendations import (
 	PAMHAAPIError,
 	PAMHAClient,
 	PAMHAConnectionError,
+	PAMHARequestTimeoutError,
 	ProfessionalHelpService,
 	RecommendationFeedbackService,
 	SQLiteRecommendationRepository,
 	SupportGroupsService,
 	create_wsgi_app,
 )
+from pamha_core.timeouts import request_deadline_scope
 
 
 class FakeResponse(io.BytesIO):
@@ -174,6 +178,80 @@ def test_sdk_retries_idempotent_get_but_not_post(monkeypatch):
 	monkeypatch.setattr(client._opener, "open", unavailable)
 	with pytest.raises(PAMHAConnectionError):
 		client.generate({"subject_ref": "u", "consent_ref": "c"})
+
+
+def test_sdk_retry_backoff_cannot_extend_total_timeout(monkeypatch):
+	now = [0.0]
+	timeouts = []
+
+	def fake_urlopen(_request, timeout):
+		timeouts.append(timeout)
+		now[0] += 0.03
+		raise URLError("temporary provider failure")
+
+	def fake_sleep(seconds):
+		now[0] += seconds
+
+	client = PAMHAClient(
+		"https://pamha.example", "token", timeout=0.1,
+		max_retries=3, retry_backoff=0.08,
+	)
+	monkeypatch.setattr(client._opener, "open", fake_urlopen)
+	monkeypatch.setattr(sdk_module.time, "sleep", fake_sleep)
+
+	with (
+		request_deadline_scope(0.1, clock=lambda: now[0]),
+		pytest.raises(PAMHARequestTimeoutError),
+	):
+		client.status()
+
+	assert len(timeouts) == 1
+	assert timeouts[0] == pytest.approx(0.1)
+	assert now[0] <= 0.1
+
+
+def test_sdk_times_out_stalled_local_http_provider_without_retrying():
+	requests = []
+
+	class StalledProvider(BaseHTTPRequestHandler):
+		def do_GET(self):
+			requests.append(True)
+			time.sleep(0.2)
+			try:
+				self.send_response(200)
+				self.end_headers()
+				self.wfile.write(b'{"status":"late"}')
+			except OSError:
+				pass
+
+		def log_message(self, _format, *_args):
+			pass
+
+	class QuietServer(ThreadingHTTPServer):
+		daemon_threads = True
+
+	server = QuietServer(("127.0.0.1", 0), StalledProvider)
+	thread = Thread(target=server.serve_forever, daemon=True)
+	thread.start()
+	try:
+		client = PAMHAClient(
+			f"http://127.0.0.1:{server.server_port}",
+			"local-token",
+			timeout=0.05,
+			max_retries=3,
+			allow_insecure_http=True,
+		)
+		started = time.monotonic()
+		with pytest.raises(PAMHARequestTimeoutError):
+			client.status()
+		elapsed = time.monotonic() - started
+
+		assert elapsed < 0.5
+		assert len(requests) == 1
+	finally:
+		server.shutdown()
+		thread.join(timeout=1)
+		server.server_close()
 
 
 @pytest.mark.parametrize("base_url", [

@@ -8,7 +8,12 @@ from typing import Any, Callable
 from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
-from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
+from ..rate_limit import (
+	RateLimitUnavailable,
+	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
 from .contracts import (
 	ProfessionalClaim,
 	VerificationDimension,
@@ -46,7 +51,7 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 	"""Create verify/monitor routes; authenticate must return a trusted tenant principal."""
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
-	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
+	limiter = configure_tenant_rate_limiter(rate_limiter)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO")
@@ -68,7 +73,13 @@ def create_wsgi_app(service: ProfessionalVerificationService, authenticate: Auth
 			return _unauthorized(start_response)
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response)
-		decision = limiter.check(principal.tenant_id)
+		try:
+			decision = check_tenant_rate_limit(limiter, principal.tenant_id)
+		except RateLimitUnavailable:
+			return _json_response(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "rate_limiter_unavailable", "message": "Request limit cannot be verified"},
+			)
 		if not decision.allowed:
 			return _json_response(
 				start_response, HTTPStatus.TOO_MANY_REQUESTS, {"error": "rate_limited"},

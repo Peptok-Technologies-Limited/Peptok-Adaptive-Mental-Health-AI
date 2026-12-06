@@ -10,14 +10,35 @@ from psycopg.rows import dict_row
 from .postgres import PostgresDatabase
 
 
-def apply_postgres_migrations(dsn: str, *, environment: str) -> tuple[str, ...]:
-	PostgresDatabase.validate_dsn(dsn, environment=environment)
-	applied: list[str] = []
+def _load_migrations() -> tuple[tuple[str, str, str], ...]:
 	migration_root = files("pamha_core.data").joinpath("migrations", "postgresql")
 	migrations = sorted(
 		(item for item in migration_root.iterdir() if item.name.endswith(".sql")),
 		key=lambda item: item.name,
 	)
+	loaded = []
+	for migration in migrations:
+		migration_sql = migration.read_text(encoding="utf-8")
+		loaded.append((
+			migration.name.removesuffix(".sql"),
+			migration_sql,
+			hashlib.sha256(migration_sql.encode("utf-8")).hexdigest(),
+		))
+	return tuple(loaded)
+
+
+def postgres_migration_checksums() -> dict[str, str]:
+	"""Return checksums for every PostgreSQL migration shipped in this package."""
+	return {
+		version: checksum
+		for version, _, checksum in _load_migrations()
+	}
+
+
+def apply_postgres_migrations(dsn: str, *, environment: str) -> tuple[str, ...]:
+	PostgresDatabase.validate_dsn(dsn, environment=environment)
+	applied: list[str] = []
+	migrations = _load_migrations()
 	with psycopg.connect(dsn, row_factory=dict_row) as connection:
 		connection.execute("CREATE SCHEMA IF NOT EXISTS pamha")
 		connection.execute("""
@@ -27,10 +48,7 @@ def apply_postgres_migrations(dsn: str, *, environment: str) -> tuple[str, ...]:
 				applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 			)
 		""")
-		for migration in migrations:
-			sql = migration.read_text(encoding="utf-8")
-			version = migration.name.removesuffix(".sql")
-			checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+		for version, migration_sql, checksum in migrations:
 			existing = connection.execute(
 				"SELECT checksum_sha256 FROM pamha.schema_migrations WHERE version = %s",
 				(version,),
@@ -40,13 +58,16 @@ def apply_postgres_migrations(dsn: str, *, environment: str) -> tuple[str, ...]:
 					raise RuntimeError(f"Applied migration {version} has changed")
 				continue
 			with connection.transaction():
-				connection.execute(sql, prepare=False)
+				connection.execute(migration_sql, prepare=False)
 				connection.execute(
 					"INSERT INTO pamha.schema_migrations(version, checksum_sha256) VALUES (%s, %s)",
 					(version, checksum),
 				)
 			applied.append(version)
 	return tuple(applied)
+
+
+__all__ = ["apply_postgres_migrations", "postgres_migration_checksums"]
 
 
 def main() -> None:

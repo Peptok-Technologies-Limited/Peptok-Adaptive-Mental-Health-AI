@@ -25,18 +25,18 @@ These endpoints require an injected `RecommendationIntelligenceService`. Generat
 | POST | `/privacy` | Erase recommendation-owned records for `{ "subject_ref" }`; requires the host's privacy-erasure scope. |
 | GET | `/v1/health` | Unauthenticated process liveness only; it does not check dependencies. |
 
-Use the [intelligence documentation](../intelligence/README.md) for fact provenance, eligibility, Safety behavior, ranking semantics, and evaluation limits. A `high_relevance` label is not clinical urgency; recommendation relevance, calibrated confidence, engagement, and clinical effectiveness are distinct.
+Use the [intelligence documentation](../intelligence/README.md) for fact provenance, eligibility, Safety behavior, ranking semantics, and evaluation limits. The response's `ranking.factor_match_score` is an uncalibrated heuristic, not a probability. A `high_relevance` label is not clinical urgency; it is distinct from the central record's optional `relevance_score`, confidence, engagement, and clinical effectiveness.
 
 The API does not include tenant registration/credential issuance, consent creation/withdrawal, production usage analytics, or cursor-based pagination. The integrating operator provisions the `TenantPrincipal`, scopes, consent verifier, and tenant policy out of band. The limited reference evaluation reports are described below; do not treat liveness or `GET /status` as usage or readiness reporting.
 
 ## Evaluation events and reports
 
-These routes are available only when `RecommendationEvaluationAnalytics` is injected. Event writes require the `recommendations:evaluation:events:write` scope and current consent for `pamha.recommendations.evaluation_analytics`. Reports require `recommendations:evaluation:reports:read`; event records are tenant-scoped and the minimum-cohort setting suppresses small-cohort results. The accepted event object is defined in [event.schema.json](../evaluation/event.schema.json); unknown fields and narrative/free-text are rejected.
+These routes are available only when `RecommendationEvaluationAnalytics` is injected. Event writes require the `recommendations:evaluation:events:write` scope and current consent for `pamha.recommendations.evaluation_analytics`. Reports require `recommendations:evaluation:reports:read`; event records are tenant-scoped and the minimum-cohort setting suppresses small-cohort results. Reports accept only one complete, closed UTC calendar month (`since` inclusive and `until` exclusive); omitting both selects the prior month. A monthly release is persisted once with query and policy identities; it returns tenant-wide event and distinct-subject totals only, with no subgroup breakdowns. The accepted event object is defined in [event.schema.json](../evaluation/event.schema.json); unknown fields and narrative/free-text are rejected.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/evaluation/events` | Submit a consented, metadata-only event. Lifecycle events must reference an existing owned recommendation and its pillar; identical event IDs are idempotent. |
-| GET | `/evaluation/report?since=...&until=...` | Read aggregate counts for the authenticated tenant; the reference implementation is capped and reports `truncated` when the cap is reached. |
+| GET | `/evaluation/report?since=...&until=...` | Read the immutable monthly aggregate for the authenticated tenant; the reference implementation is capped and suppresses a report if the event cap is reached. |
 | GET | `/evaluation/operations` | Read in-process request metrics for the authenticated tenant; requires `recommendations:operations:metrics:read` and `RequestMetrics` injection. |
 
 This is a reference integration, not a production analytics system. Integrators submit events; generated/delivered events are not automatically captured by PAMHA-Core. Event summaries are caller-reported, metrics are not durable/tamper-proof, and SQLite is not encrypted at rest. The synthetic dataset and offline metric semantics are documented in the [evaluation reference](../evaluation/README.md). Metrics and feedback do not establish clinical effectiveness.

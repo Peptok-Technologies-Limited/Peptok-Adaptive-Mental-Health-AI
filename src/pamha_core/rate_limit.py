@@ -1,17 +1,33 @@
 from __future__ import annotations
 
+import logging
 import math
+import os
 import time
 from collections import OrderedDict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Lock
-from typing import Callable, Protocol
+from typing import Protocol
+
+_LOGGER = logging.getLogger("pamha_core.rate_limit")
+_HOSTED_ENVIRONMENTS = frozenset({"staging", "production"})
 
 
 @dataclass(frozen=True)
 class RateLimitDecision:
 	allowed: bool
 	retry_after_seconds: int = 0
+
+	def __post_init__(self) -> None:
+		if type(self.allowed) is not bool:
+			raise TypeError("allowed must be a boolean")
+		if (
+			isinstance(self.retry_after_seconds, bool)
+			or not isinstance(self.retry_after_seconds, int)
+			or self.retry_after_seconds < 0
+		):
+			raise ValueError("retry_after_seconds must be a non-negative integer")
 
 
 class TenantRateLimiter(Protocol):
@@ -39,7 +55,7 @@ class SlidingWindowTenantRateLimiter:
 		if not isinstance(max_tenants, int) or isinstance(max_tenants, bool) or max_tenants < 1:
 			raise ValueError("max_tenants must be a positive integer")
 		if not callable(clock):
-			raise ValueError("clock must be callable")
+			raise TypeError("clock must be callable")
 		self.max_requests = max_requests
 		self.window_seconds = float(window_seconds)
 		self.max_tenants = max_tenants
@@ -75,3 +91,52 @@ class SlidingWindowTenantRateLimiter:
 				)
 			requests.append(now)
 			return RateLimitDecision(True)
+
+
+class RateLimitUnavailable(RuntimeError):
+	"""A tenant rate-limit decision could not be verified reliably."""
+
+
+def configure_tenant_rate_limiter(
+	rate_limiter: TenantRateLimiter | None,
+	*,
+	max_requests: int = 120,
+) -> TenantRateLimiter:
+	environment = os.environ.get("PAMHA_ENVIRONMENT", "").strip()
+	hosted = environment in _HOSTED_ENVIRONMENTS
+	if rate_limiter is None:
+		if hosted:
+			raise RuntimeError(
+				"Staging and production require a deployment-wide tenant rate limiter",
+			)
+		return SlidingWindowTenantRateLimiter(max_requests=max_requests)
+	if not callable(getattr(rate_limiter, "check", None)):
+		raise TypeError("rate_limiter must implement check(tenant_id)")
+	if hosted and getattr(rate_limiter, "distributed", False) is not True:
+		raise RuntimeError(
+			"Staging and production require a deployment-wide tenant rate limiter",
+		)
+	return rate_limiter
+
+
+def check_tenant_rate_limit(
+	rate_limiter: TenantRateLimiter,
+	tenant_id: str,
+) -> RateLimitDecision:
+	try:
+		decision = rate_limiter.check(tenant_id)
+		if not isinstance(decision, RateLimitDecision):
+			raise TypeError("rate limiter returned an invalid decision")
+	except Exception as error:
+		_LOGGER.error(
+			"Tenant rate-limit decision failed",
+			extra={
+				"event": "tenant_rate_limit_unavailable",
+				"component": "rate_limiter",
+				"error_type": type(error).__name__,
+			},
+		)
+		raise RateLimitUnavailable(
+			"Tenant rate-limit decision is unavailable",
+		) from error
+	return decision

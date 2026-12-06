@@ -12,7 +12,12 @@ from urllib.parse import parse_qs, unquote
 from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..integration import TenantPrincipal
-from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
+from ..rate_limit import (
+	RateLimitUnavailable,
+	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
 from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
 from .intelligence import RecommendationIntelligenceService, RecommendationRequest
 from .models import RecommendationFeedback
@@ -59,7 +64,7 @@ def create_wsgi_app(
 		or max_request_bytes < 1
 	):
 		raise ValueError("max_request_bytes must be positive")
-	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
+	limiter = configure_tenant_rate_limiter(rate_limiter)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
@@ -109,7 +114,13 @@ def create_wsgi_app(
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response_with_request_id)
 		tenant_id = principal.tenant_id
-		decision = limiter.check(tenant_id)
+		try:
+			decision = check_tenant_rate_limit(limiter, tenant_id)
+		except RateLimitUnavailable:
+			return _response(
+				start_response_with_request_id, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "rate_limiter_unavailable", "message": "Request limit cannot be verified"},
+			)
 		if not decision.allowed:
 			return _response(
 				start_response_with_request_id, HTTPStatus.TOO_MANY_REQUESTS,

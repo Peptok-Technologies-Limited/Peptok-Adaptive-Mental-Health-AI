@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
@@ -9,7 +10,9 @@ from .repository import KnowledgeChunk, KnowledgeRepository
 if TYPE_CHECKING:
 	from ..intelligence.contracts import EngineRequestContext
 
+_LOGGER = logging.getLogger(__name__)
 _DECISION_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_REASON_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -18,6 +21,27 @@ class SafetyAssessment:
 	escalation_required: bool = False
 	reason_code: str = "allowed"
 	decision_ref: str | None = None
+
+	def __post_init__(self) -> None:
+		_validate_safety_assessment(self)
+
+
+def _validate_safety_assessment(assessment: SafetyAssessment) -> None:
+	if type(assessment.allowed) is not bool or type(assessment.escalation_required) is not bool:
+		raise TypeError("Safety assessment flags must be booleans")
+	if not isinstance(assessment.reason_code, str) or not _REASON_CODE.fullmatch(
+		assessment.reason_code,
+	):
+		raise ValueError("reason_code must be a valid identifier")
+	if assessment.decision_ref is not None and (
+		not isinstance(assessment.decision_ref, str)
+		or not _DECISION_REFERENCE.fullmatch(assessment.decision_ref)
+	):
+		raise ValueError("decision_ref must be an opaque reference")
+	if assessment.allowed and assessment.escalation_required:
+		raise ValueError("An allowed safety assessment cannot require escalation")
+	if assessment.escalation_required and assessment.decision_ref is None:
+		raise ValueError("Escalation requires a decision_ref")
 
 
 class SafetyGate(Protocol):
@@ -96,6 +120,44 @@ class KnowledgeRAG:
 		self.generator = generator
 		self.answer_validator = answer_validator
 
+	@staticmethod
+	def _safety_unavailable() -> RAGResponse:
+		return RAGResponse(
+			"safety_unavailable",
+			"",
+			(),
+			("A valid safety assessment is required before generation.",),
+		)
+
+	def _assess_safety(
+		self, query: str, context: tuple[KnowledgeChunk, ...],
+	) -> SafetyAssessment | None:
+		if self.safety_gate is None:
+			return None
+		try:
+			assessment = self.safety_gate.assess(query, context)
+		except (TypeError, ValueError, ConnectionError, TimeoutError) as exc:
+			_LOGGER.error(
+				"Knowledge safety assessment contract failed error_type=%s",
+				type(exc).__name__,
+			)
+			return None
+		if not isinstance(assessment, SafetyAssessment):
+			_LOGGER.error(
+				"Knowledge safety provider returned invalid result type=%s",
+				type(assessment).__name__,
+			)
+			return None
+		try:
+			_validate_safety_assessment(assessment)
+		except (TypeError, ValueError) as exc:
+			_LOGGER.error(
+				"Knowledge safety assessment validation failed error_type=%s",
+				type(exc).__name__,
+			)
+			return None
+		return assessment
+
 	def answer(
 		self,
 		tenant_id: str,
@@ -107,14 +169,9 @@ class KnowledgeRAG:
 		purpose: str = "internal",
 		inference_context: EngineRequestContext | None = None,
 	) -> RAGResponse:
-		if self.safety_gate is None:
-			return RAGResponse(
-				"safety_unavailable", "",
-				(), ("A configured safety assessment is required before generation.",),
-			)
-		assessment = self.safety_gate.assess(query, ())
-		if not isinstance(assessment, SafetyAssessment):
-			raise TypeError("Safety gate must return SafetyAssessment")
+		assessment = self._assess_safety(query, ())
+		if assessment is None:
+			return self._safety_unavailable()
 		if not assessment.allowed or assessment.escalation_required:
 			escalating = assessment.escalation_required
 			return RAGResponse(
@@ -134,9 +191,9 @@ class KnowledgeRAG:
 				"no_reliable_knowledge", "",
 				(), ("No approved, current, permissioned knowledge matched this request.",),
 			)
-		context_assessment = self.safety_gate.assess(query, retrieval.chunks)
-		if not isinstance(context_assessment, SafetyAssessment):
-			raise TypeError("Safety gate must return SafetyAssessment")
+		context_assessment = self._assess_safety(query, retrieval.chunks)
+		if context_assessment is None:
+			return self._safety_unavailable()
 		if not context_assessment.allowed or context_assessment.escalation_required:
 			escalating = context_assessment.escalation_required
 			return RAGResponse(

@@ -4,6 +4,7 @@ import base64
 import io
 import json
 from datetime import date
+from pathlib import Path
 
 from test_knowledge_repository import (
 	DOCUMENT,
@@ -15,6 +16,7 @@ from test_knowledge_repository import (
 from pamha_core.consent import ConsentVerificationUnavailable
 from pamha_core.integration import TenantPrincipal
 from pamha_core.knowledge.api import create_wsgi_app
+from pamha_core.knowledge.orchestration import ANSWER_PURPOSE, HandoffReceipt
 from pamha_core.knowledge.rag import RAGResponse
 from pamha_core.knowledge.repository import KnowledgeRepository
 from pamha_core.recommendations.rate_limit import SlidingWindowTenantRateLimiter
@@ -48,7 +50,7 @@ def conversation_request(messages, **fields):
 
 def build_app(
 	tmp_path, *, rate_limiter=None, rag=None, escalation_router=None,
-	conversation_consent_verifier=None,
+	conversation_consent_verifier=None, answer_consent_verifier=None,
 ):
 	repository = KnowledgeRepository(
 		tmp_path / "knowledge.sqlite", tmp_path / "documents", KNOWLEDGE_DIR,
@@ -58,6 +60,8 @@ def build_app(
 		TENANT, "integration-client",
 		frozenset({
 			"knowledge:read", "knowledge:answer", "knowledge:admin", "knowledge:review",
+			"knowledge:escalation:read", "knowledge:escalation:manage",
+			"knowledge:escalation:acknowledge",
 		}),
 		),
 		"rights": TenantPrincipal(
@@ -82,6 +86,7 @@ def build_app(
 		rag=rag,
 		escalation_router=escalation_router,
 		conversation_consent_verifier=conversation_consent_verifier,
+		answer_consent_verifier=answer_consent_verifier,
 		rate_limiter=rate_limiter,
 	)
 	return app, repository
@@ -251,6 +256,54 @@ def test_knowledge_health_subject_deletion_and_query_limits(tmp_path):
 	assert not repo.contains_subject(TENANT, "subject:knowledge-test")
 
 
+def test_knowledge_api_reports_partial_raw_file_erasure_and_allows_retry(
+	tmp_path, monkeypatch,
+):
+	app, repo = build_app(tmp_path)
+	subject_ref = "integration-client"
+	repo.register_source(TENANT, source(), subject_ref)
+	result = repo.ingest_bytes(
+		TENANT, "source-test", "reference.txt", DOCUMENT, item_metadata(), subject_ref,
+	)
+	with repo._connect() as connection:
+		row = connection.execute(
+			"SELECT raw_path FROM documents WHERE document_id = ?",
+			(result.document_id,),
+		).fetchone()
+	raw_path = Path(row["raw_path"])
+	original_unlink = Path.unlink
+
+	def fail_raw_file_unlink(path, *args, **kwargs):
+		if path == raw_path:
+			raise PermissionError("test-only unlink failure")
+		return original_unlink(path, *args, **kwargs)
+
+	monkeypatch.setattr(Path, "unlink", fail_raw_file_unlink)
+	status, partial, _ = call(
+		app, "/v1/admin/knowledge/subjects/delete", "POST",
+		{"subject_ref": subject_ref},
+	)
+	assert status.startswith("503")
+	assert partial["error"] == "erasure_incomplete"
+	assert partial["status"] == "partial"
+	assert partial["deleted_knowledge_records"] > 0
+	assert partial["pending_raw_files"] == 1
+	assert repo.contains_subject(TENANT, subject_ref)
+	assert raw_path.is_file()
+
+	monkeypatch.setattr(Path, "unlink", original_unlink)
+	status, complete, _ = call(
+		app, "/v1/admin/knowledge/subjects/delete", "POST",
+		{"subject_ref": subject_ref},
+	)
+	assert status.startswith("200")
+	assert complete["status"] == "complete"
+	assert complete["deleted_knowledge_records"] == 0
+	assert complete["pending_raw_files"] == 0
+	assert not repo.contains_subject(TENANT, subject_ref)
+	assert not raw_path.exists()
+
+
 def test_knowledge_api_rate_limit_and_rag_unavailable(tmp_path):
 	limiter = SlidingWindowTenantRateLimiter(max_requests=1)
 	app, _ = build_app(tmp_path, rate_limiter=limiter)
@@ -298,12 +351,12 @@ def test_conversation_api_accepts_stateless_text_and_voice_transcripts(tmp_path)
 	)
 	assert consent.calls == [(
 		TENANT, CONVERSATION_SUBJECT, CONVERSATION_CONSENT,
-		"pamha.conversation.process",
+		ANSWER_PURPOSE,
 	)]
 	context = rag.calls[0][2]["inference_context"]
 	assert context.subject_ref == CONVERSATION_SUBJECT
 	assert context.consent_ref == CONVERSATION_CONSENT
-	assert context.purpose == "pamha.conversation.process"
+	assert context.purpose == ANSWER_PURPOSE
 
 	status, text_response, _ = call(
 		app, "/v1/knowledge/conversations", "POST",
@@ -334,12 +387,26 @@ def test_conversation_api_routes_crisis_handoff_without_generating_a_reply(tmp_p
 
 		def route(self, principal, *, request_id, decision_ref):
 			self.call = (principal.tenant_id, request_id, decision_ref)
-			return "handoff:opaque-1"
+			return HandoffReceipt(
+				"handoff:opaque-1", "dispatched", "pending", 0,
+			)
+
+		def retry(self, principal, *, request_id, handoff_ref):
+			return HandoffReceipt(handoff_ref, "retrying", "pending", 1)
+
+		def get_status(self, principal, *, handoff_ref):
+			return HandoffReceipt(handoff_ref, "dispatched", "pending", 0)
+
+		def acknowledge(
+			self, principal, *, request_id, handoff_ref, acknowledgement_ref,
+		):
+			return HandoffReceipt(handoff_ref, "dispatched", "acknowledged", 0)
 
 	router = Router()
+	consent = ConversationConsent()
 	app, _ = build_app(
 		tmp_path, rag=EscalatingRAG(), escalation_router=router,
-		conversation_consent_verifier=ConversationConsent(),
+		conversation_consent_verifier=consent,
 	)
 	status, response, _ = call(
 		app, "/v1/knowledge/conversations", "POST",
@@ -350,11 +417,31 @@ def test_conversation_api_routes_crisis_handoff_without_generating_a_reply(tmp_p
 	assert response["escalation_required"] is True
 	assert response["reply"] == ""
 	assert response["citations"] == []
-	assert response["handoff_status"] == "routed"
+	assert response["dispatch_status"] == "dispatched"
+	assert response["acknowledgement_status"] == "pending"
 	assert response["handoff_ref"] == "handoff:opaque-1"
+	assert response["retry_count"] == 0
 	assert router.call[0] == TENANT
 	assert router.call[2] == "safety-decision:opaque-1"
 	assert "private crisis text" not in str(router.call)
+
+	status, answer_response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "I need immediate help.",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
+	assert status.startswith("200")
+	assert answer_response["status"] == "escalation_required"
+	assert answer_response["answer"] == ""
+	assert answer_response["dispatch_status"] == "dispatched"
+	assert answer_response["acknowledgement_status"] == "pending"
+	assert answer_response["handoff_ref"] == "handoff:opaque-1"
+
+	assert [authorization_call[3] for authorization_call in consent.calls] == [
+		ANSWER_PURPOSE, ANSWER_PURPOSE,
+	]
 
 
 def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_path):
@@ -384,6 +471,17 @@ def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_
 	assert response["error"] == "safety_unavailable"
 	assert response["reply"] == ""
 
+	status, response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "hello",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
+	assert status.startswith("503")
+	assert response["error"] == "safety_unavailable"
+	assert response["answer"] == ""
+
 	class EscalatingRAG:
 		def answer(self, tenant_id, query, **kwargs):
 			return RAGResponse(
@@ -402,6 +500,141 @@ def test_conversation_api_withholds_without_configured_safety_or_escalation(tmp_
 	assert response["error"] == "escalation_unavailable"
 	assert response["escalation_required"] is True
 	assert response["reply"] == ""
+	assert response["dispatch_status"] == "unavailable"
+	assert response["acknowledgement_status"] == "unavailable"
+
+
+def test_handoff_lifecycle_returns_host_retry_and_acknowledgement_state(tmp_path):
+	class Router:
+		def __init__(self):
+			self.calls = []
+
+		def route(self, principal, *, request_id, decision_ref):
+			raise AssertionError("This test only exercises lifecycle operations")
+
+		def get_status(self, principal, *, handoff_ref):
+			self.calls.append(("status", handoff_ref))
+			return HandoffReceipt(handoff_ref, "dispatched", "pending", 1)
+
+		def retry(self, principal, *, request_id, handoff_ref):
+			self.calls.append(("retry", request_id, handoff_ref))
+			return HandoffReceipt(handoff_ref, "retrying", "pending", 2)
+
+		def acknowledge(
+			self, principal, *, request_id, handoff_ref, acknowledgement_ref,
+		):
+			self.calls.append(("acknowledge", handoff_ref, acknowledgement_ref))
+			return HandoffReceipt(handoff_ref, "dispatched", "acknowledged", 2)
+
+	router = Router()
+	app, _ = build_app(tmp_path, escalation_router=router)
+
+	status, response, _ = call(
+		app, "/v1/knowledge/escalations/handoff:opaque-1", "GET",
+	)
+	assert status.startswith("200")
+	assert response["dispatch_status"] == "dispatched"
+	assert response["acknowledgement_status"] == "pending"
+	assert response["retry_count"] == 1
+
+	status, response, _ = call(
+		app, "/v1/knowledge/escalations/handoff:opaque-1/retry", "POST", {},
+	)
+	assert status.startswith("200")
+	assert response["dispatch_status"] == "retrying"
+	assert response["acknowledgement_status"] == "pending"
+	assert response["retry_count"] == 2
+
+	status, response, _ = call(
+		app, "/v1/knowledge/escalations/handoff:opaque-1/acknowledge", "POST",
+		{"acknowledgement_ref": "ack:verified-human-contact"},
+	)
+	assert status.startswith("200")
+	assert response["dispatch_status"] == "dispatched"
+	assert response["acknowledgement_status"] == "acknowledged"
+	assert router.calls[1][0] == "retry"
+	assert router.calls[2] == (
+		"acknowledge", "handoff:opaque-1", "ack:verified-human-contact",
+	)
+
+
+def test_answer_requires_same_explicit_consent_as_conversation(tmp_path):
+	class RAG:
+		def __init__(self):
+			self.calls = 0
+
+		def answer(self, tenant_id, query, **kwargs):
+			self.calls += 1
+			return RAGResponse("grounded", "reply", (), ())
+
+	rag = RAG()
+	consent = ConversationConsent(authorized=False)
+	app, _ = build_app(
+		tmp_path, rag=rag, answer_consent_verifier=consent,
+	)
+
+	status, response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "hello",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
+	assert status.startswith("403")
+	assert response["error"] == "forbidden"
+
+	status, response, _ = call(
+		app, "/v1/knowledge/conversations", "POST",
+		conversation_request([{"role": "user", "content": "hello"}]),
+	)
+	assert status.startswith("403")
+	assert response["error"] == "forbidden"
+	assert rag.calls == 0
+
+
+def test_answer_reports_dispatch_failure_without_claiming_human_acknowledgement(tmp_path):
+	class EscalatingRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse(
+				"escalation_required", "", (), (), True, "safety-decision:opaque-1",
+			)
+
+	class FailingRouter:
+		def route(self, principal, *, request_id, decision_ref):
+			raise TimeoutError("host workflow timeout")
+
+		def retry(self, principal, *, request_id, handoff_ref):
+			raise AssertionError("Unexpected retry")
+
+		def get_status(self, principal, *, handoff_ref):
+			raise AssertionError("Unexpected status lookup")
+
+		def acknowledge(
+			self, principal, *, request_id, handoff_ref, acknowledgement_ref,
+		):
+			raise AssertionError("Unexpected acknowledgement")
+
+	app, _ = build_app(
+		tmp_path,
+		rag=EscalatingRAG(),
+		escalation_router=FailingRouter(),
+		conversation_consent_verifier=ConversationConsent(),
+	)
+	status, response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "I need immediate help.",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
+
+	assert status.startswith("503")
+	assert response["error"] == "escalation_unavailable"
+	assert response["escalation_required"] is True
+	assert response["answer"] == ""
+	assert response["dispatch_status"] == "unavailable"
+	assert response["acknowledgement_status"] == "unavailable"
+	assert response["handoff_ref"] is None
 
 
 def test_conversation_api_fails_closed_for_missing_denied_or_unavailable_consent(tmp_path):
@@ -419,6 +652,15 @@ def test_conversation_api_fails_closed_for_missing_denied_or_unavailable_consent
 	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", payload)
 	assert status.startswith("503")
 	assert response["error"] == "authorization_unavailable"
+	status, response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "private text",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
+	assert status.startswith("503")
+	assert response["error"] == "authorization_unavailable"
 
 	denied = ConversationConsent(authorized=False)
 	app, _ = build_app(
@@ -434,6 +676,16 @@ def test_conversation_api_fails_closed_for_missing_denied_or_unavailable_consent
 		conversation_consent_verifier=unavailable,
 	)
 	status, response, _ = call(app, "/v1/knowledge/conversations", "POST", payload)
+	assert status.startswith("503")
+	assert response["error"] == "authorization_unavailable"
+	assert rag.calls == 0
+	status, response, _ = call(
+		app, "/v1/knowledge/answer", "POST", {
+			"query": "private text",
+			"subject_ref": CONVERSATION_SUBJECT,
+			"consent_ref": CONVERSATION_CONSENT,
+		},
+	)
 	assert status.startswith("503")
 	assert response["error"] == "authorization_unavailable"
 	assert rag.calls == 0
