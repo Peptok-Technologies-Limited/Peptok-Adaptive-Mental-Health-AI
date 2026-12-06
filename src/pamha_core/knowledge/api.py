@@ -23,7 +23,12 @@ from ..rate_limit import (
 	TenantRateLimiter,
 )
 from .rag import KnowledgeRAG
-from .repository import KnowledgeError, KnowledgeNotFoundError, KnowledgeRepository
+from .repository import (
+	KnowledgeConflictError,
+	KnowledgeError,
+	KnowledgeNotFoundError,
+	KnowledgeRepository,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_REQUEST_BYTES = 5_000_000
@@ -252,6 +257,10 @@ def create_wsgi_app(
 			return _response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
 		except KnowledgeNotFoundError:
 			return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+		except KnowledgeConflictError as exc:
+			return _response(start_response, HTTPStatus.CONFLICT, {
+				"error": "version_conflict", "message": str(exc),
+			})
 		except (ValueError, KeyError, TypeError, binascii.Error, json.JSONDecodeError) as exc:
 			return _response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, {
 				"error": "invalid_request", "message": str(exc),
@@ -353,7 +362,8 @@ def _admin_dispatch(
 		source = _read_json(environ, maximum)
 		repository.register_source(principal.tenant_id, source, principal.subject)
 		return _response(start_response, HTTPStatus.CREATED, {
-			"source_id": source["source_id"], "review_status": "pending",
+			"source_id": source["source_id"], "record_version": source["record_version"],
+			"review_status": "pending",
 		})
 	if path == "/v1/admin/knowledge/documents" and method == "POST":
 		_require_scope(principal, "knowledge:admin")
@@ -376,26 +386,43 @@ def _admin_dispatch(
 		)
 		return _response(start_response, HTTPStatus.ACCEPTED, {
 			"document_id": result.document_id, "status": result.status,
-			"item_ids": list(result.item_ids), "error": result.error,
+			"item_ids": list(result.item_ids),
+			"item_versions": dict(result.item_versions),
+			"error": result.error,
 		})
 	if path == "/v1/admin/knowledge/source-review" and method == "POST":
-		_require_scope(principal, "knowledge:review")
+		_require_reviewer(principal, "knowledge:review:rights", "knowledge_rights_reviewer")
 		payload = _read_json(environ, maximum)
-		required = {
-			"source_id", "decision", "reviewer_role", "reviewed_on",
-			"clinical_review_status",
-		}
+		required = {"source_id", "decision", "reviewed_on", "expected_version"}
 		if not required.issubset(payload) or set(payload) - required - {"notes_ref"}:
 			raise ValueError("Source review request fields are invalid")
-		source = repository.review_source(
+		source = repository.review_source_rights(
 			principal.tenant_id, payload["source_id"], payload["decision"],
-			principal.subject, payload["reviewer_role"], payload["reviewed_on"],
-			clinical_review_status=payload["clinical_review_status"],
+			principal.subject, payload["reviewed_on"], payload["expected_version"],
 			notes_ref=payload.get("notes_ref"),
 		)
 		return _response(start_response, HTTPStatus.OK, {
 			"source_id": source["source_id"], "record_version": source["record_version"],
 			"review_status": source["review_status"],
+			"rights_review_status": source["rights_review"]["status"],
+			"clinical_review_status": source["clinical_review"]["status"],
+		})
+	if path == "/v1/admin/knowledge/source-clinical-review" and method == "POST":
+		_require_reviewer(principal, "knowledge:review:clinical", "knowledge_clinical_reviewer")
+		payload = _read_json(environ, maximum)
+		required = {"source_id", "decision", "reviewed_on", "expected_version"}
+		if not required.issubset(payload) or set(payload) - required - {"notes_ref"}:
+			raise ValueError("Source clinical review request fields are invalid")
+		source = repository.review_source_clinical(
+			principal.tenant_id, payload["source_id"], payload["decision"],
+			principal.subject, payload["reviewed_on"], payload["expected_version"],
+			notes_ref=payload.get("notes_ref"),
+		)
+		return _response(start_response, HTTPStatus.OK, {
+			"source_id": source["source_id"], "record_version": source["record_version"],
+			"review_status": source["review_status"],
+			"rights_review_status": source["rights_review"]["status"],
+			"clinical_review_status": source["clinical_review"]["status"],
 		})
 	if path == "/v1/admin/knowledge/source-update" and method == "POST":
 		_require_scope(principal, "knowledge:admin")
@@ -412,21 +439,52 @@ def _admin_dispatch(
 	if path == "/v1/admin/knowledge/item-review" and method == "POST":
 		_require_scope(principal, "knowledge:review")
 		payload = _read_json(environ, maximum)
-		required = {
-			"item_id", "decision", "reviewer_role", "reviewed_on",
-			"clinical_review_status",
-		}
+		required = {"item_id", "decision", "reviewed_on", "expected_version"}
 		if not required.issubset(payload) or set(payload) - required - {"notes_ref"}:
 			raise ValueError("Item review request fields are invalid")
 		item = repository.review_item(
 			principal.tenant_id, payload["item_id"], payload["decision"],
-			principal.subject, payload["reviewer_role"], payload["reviewed_on"],
-			clinical_review_status=payload["clinical_review_status"],
+			principal.subject, payload["reviewed_on"], payload["expected_version"],
 			notes_ref=payload.get("notes_ref"),
 		)
 		return _response(start_response, HTTPStatus.OK, {
 			"item_id": item["item_id"], "record_version": item["record_version"],
-			"review_status": item["review_status"], "index_status": item["index_status"],
+			"review_status": item["review_status"],
+			"clinical_review_status": item["clinical_review_status"],
+			"safety_review_status": item["safety_review_status"],
+			"index_status": item["index_status"],
+		})
+	if path == "/v1/admin/knowledge/item-clinical-review" and method == "POST":
+		_require_reviewer(principal, "knowledge:review:clinical", "knowledge_clinical_reviewer")
+		payload = _read_json(environ, maximum)
+		required = {"item_id", "decision", "reviewed_on", "expected_version"}
+		if not required.issubset(payload) or set(payload) - required - {"notes_ref"}:
+			raise ValueError("Item clinical review request fields are invalid")
+		item = repository.review_item_clinical(
+			principal.tenant_id, payload["item_id"], payload["decision"],
+			principal.subject, payload["reviewed_on"], payload["expected_version"],
+			notes_ref=payload.get("notes_ref"),
+		)
+		return _response(start_response, HTTPStatus.OK, {
+			"item_id": item["item_id"], "record_version": item["record_version"],
+			"clinical_review_status": item["clinical_review_status"],
+			"safety_review_status": item["safety_review_status"],
+		})
+	if path == "/v1/admin/knowledge/item-safety-review" and method == "POST":
+		_require_reviewer(principal, "knowledge:review:safety", "knowledge_safety_reviewer")
+		payload = _read_json(environ, maximum)
+		required = {"item_id", "decision", "reviewed_on", "expected_version"}
+		if not required.issubset(payload) or set(payload) - required - {"notes_ref"}:
+			raise ValueError("Item safety review request fields are invalid")
+		item = repository.review_item_safety(
+			principal.tenant_id, payload["item_id"], payload["decision"],
+			principal.subject, payload["reviewed_on"], payload["expected_version"],
+			notes_ref=payload.get("notes_ref"),
+		)
+		return _response(start_response, HTTPStatus.OK, {
+			"item_id": item["item_id"], "record_version": item["record_version"],
+			"safety_review_status": item["safety_review_status"],
+			"index_status": item["index_status"],
 		})
 	if path == "/v1/admin/knowledge/source-withdraw" and method == "POST":
 		_require_scope(principal, "knowledge:review")
@@ -508,6 +566,12 @@ def _authenticate(environ: dict[str, Any], authenticate: Authenticator) -> Tenan
 def _require_scope(principal: TenantPrincipal, scope: str) -> None:
 	if scope not in principal.scopes:
 		raise PermissionError("Missing required scope")
+
+
+def _require_reviewer(principal: TenantPrincipal, scope: str, role: str) -> None:
+	_require_scope(principal, scope)
+	if role not in principal.roles:
+		raise PermissionError("Missing required reviewer role")
 
 
 def _read_json(environ: dict[str, Any], maximum: int) -> dict[str, Any]:

@@ -169,7 +169,8 @@ class TaxonomyRegistry:
 		required = {
 			"item_id", "title", "content_ref", "content_sha256", "domain_id", "subdomain_ids",
 			"source_id", "source_version", "evidence_classification", "confidence", "applicable_populations",
-			"geographic_relevance", "languages", "clinical_review_status", "review_status",
+			"geographic_relevance", "languages", "clinical_review_status", "safety_review_status",
+			"reviewer_refs", "review_status",
 			"record_version", "updated_on",
 		}
 		missing = required.difference(item)

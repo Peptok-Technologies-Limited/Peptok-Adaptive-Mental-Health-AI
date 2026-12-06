@@ -36,6 +36,8 @@ Implemented metrics:
 
 No ranking metric is calculated by assuming missing labels are negative. The included dataset has no relevance judgments, so its relevance-ranking metrics are correctly unavailable. Its target-pillar and prior-exposure expectations are synthetic contract fixtures only. No ranking changes or score weights are proposed based on this dataset.
 
+`EvaluationAcceptancePolicy` can enforce caller-supplied minimum case count, Safety contract pass rate, nDCG, and label-coverage thresholds. The caller must identify the approved policy and evidence references; missing required ranking metrics fail acceptance. This is a gate, not a source of approved thresholds: no production acceptance policy, reviewed dataset, or real-pipeline quality result is present. A separate synthetic integration test exercises the actual recommendation engine through the offline evaluator but is not quality evidence.
+
 ## Pillar-specific criteria to use with future reviewed datasets
 
 - **Content:** eligibility, source/rights status, language/format match, freshness, explicit relevance labels, and repeated exposure.

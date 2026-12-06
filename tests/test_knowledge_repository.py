@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -15,12 +16,17 @@ from pamha_core.knowledge.rag import (
 )
 from pamha_core.knowledge.repository import (
 	EmbeddingUnavailableError,
+	KnowledgeConflictError,
 	KnowledgeRepository,
 )
 
 KNOWLEDGE_DIR = Path(__file__).parents[1] / "knowledge"
 TENANT = "tenant-test"
 ACTOR = "reviewer:test"
+RIGHTS_REVIEWER = "reviewer:rights"
+CLINICAL_REVIEWER = "reviewer:clinical"
+CONTENT_REVIEWER = "reviewer:content"
+SAFETY_REVIEWER = "reviewer:safety"
 REVIEWED = date.today().isoformat()
 DOCUMENT = (
 	b"Approved synthetic educational reference about sleep and stress. "
@@ -133,9 +139,27 @@ def repository(tmp_path, embedding=None):
 def approve_source(repo, source_data=None):
 	source_data = source_data or source()
 	repo.register_source(TENANT, source_data, ACTOR)
-	return repo.review_source(
-		TENANT, source_data["source_id"], "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
+	rights_approved = repo.review_source_rights(
+		TENANT, source_data["source_id"], "approved", RIGHTS_REVIEWER,
+		REVIEWED, "1",
+	)
+	return repo.review_source_clinical(
+		TENANT, source_data["source_id"], "approved", CLINICAL_REVIEWER,
+		REVIEWED, rights_approved["record_version"],
+	)
+
+
+def approve_item(repo, item_id, expected_version="1"):
+	content_approved = repo.review_item(
+		TENANT, item_id, "approved", CONTENT_REVIEWER, REVIEWED, expected_version,
+	)
+	clinical_approved = repo.review_item_clinical(
+		TENANT, item_id, "approved", CLINICAL_REVIEWER, REVIEWED,
+		content_approved["record_version"],
+	)
+	return repo.review_item_safety(
+		TENANT, item_id, "approved", SAFETY_REVIEWER, REVIEWED,
+		clinical_approved["record_version"],
 	)
 
 
@@ -146,10 +170,7 @@ def ingest_and_approve_item(repo, content=DOCUMENT):
 	)
 	assert result.status == "processed_pending_review"
 	assert len(result.item_ids) == 1
-	repo.review_item(
-		TENANT, result.item_ids[0], "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
-	)
+	approve_item(repo, result.item_ids[0])
 	return result.document_id, result.item_ids[0]
 
 
@@ -190,22 +211,126 @@ def test_ingestion_approval_keyword_retrieval_and_tenant_isolation(tmp_path):
 	)
 	assert result.status == "processed_pending_review"
 	assert repo.search(TENANT, "sleep", mode="keyword").chunks == ()
-	item = repo.review_item(
-		TENANT, result.item_ids[0], "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
-	)
+	item = approve_item(repo, result.item_ids[0])
 	assert item["index_status"] == "indexed"
 	result = repo.search(TENANT, "sleep routines", mode="hybrid")
 	assert result.used_modes == ("keyword",)
 	assert result.chunks[0].item_id == item["item_id"]
 	assert result.chunks[0].source["source_id"] == "source-test"
-	assert result.chunks[0].metadata["source_version"] == "2"
-	assert result.chunks[0].source["record_version"] == "2"
+	assert result.chunks[0].metadata["source_version"] == "3"
+	assert result.chunks[0].source["record_version"] == "3"
 	assert result.chunks[0].source_locator == "reference.txt#line:1-1"
 	assert repo.search("tenant-other", "sleep", mode="keyword").chunks == ()
 	assert repo.search(TENANT, "sleep", filters={"domain_id": "psychology"}).chunks == ()
 	with pytest.raises(EmbeddingUnavailableError):
 		repo.search(TENANT, "sleep", mode="semantic")
+
+
+def test_source_rights_and_clinical_reviews_are_independent_and_versioned(tmp_path):
+	repo = repository(tmp_path)
+	source_data = source()
+	source_data["clinical_review"]["status"] = "not_required"
+	with pytest.raises(ValueError, match="pending clinical review"):
+		repo.register_source(TENANT, source_data, ACTOR)
+	source_data = source()
+	repo.register_source(TENANT, source_data, ACTOR)
+	with pytest.raises(PermissionError, match="independent"):
+		repo.review_source_rights(
+			TENANT, source_data["source_id"], "approved", ACTOR, REVIEWED, "1",
+		)
+	rights = repo.review_source_rights(
+		TENANT, source_data["source_id"], "approved", RIGHTS_REVIEWER, REVIEWED, "1",
+	)
+	assert rights["record_version"] == "2"
+	assert rights["review_status"] == "pending"
+	with pytest.raises(PermissionError, match="independent"):
+		repo.review_source_clinical(
+			TENANT, source_data["source_id"], "approved", RIGHTS_REVIEWER,
+			REVIEWED, rights["record_version"],
+		)
+	with pytest.raises(KnowledgeConflictError):
+		repo.review_source_clinical(
+			TENANT, source_data["source_id"], "approved", CLINICAL_REVIEWER,
+			REVIEWED, "1",
+		)
+	clinical = repo.review_source_clinical(
+		TENANT, source_data["source_id"], "approved", CLINICAL_REVIEWER,
+		REVIEWED, rights["record_version"],
+	)
+	assert clinical["review_status"] == "approved"
+	assert clinical["rights_review"]["reviewer_ref"] == RIGHTS_REVIEWER
+	assert clinical["clinical_review"]["reviewer_ref"] == CLINICAL_REVIEWER
+	with pytest.raises(KnowledgeConflictError):
+		repo.review_source_rights(
+			TENANT, source_data["source_id"], "approved", RIGHTS_REVIEWER,
+			REVIEWED, clinical["record_version"],
+		)
+	assert [event["action"] for event in repo.audit_events(
+		TENANT, entity_type="source", entity_id=source_data["source_id"],
+	)[:2]] == ["source_clinical_reviewed", "source_rights_reviewed"]
+
+
+def test_item_safety_review_is_required_and_independent_before_retrieval(tmp_path):
+	repo = repository(tmp_path)
+	approve_source(repo)
+	result = repo.ingest_bytes(
+		TENANT, "source-test", "reference.txt", DOCUMENT, item_metadata(), ACTOR,
+	)
+	item_id = result.item_ids[0]
+	assert result.item_versions == ((item_id, "1"),)
+	assert repo.search(TENANT, "sleep", mode="keyword").chunks == ()
+
+	content = repo.review_item(
+		TENANT, item_id, "approved", CONTENT_REVIEWER, REVIEWED, "1",
+	)
+	assert content["safety_review_status"] == "pending"
+	assert repo.search(TENANT, "sleep", mode="keyword").chunks == ()
+	with pytest.raises(PermissionError, match="different reviewer"):
+		repo.review_item_clinical(
+			TENANT, item_id, "approved", CONTENT_REVIEWER, REVIEWED,
+			content["record_version"],
+		)
+	clinical = repo.review_item_clinical(
+		TENANT, item_id, "approved", CLINICAL_REVIEWER, REVIEWED,
+		content["record_version"],
+	)
+	assert repo.search(TENANT, "sleep", mode="keyword").chunks == ()
+	with pytest.raises(PermissionError, match="different reviewer"):
+		repo.review_item_safety(
+			TENANT, item_id, "approved", CLINICAL_REVIEWER, REVIEWED,
+			clinical["record_version"],
+		)
+	safety = repo.review_item_safety(
+		TENANT, item_id, "approved", SAFETY_REVIEWER, REVIEWED,
+		clinical["record_version"],
+	)
+	assert safety["safety_review_status"] == "approved"
+	assert safety["index_status"] == "indexed"
+	assert repo.search(TENANT, "sleep", mode="keyword").chunks
+	assert "reviewer_refs" not in repo.search(TENANT, "sleep").chunks[0].metadata
+	with pytest.raises(KnowledgeConflictError):
+		repo.review_item_safety(
+			TENANT, item_id, "approved", SAFETY_REVIEWER, REVIEWED,
+			clinical["record_version"],
+		)
+
+
+def test_legacy_item_without_safety_review_state_is_not_retrievable(tmp_path):
+	repo = repository(tmp_path)
+	_, item_id = ingest_and_approve_item(repo)
+	with repo._connect() as connection:
+		row = connection.execute(
+			"SELECT record_version, metadata_json FROM items "
+			"WHERE tenant_id = ? AND item_id = ? AND is_current = 1",
+			(TENANT, item_id),
+		).fetchone()
+		metadata = json.loads(row["metadata_json"])
+		metadata.pop("safety_review_status")
+		connection.execute(
+			"UPDATE items SET metadata_json = ? WHERE tenant_id = ? AND item_id = ? AND record_version = ?",
+			(json.dumps(metadata), TENANT, item_id, row["record_version"]),
+		)
+	assert repo.search(TENANT, "sleep", mode="keyword").chunks == ()
 
 
 def test_third_party_retrieval_requires_redistribution_permission(tmp_path):
@@ -214,10 +339,7 @@ def test_third_party_retrieval_requires_redistribution_permission(tmp_path):
 	result = repo.ingest_bytes(
 		TENANT, "source-test", "reference.txt", DOCUMENT, item_metadata(), ACTOR,
 	)
-	repo.review_item(
-		TENANT, result.item_ids[0], "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
-	)
+	approve_item(repo, result.item_ids[0])
 	assert repo.search(TENANT, "sleep", purpose="internal").chunks
 	assert repo.search(TENANT, "sleep", purpose="third_party").chunks == ()
 
@@ -230,13 +352,10 @@ def test_version_update_requires_review_and_source_withdrawal_blocks_retrieval(t
 	pending = repo.update_item(TENANT, item_id, updated_text, {}, ACTOR)
 	assert pending["review_status"] == "pending"
 	assert repo.search(TENANT, "sleep routines").chunks[0].item_version == old["record_version"]
-	new = repo.review_item(
-		TENANT, item_id, "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
-	)
-	assert new["record_version"] == "4"
-	assert new["previous_record_version"] == "3"
-	assert repo.search(TENANT, "recovery routines").chunks[0].item_version == "4"
+	new = approve_item(repo, item_id, pending["record_version"])
+	assert new["record_version"] == "8"
+	assert new["previous_record_version"] == "7"
+	assert repo.search(TENANT, "recovery routines").chunks[0].item_version == "8"
 	repo.withdraw_source(TENANT, "source-test", ACTOR, "Source withdrawn in test")
 	assert repo.search(TENANT, "sleep").chunks == ()
 
@@ -252,26 +371,30 @@ def test_source_updates_create_pending_versions_and_revoke_old_eligibility(tmp_p
 		}},
 		ACTOR,
 	)
-	assert updated["record_version"] == "3"
+	assert updated["record_version"] == "4"
 	assert updated["review_status"] == "pending"
 	assert repo.search(TENANT, "sleep").chunks == ()
 	with pytest.raises(PermissionError, match="permissions"):
-		repo.review_source(
-			TENANT, "source-test", "approved", ACTOR, "qualified reviewer",
-			REVIEWED, clinical_review_status="approved",
+		repo.review_source_rights(
+			TENANT, "source-test", "approved", RIGHTS_REVIEWER,
+			REVIEWED, updated["record_version"],
 		)
-	repo.update_source(
+	updated_again = repo.update_source(
 		TENANT, "source-test",
 		{"title": "Updated synthetic source", "license": current["license"]},
 		ACTOR,
 	)
-	repo.review_source(
-		TENANT, "source-test", "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
+	rights_approved = repo.review_source_rights(
+		TENANT, "source-test", "approved", RIGHTS_REVIEWER,
+		REVIEWED, updated_again["record_version"],
+	)
+	repo.review_source_clinical(
+		TENANT, "source-test", "approved", CLINICAL_REVIEWER,
+		REVIEWED, rights_approved["record_version"],
 	)
 	chunk = repo.search(TENANT, "sleep").chunks[0]
-	assert chunk.source["record_version"] == "2"
-	assert chunk.source["current_record_version"] == "5"
+	assert chunk.source["record_version"] == "3"
+	assert chunk.source["current_record_version"] == "7"
 
 
 def test_duplicate_document_and_failed_extraction_are_audited(tmp_path):
@@ -349,10 +472,7 @@ def test_collection_and_cultural_context_filters(tmp_path):
 	result = repo.ingest_bytes(
 		TENANT, "source-test", "reference.txt", DOCUMENT, metadata, ACTOR,
 	)
-	repo.review_item(
-		TENANT, result.item_ids[0], "approved", ACTOR, "qualified reviewer",
-		REVIEWED, clinical_review_status="approved",
-	)
+	approve_item(repo, result.item_ids[0])
 	assert repo.search(
 		TENANT, "sleep", filters={"collection_id": "human_wellbeing"},
 	).chunks

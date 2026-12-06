@@ -4,9 +4,10 @@ import copy
 import hashlib
 import json
 import math
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 _PILLARS = frozenset({"REC-001", "REC-002", "REC-003", "REC-004"})
 _SAFETY_ACTIONS = frozenset({"allow", "restrict", "withhold", "escalate"})
@@ -70,6 +71,62 @@ class EvaluationResult:
 			"diversity_metrics": self.diversity_metrics,
 			"repetition_metrics": self.repetition_metrics,
 			"cases": list(self.cases),
+		}
+
+
+@dataclass(frozen=True)
+class EvaluationAcceptancePolicy:
+	policy_id: str
+	version: str
+	approved_by: str
+	approval_ref: str
+	minimum_case_count: int
+	minimum_safety_contract_pass_rate: float
+	minimum_ndcg_at_k: float
+	minimum_label_coverage: float
+
+	def __post_init__(self) -> None:
+		for name in ("policy_id", "version", "approved_by", "approval_ref"):
+			value = getattr(self, name)
+			if not isinstance(value, str) or not value.strip():
+				raise ValueError(f"{name} must be a non-empty reference")
+		if (
+			not isinstance(self.minimum_case_count, int)
+			or isinstance(self.minimum_case_count, bool)
+			or self.minimum_case_count < 1
+		):
+			raise ValueError("minimum_case_count must be a positive integer")
+		for name in (
+			"minimum_safety_contract_pass_rate", "minimum_ndcg_at_k",
+			"minimum_label_coverage",
+		):
+			value = getattr(self, name)
+			if (
+				isinstance(value, bool) or not isinstance(value, (int, float))
+				or not math.isfinite(value) or not 0 <= value <= 1
+			):
+				raise ValueError(f"{name} must be finite and between 0 and 1")
+
+
+@dataclass(frozen=True)
+class EvaluationAcceptanceResult:
+	policy_id: str
+	policy_version: str
+	approved_by: str
+	approval_ref: str
+	run_fingerprint: str
+	passed: bool
+	failed_checks: tuple[str, ...]
+
+	def to_dict(self) -> dict[str, Any]:
+		return {
+			"policy_id": self.policy_id,
+			"policy_version": self.policy_version,
+			"approved_by": self.approved_by,
+			"approval_ref": self.approval_ref,
+			"run_fingerprint": self.run_fingerprint,
+			"passed": self.passed,
+			"failed_checks": list(self.failed_checks),
 		}
 
 
@@ -341,7 +398,7 @@ def run_offline_evaluation(
 		run_fingerprint=fingerprint, case_count=len(results),
 		pass_count=sum(1 for result in results if result["passed"]),
 		safety_contract_pass_count=safety_pass_count,
-		by_pillar=pillar_counts, 		ranking_metrics=aggregated_metrics,
+		by_pillar=pillar_counts, ranking_metrics=aggregated_metrics,
 		personalization_metrics={
 			"case_count": len(personalization_hits),
 			"target_pillar_hit_rate": (
@@ -362,6 +419,40 @@ def run_offline_evaluation(
 			),
 		},
 		cases=tuple(results),
+	)
+
+
+def evaluate_acceptance(
+	result: EvaluationResult, policy: EvaluationAcceptancePolicy,
+) -> EvaluationAcceptanceResult:
+	if not isinstance(result, EvaluationResult):
+		raise TypeError("result must be an EvaluationResult")
+	if not isinstance(policy, EvaluationAcceptancePolicy):
+		raise TypeError("policy must be an EvaluationAcceptancePolicy")
+	safety_rate = (
+		result.safety_contract_pass_count / result.case_count
+		if result.case_count else 0.0
+	)
+	measurements = {
+		"minimum_case_count": result.case_count >= policy.minimum_case_count,
+		"minimum_safety_contract_pass_rate": (
+			safety_rate >= policy.minimum_safety_contract_pass_rate
+		),
+		"minimum_ndcg_at_k": (
+			result.ranking_metrics["ndcg_at_k"] is not None
+			and result.ranking_metrics["ndcg_at_k"] >= policy.minimum_ndcg_at_k
+		),
+		"minimum_label_coverage": (
+			result.ranking_metrics["label_coverage"] is not None
+			and result.ranking_metrics["label_coverage"] >= policy.minimum_label_coverage
+		),
+	}
+	failed = tuple(name for name, passed in measurements.items() if not passed)
+	return EvaluationAcceptanceResult(
+		policy_id=policy.policy_id, policy_version=policy.version,
+		approved_by=policy.approved_by, approval_ref=policy.approval_ref,
+		run_fingerprint=result.run_fingerprint, passed=not failed,
+		failed_checks=failed,
 	)
 
 

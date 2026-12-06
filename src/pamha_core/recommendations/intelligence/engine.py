@@ -38,6 +38,7 @@ from .contracts import (
 	RecommendationRequest,
 	SafetyAction,
 	SafetyDirective,
+	SafetyEscalationRouter,
 	SafetyProvider,
 )
 from .interpretation import ContextInterpreter
@@ -62,6 +63,7 @@ class RecommendationIntelligenceService:
 		feedback_service: RecommendationFeedbackService,
 		context_sources: tuple[Any, ...] = (), *,
 		retention_policy: DataRetentionPolicy | None = None,
+		escalation_router: SafetyEscalationRouter | None = None,
 	):
 		self.repository = repository
 		self.consent_verifier = consent_verifier
@@ -70,6 +72,7 @@ class RecommendationIntelligenceService:
 		self.policy_provider = policy_provider
 		self.ranking_configuration = ranking_configuration
 		self.feedback_service = feedback_service
+		self.escalation_router = escalation_router
 		self.context_aggregator = ContextAggregator(consent_verifier, context_sources)
 		validate_retention_policy(retention_policy)
 		self.retention_policy = retention_policy
@@ -89,7 +92,26 @@ class RecommendationIntelligenceService:
 		decision_id = str(uuid.uuid4())
 		now = datetime.now(timezone.utc)
 		if directive.action in {SafetyAction.WITHHOLD, SafetyAction.ESCALATE}:
-			status = "safety_withheld" if directive.action == SafetyAction.WITHHOLD else "safety_escalation_required"
+			dispatch_ref = None
+			if directive.action == SafetyAction.ESCALATE:
+				if self.escalation_router is None:
+					raise RuntimeError("A human escalation router is required for Safety escalation")
+				try:
+					dispatch_ref = self._opaque(
+						self.escalation_router.route(
+							principal, request.subject_ref,
+							request_id=directive.decision_ref,
+							decision_ref=directive.decision_ref,
+						),
+						"human escalation receipt",
+					)
+				except Exception as error:
+					_LOGGER.exception("Recommendation Safety escalation dispatch failed")
+					raise RuntimeError("Recommendation Safety escalation is unavailable") from error
+			status = (
+				"safety_withheld" if directive.action == SafetyAction.WITHHOLD
+				else "safety_escalation_dispatched"
+			)
 			result = {
 				"decision_id": decision_id,
 				"status": status,
@@ -98,6 +120,8 @@ class RecommendationIntelligenceService:
 				"recommendations": [],
 				"safety_directive": directive.to_dict(),
 				"unavailable_context_sources": list(context.unavailable_sources),
+				"dispatch_ref": dispatch_ref,
+				"human_acknowledged": None,
 			}
 			self._store_decision(principal, request.subject_ref, result)
 			return result
@@ -110,7 +134,7 @@ class RecommendationIntelligenceService:
 		)
 		excluded_refs = self._excluded_resource_refs(
 			principal.tenant_id, request.subject_ref, policy,
-			enabled=preferences.personalization_enabled,
+			enabled=preferences.personalization_enabled or request.request_more,
 		)
 		without_repeats = tuple(
 			item for item in eligible if item.resource_ref not in excluded_refs
@@ -279,15 +303,27 @@ class RecommendationIntelligenceService:
 		subject_ref = self._opaque(subject_ref, "subject_ref")
 		deleted = 0
 		for record_type in (_RECOMMENDATION_RECORD, _DECISION_RECORD, "recommendation_feedback"):
-			for record in self.repository.list(
-				principal.tenant_id, record_type, owner_ref=subject_ref, limit=500,
-			):
-				record_id = record.get("recommendation", {}).get("recommendation_id") if record_type == _RECOMMENDATION_RECORD else record.get("feedback_id", record.get("decision_id"))
-				if record_id and self.repository.delete(
-					principal.tenant_id, record_type, record_id,
-					actor_ref=principal.subject, owner_ref=subject_ref,
-				):
-					deleted += 1
+			while True:
+				records = self.repository.list(
+					principal.tenant_id, record_type, owner_ref=subject_ref, limit=500,
+				)
+				if not records:
+					break
+				deleted_page = 0
+				for record in records:
+					record_id = (
+						record.get("recommendation", {}).get("recommendation_id")
+						if record_type == _RECOMMENDATION_RECORD
+						else record.get("feedback_id", record.get("decision_id"))
+					)
+					if record_id and self.repository.delete(
+						principal.tenant_id, record_type, record_id,
+						actor_ref=principal.subject, owner_ref=subject_ref,
+					):
+						deleted += 1
+						deleted_page += 1
+				if deleted_page == 0:
+					raise RuntimeError("Recommendation history reset could not make progress")
 		return {"deleted_records": deleted}
 
 	def status(self, principal: TenantPrincipal) -> dict[str, Any]:
@@ -301,6 +337,7 @@ class RecommendationIntelligenceService:
 				source.source_module for source in self.context_aggregator.sources
 			],
 			"safety_adapter_configured": self.safety_provider is not None,
+			"escalation_router_configured": self.escalation_router is not None,
 		}
 
 	def _serialize_candidate(
@@ -406,6 +443,7 @@ class RecommendationIntelligenceService:
 			"policy_version": result["policy_version"],
 			"generated_at": result["generated_at"],
 			"safety_action": result.get("safety_directive", {}).get("action"),
+			"dispatch_ref": result.get("dispatch_ref"),
 		}
 		self.repository.create(
 			principal.tenant_id, _DECISION_RECORD, record["decision_id"], subject_ref,

@@ -2,13 +2,13 @@
 
 ## Current artifact status
 
-The repository currently provides Python source, setuptools packaging metadata, API factories, an SDK, examples and tests. It does not provide a production API entry point, production WSGI server, container image, environment-specific configuration, secrets integration, database migration tool, staging or production deployment, release automation, or rollback mechanism. No deployment has been performed.
+The repository provides Python source, a general WSGI API factory, and a fail-closed `create_production_wsgi_app` assembly gate. The gate requires a staging/production PostgreSQL repository, shared repository use, configured Safety/handoff/verification/community providers, coordinated deletion, and a deployment-wide rate limiter. It is not a production entry point or deployment: there is no production WSGI server, environment-specific configuration, secrets integration, database migration tool, staging or production deployment, release automation, or rollback mechanism. No deployment has been performed.
 
 ## Environment separation
 
 Create separate development, test, staging and production resources and credentials. Do not use production user data in development/test. Use synthetic data for tests. Keep signing keys, database credentials and provider secrets in an approved secret manager; never in source control, `.env` committed files, container layers, URLs, logs or SDK clients.
 
-The application is dependency-injected. The deployment wrapper must construct the tenant authenticator, consent verifier, PAMHA-Safety/Verify adapters, repository and services from validated environment configuration. Fail startup if required production dependencies are absent, insecure storage is selected, or a required policy is invalid. No such production wrapper/configuration contract is implemented yet.
+The application is dependency-injected. The assembly gate checks several required production dependencies, but the host must still construct the tenant authenticator, consent verifier, PAMHA-Safety/Verify adapters, repository and services from validated environment configuration. Fail startup if required production dependencies are absent, insecure storage is selected, or a required policy is invalid. Provider ownership, secrets/configuration, server lifecycle, and deployment wiring remain unimplemented.
 
 ## Build and verification
 

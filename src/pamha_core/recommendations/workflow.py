@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
+from typing import Any, ClassVar
 
+from ..integration import TenantPrincipal, authorize_tenant
 from .models import Recommendation, RecommendationStatus
+from .storage import RecommendationRepository
 from .validation import RecommendationBundle, RecommendationValidationService
 
 
@@ -93,7 +96,7 @@ class ApprovalEvent:
 class RecommendationApprovalWorkflow:
 	"""In-memory approval state machine; persist exported events in deployment storage."""
 
-	_ALLOWED_TRANSITIONS = {
+	_ALLOWED_TRANSITIONS: ClassVar[dict[RecommendationStatus, set[RecommendationStatus]]] = {
 		RecommendationStatus.DRAFT: {RecommendationStatus.PENDING_REVIEW, RecommendationStatus.ARCHIVED},
 		RecommendationStatus.PENDING_REVIEW: {
 			RecommendationStatus.APPROVED, RecommendationStatus.DRAFT, RecommendationStatus.ARCHIVED,
@@ -287,3 +290,227 @@ class RecommendationApprovalWorkflow:
 		self._events.append(event)
 		self._bundles[recommendation_id] = updated_bundle
 		return updated_bundle
+
+
+class DurableRecommendationApprovalService:
+	"""Tenant-scoped approval authority backed by a versioned recommendation repository."""
+
+	_RECORD_TYPE = "recommendation_approval_workflow"
+	_SCOPES: ClassVar[dict[str, str]] = {
+		"register": "recommendations:approval:register",
+		"submit": "recommendations:approval:submit",
+		"approve": "recommendations:approval:approve",
+		"activate": "recommendations:approval:activate",
+		"suspend": "recommendations:approval:suspend",
+		"archive": "recommendations:approval:archive",
+		"read": "recommendations:approval:read",
+	}
+
+	def __init__(
+		self, repository: RecommendationRepository,
+		validator: RecommendationValidationService,
+	) -> None:
+		self._repository = repository
+		self._validator = validator
+
+	def register(
+		self, principal: TenantPrincipal, bundle: RecommendationBundle,
+	) -> dict[str, Any]:
+		self._authorize(principal, "register", {ApprovalRole.EDITOR, ApprovalRole.ADMIN})
+		if not isinstance(bundle, RecommendationBundle):
+			raise TypeError("bundle must be a RecommendationBundle")
+		if bundle.recommendation.status is not RecommendationStatus.DRAFT:
+			raise ValueError("New recommendations must start in draft")
+		self._validator.validate(bundle)
+		return self._repository.create(
+			principal.tenant_id, self._RECORD_TYPE,
+			bundle.recommendation.recommendation_id, None,
+			{"bundle": bundle.to_dict(), "events": []},
+			actor_ref=principal.subject, retain_history=True,
+		)
+
+	def get(
+		self, principal: TenantPrincipal, recommendation_id: str,
+	) -> dict[str, Any]:
+		self._authorize(principal, "read", {ApprovalRole.EDITOR, ApprovalRole.REVIEWER,
+			ApprovalRole.CLINICAL_REVIEWER, ApprovalRole.SAFETY_REVIEWER,
+			ApprovalRole.PUBLISHER, ApprovalRole.ADMIN})
+		record = self._repository.get(
+			principal.tenant_id, self._RECORD_TYPE, recommendation_id,
+		)
+		if record is None:
+			raise ValueError("Approval workflow not found")
+		return record
+
+	def submit_for_review(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...] = (),
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "submit", {ApprovalRole.EDITOR, ApprovalRole.ADMIN})
+		return self._transition(
+			principal, role, recommendation_id, RecommendationStatus.PENDING_REVIEW,
+			ApprovalDecision.SUBMITTED, reason, change_refs,
+		)
+
+	def approve(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...] = (),
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "approve", {
+			ApprovalRole.REVIEWER, ApprovalRole.CLINICAL_REVIEWER,
+			ApprovalRole.SAFETY_REVIEWER, ApprovalRole.ADMIN,
+		})
+		record, bundle = self._load(principal.tenant_id, recommendation_id)
+		if bundle.recommendation.status not in {
+			RecommendationStatus.PENDING_REVIEW, RecommendationStatus.SUSPENDED,
+		}:
+			raise ValueError("Only pending or suspended recommendations can be approved")
+		latest_submission = next(
+			(
+				event for event in reversed(record["events"])
+				if isinstance(event, dict) and event.get("decision") == ApprovalDecision.SUBMITTED.value
+			),
+			None,
+		)
+		if latest_submission is None or latest_submission.get("reviewer_ref") == principal.subject:
+			raise PermissionError("Recommendation approval requires a reviewer other than its submitter")
+		self._validator.validate(bundle, require_approval_ready=True)
+		safety = bundle.safety_metadata or bundle.recommendation.safety_metadata
+		if safety is not None and safety.professional_review_required and role not in {
+			ApprovalRole.CLINICAL_REVIEWER, ApprovalRole.SAFETY_REVIEWER, ApprovalRole.ADMIN,
+		}:
+			raise PermissionError("Clinical or safety reviewer approval is required")
+		return self._save_transition(
+			principal, record, bundle, role, RecommendationStatus.APPROVED,
+			ApprovalDecision.APPROVED, reason, change_refs,
+		)
+
+	def activate(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...] = (),
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "activate", {ApprovalRole.PUBLISHER, ApprovalRole.ADMIN})
+		record, bundle = self._load(principal.tenant_id, recommendation_id)
+		if bundle.recommendation.status is not RecommendationStatus.APPROVED:
+			raise ValueError("Only approved recommendations can be activated")
+		self._validator.validate(bundle, require_approval_ready=True)
+		safety = bundle.safety_metadata or bundle.recommendation.safety_metadata
+		if safety is not None and safety.safety_level.value == "restricted":
+			raise ValueError("Restricted recommendations cannot be activated")
+		return self._save_transition(
+			principal, record, bundle, role, RecommendationStatus.ACTIVE,
+			ApprovalDecision.ACTIVATED, reason, change_refs,
+		)
+
+	def suspend(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...] = (),
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "suspend", {ApprovalRole.SAFETY_REVIEWER, ApprovalRole.ADMIN})
+		return self._transition(
+			principal, role, recommendation_id, RecommendationStatus.SUSPENDED,
+			ApprovalDecision.SUSPENDED, reason, change_refs,
+		)
+
+	def archive(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...] = (),
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "archive", {ApprovalRole.ADMIN})
+		return self._transition(
+			principal, role, recommendation_id, RecommendationStatus.ARCHIVED,
+			ApprovalDecision.ARCHIVED, reason, change_refs,
+		)
+
+	def request_changes(
+		self, principal: TenantPrincipal, recommendation_id: str, *,
+		reason: str, change_refs: tuple[str, ...],
+	) -> dict[str, Any]:
+		role = self._authorize(principal, "approve", {
+			ApprovalRole.REVIEWER, ApprovalRole.CLINICAL_REVIEWER,
+			ApprovalRole.SAFETY_REVIEWER, ApprovalRole.ADMIN,
+		})
+		if not change_refs:
+			raise ValueError("change_refs are required when requesting changes")
+		return self._transition(
+			principal, role, recommendation_id, RecommendationStatus.DRAFT,
+			ApprovalDecision.CHANGES_REQUESTED, reason, change_refs,
+		)
+
+	def _transition(
+		self, principal: TenantPrincipal, role: ApprovalRole,
+		recommendation_id: str, target: RecommendationStatus,
+		decision: ApprovalDecision, reason: str, change_refs: tuple[str, ...],
+	) -> dict[str, Any]:
+		record, bundle = self._load(principal.tenant_id, recommendation_id)
+		return self._save_transition(
+			principal, record, bundle, role, target, decision, reason, change_refs,
+		)
+
+	def _save_transition(
+		self, principal: TenantPrincipal, record: dict[str, Any],
+		bundle: RecommendationBundle, role: ApprovalRole,
+		target: RecommendationStatus, decision: ApprovalDecision,
+		reason: str, change_refs: tuple[str, ...],
+	) -> dict[str, Any]:
+		if not isinstance(reason, str) or not reason.strip():
+			raise ValueError("reason is required for every lifecycle transition")
+		if not isinstance(change_refs, tuple) or any(
+			not isinstance(value, str) or not value.strip() for value in change_refs
+		):
+			raise ValueError("change_refs must be a tuple of non-empty references")
+		if len(change_refs) != len(set(change_refs)):
+			raise ValueError("change_refs must not contain duplicates")
+		current = bundle.recommendation.status
+		if target not in RecommendationApprovalWorkflow._ALLOWED_TRANSITIONS[current]:
+			raise ValueError(f"Transition {current.value} -> {target.value} is not allowed")
+		now = datetime.now(timezone.utc)
+		updated_bundle = replace(
+			bundle,
+			recommendation=replace(bundle.recommendation, status=target, updated_at=now),
+		)
+		self._validator.validate(updated_bundle)
+		event = ApprovalEvent(
+			event_id=str(uuid.uuid4()),
+			recommendation_id=bundle.recommendation.recommendation_id,
+			from_status=current, to_status=target, decision=decision,
+			reviewer_ref=principal.subject, reviewer_role=role,
+			occurred_at=now, reason=reason, change_refs=change_refs,
+		)
+		data = {
+			"bundle": updated_bundle.to_dict(),
+			"events": [*record["events"], event.to_dict()],
+		}
+		return self._repository.update(
+			principal.tenant_id, self._RECORD_TYPE,
+			bundle.recommendation.recommendation_id, data,
+			expected_version=record["record_version"], actor_ref=principal.subject,
+			retain_history=True,
+		)
+
+	def _load(
+		self, tenant_id: str, recommendation_id: str,
+	) -> tuple[dict[str, Any], RecommendationBundle]:
+		record = self._repository.get(tenant_id, self._RECORD_TYPE, recommendation_id)
+		if record is None:
+			raise ValueError("Approval workflow not found")
+		bundle = RecommendationBundle.from_dict(record["bundle"])
+		if not isinstance(record.get("events"), list):
+			raise RuntimeError("Approval workflow event history is invalid")
+		return record, bundle
+
+	@classmethod
+	def _authorize(
+		cls, principal: TenantPrincipal, action: str,
+		roles: set[ApprovalRole],
+	) -> ApprovalRole:
+		if not isinstance(principal, TenantPrincipal):
+			raise TypeError("principal must be a trusted TenantPrincipal")
+		authorize_tenant(principal, principal.tenant_id, cls._SCOPES[action])
+		matching = [
+			role for role in ApprovalRole
+			if role in roles and role.value in principal.roles
+		]
+		if not matching:
+			raise PermissionError("Authenticated recommendation approval role is required")
+		return ApprovalRole.ADMIN if ApprovalRole.ADMIN in matching else matching[0]

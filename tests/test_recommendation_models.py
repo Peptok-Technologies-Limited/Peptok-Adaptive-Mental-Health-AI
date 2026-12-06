@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from pamha_core.integration import TenantPrincipal
 from pamha_core.recommendations import (
 	ApprovalActor,
 	ApprovalRole,
@@ -11,6 +12,7 @@ from pamha_core.recommendations import (
 	ContentFormat,
 	ContentRecommendation,
 	CopingToolRecommendation,
+	DurableRecommendationApprovalService,
 	EligibilityContext,
 	EligibilityRules,
 	EvidenceQuality,
@@ -33,6 +35,7 @@ from pamha_core.recommendations import (
 	SafetyLevel,
 	SafetyMetadata,
 	SourceType,
+	SQLiteRecommendationRepository,
 	SupportGroupFormat,
 	SupportGroupRecommendation,
 )
@@ -568,6 +571,66 @@ def test_clinical_review_requires_clinical_or_safety_reviewer(
 		"rec-001", ApprovalActor("safety:synthetic", ApprovalRole.SAFETY_REVIEWER),
 		NOW, reason="Synthetic safety review",
 	)
+
+
+def test_durable_approval_service_authenticates_roles_and_persists_transitions(
+	registry: RecommendationRegistry, validator: RecommendationValidationService,
+	tmp_path: Path,
+):
+	repository = SQLiteRecommendationRepository(tmp_path / "approval.sqlite")
+	service = DurableRecommendationApprovalService(repository, validator)
+	editor = TenantPrincipal(
+		"tenant:approval", "editor:authenticated",
+		frozenset({"recommendations:approval:register", "recommendations:approval:submit"}),
+		frozenset({ApprovalRole.EDITOR.value}),
+	)
+	reviewer = TenantPrincipal(
+		"tenant:approval", "reviewer:authenticated",
+		frozenset({"recommendations:approval:approve"}),
+		frozenset({ApprovalRole.REVIEWER.value}),
+	)
+	publisher = TenantPrincipal(
+		"tenant:approval", "publisher:authenticated",
+		frozenset({"recommendations:approval:activate"}),
+		frozenset({ApprovalRole.PUBLISHER.value}),
+	)
+	spoofed = TenantPrincipal(
+		"tenant:approval", "user:authenticated",
+		frozenset({"recommendations:approval:register"}),
+	)
+	bundle = build_bundle(registry)
+
+	with pytest.raises(PermissionError, match="Authenticated recommendation approval role"):
+		service.register(spoofed, bundle)
+
+	service.register(editor, bundle)
+	service.submit_for_review(editor, "rec-001", reason="Review requested")
+	submitter_reviewer = TenantPrincipal(
+		"tenant:approval", editor.subject,
+		frozenset({"recommendations:approval:approve"}),
+		frozenset({ApprovalRole.EDITOR.value, ApprovalRole.REVIEWER.value}),
+	)
+	with pytest.raises(PermissionError, match="other than its submitter"):
+		service.approve(submitter_reviewer, "rec-001", reason="Self-approval")
+	service.approve(reviewer, "rec-001", reason="Review completed")
+	result = service.activate(publisher, "rec-001", reason="Approved release")
+	assert RecommendationBundle.from_dict(result["bundle"]).recommendation.status is RecommendationStatus.ACTIVE
+	assert [event["decision"] for event in result["events"]] == [
+		"submitted", "approved", "activated",
+	]
+
+	restarted = DurableRecommendationApprovalService(repository, validator)
+	persisted = restarted.get(
+		TenantPrincipal(
+			"tenant:approval", "reviewer:authenticated",
+			frozenset({"recommendations:approval:read"}),
+			frozenset({ApprovalRole.REVIEWER.value}),
+		),
+		"rec-001",
+	)
+	assert [event["reviewer_ref"] for event in persisted["events"]] == [
+		"editor:authenticated", "reviewer:authenticated", "publisher:authenticated",
+	]
 
 
 def test_schema_contracts_are_loadable_and_model_required_fields_are_declared():
