@@ -53,15 +53,32 @@ def build_app(
 	repository = KnowledgeRepository(
 		tmp_path / "knowledge.sqlite", tmp_path / "documents", KNOWLEDGE_DIR,
 	)
-	principal = TenantPrincipal(
+	principals = {
+		"valid": TenantPrincipal(
 		TENANT, "integration-client",
 		frozenset({
 			"knowledge:read", "knowledge:answer", "knowledge:admin", "knowledge:review",
 		}),
-	)
+		),
+		"rights": TenantPrincipal(
+			TENANT, "rights-reviewer", frozenset({"knowledge:review:rights"}),
+			frozenset({"knowledge_rights_reviewer"}),
+		),
+		"clinical": TenantPrincipal(
+			TENANT, "clinical-reviewer", frozenset({"knowledge:review:clinical"}),
+			frozenset({"knowledge_clinical_reviewer"}),
+		),
+		"content": TenantPrincipal(
+			TENANT, "content-reviewer", frozenset({"knowledge:review"}),
+		),
+		"safety": TenantPrincipal(
+			TENANT, "safety-reviewer", frozenset({"knowledge:review:safety"}),
+			frozenset({"knowledge_safety_reviewer"}),
+		),
+	}
 	app = create_wsgi_app(
 		repository,
-		lambda token: principal if token == "valid" else None,
+		lambda token: principals.get(token),
 		rag=rag,
 		escalation_router=escalation_router,
 		conversation_consent_verifier=conversation_consent_verifier,
@@ -111,6 +128,12 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 	)
 	assert status.startswith("201")
 	assert body["review_status"] == "pending"
+	assert body["record_version"] == "1"
+	status, _, _ = call(app, "/v1/admin/knowledge/source-review", "POST", {
+		"source_id": source_data["source_id"], "decision": "approved",
+		"expected_version": "1", "reviewed_on": date.today().isoformat(),
+	})
+	assert status.startswith("403")
 	status, body, _ = call(app, "/v1/admin/knowledge/documents", "POST", {
 		"source_id": source_data["source_id"], "file_name": "payload.exe",
 		"content_base64": base64.b64encode(b"not executable").decode("ascii"),
@@ -121,9 +144,19 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 
 	status, _, _ = call(app, "/v1/admin/knowledge/source-review", "POST", {
 		"source_id": source_data["source_id"], "decision": "approved",
-		"reviewer_role": "qualified reviewer", "reviewed_on": date.today().isoformat(),
-		"clinical_review_status": "approved",
-	})
+		"expected_version": "1", "reviewed_on": date.today().isoformat(),
+		"reviewer_role": "knowledge_safety_reviewer",
+	}, token="rights")
+	assert status.startswith("422")
+	status, reviewed, _ = call(app, "/v1/admin/knowledge/source-review", "POST", {
+		"source_id": source_data["source_id"], "decision": "approved",
+		"expected_version": "1", "reviewed_on": date.today().isoformat(),
+	}, token="rights")
+	assert status.startswith("200")
+	status, reviewed, _ = call(app, "/v1/admin/knowledge/source-clinical-review", "POST", {
+		"source_id": source_data["source_id"], "decision": "approved",
+		"expected_version": reviewed["record_version"], "reviewed_on": date.today().isoformat(),
+	}, token="clinical")
 	assert status.startswith("200")
 	status, uploaded, _ = call(app, "/v1/admin/knowledge/documents", "POST", {
 		"source_id": source_data["source_id"], "file_name": "reference.txt",
@@ -132,17 +165,34 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 	})
 	assert status.startswith("202")
 	item_id = uploaded["item_ids"][0]
+	assert uploaded["item_versions"] == {item_id: "1"}
 	status, _, _ = call(app, "/v1/admin/knowledge/item-review", "POST", {
 		"item_id": item_id, "decision": "approved",
-		"reviewer_role": "qualified reviewer", "reviewed_on": date.today().isoformat(),
-		"clinical_review_status": "approved",
-	})
+		"expected_version": "1", "reviewed_on": date.today().isoformat(),
+		"reviewer_role": "knowledge_safety_reviewer",
+	}, token="content")
+	assert status.startswith("422")
+	status, reviewed, _ = call(app, "/v1/admin/knowledge/item-review", "POST", {
+		"item_id": item_id, "decision": "approved",
+		"expected_version": "1", "reviewed_on": date.today().isoformat(),
+	}, token="content")
+	assert status.startswith("200")
+	status, reviewed, _ = call(app, "/v1/admin/knowledge/item-clinical-review", "POST", {
+		"item_id": item_id, "decision": "approved",
+		"expected_version": reviewed["record_version"], "reviewed_on": date.today().isoformat(),
+	}, token="clinical")
+	assert status.startswith("200")
+	status, _, _ = call(app, "/v1/admin/knowledge/item-safety-review", "POST", {
+		"item_id": item_id, "decision": "approved",
+		"expected_version": reviewed["record_version"], "reviewed_on": date.today().isoformat(),
+	}, token="safety")
 	assert status.startswith("200")
 
 	status, response, _ = call(app, "/v1/knowledge/search", "POST", {"query": "sleep"})
 	assert status.startswith("200")
 	assert response["results"][0]["source"]["source_id"] == source_data["source_id"]
 	assert "rights_review" not in response["results"][0]["source"]
+	assert "reviewer_refs" not in response["results"][0]["metadata"]
 	assert repo.audit_events(TENANT, entity_type="retrieval")
 
 

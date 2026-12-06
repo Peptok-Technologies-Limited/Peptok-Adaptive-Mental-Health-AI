@@ -69,7 +69,7 @@
       "status": "reference_available",
       "required_services": ["knowledge"],
       "route_prefixes": ["/v1/knowledge", "/v1/admin/knowledge"],
-      "scopes": ["knowledge:read", "knowledge:answer"],
+      "scopes": ["knowledge:read", "knowledge:answer", "knowledge:admin", "knowledge:review", "knowledge:review:rights", "knowledge:review:clinical", "knowledge:review:safety", "knowledge:audit"],
       "description": "Provides governed taxonomy, knowledge retrieval, and optional guarded answer routes.",
       "limitations": ["Clinical safety and generation providers are injected; taxonomy is not clinical advice."]
     },

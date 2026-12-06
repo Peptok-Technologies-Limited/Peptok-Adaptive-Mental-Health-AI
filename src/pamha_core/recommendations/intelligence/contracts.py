@@ -387,6 +387,13 @@ class SafetyProvider(Protocol):
 	) -> SafetyDirective: ...
 
 
+class SafetyEscalationRouter(Protocol):
+	def route(
+		self, principal: TenantPrincipal, subject_ref: str, *,
+		request_id: str, decision_ref: str,
+	) -> str: ...
+
+
 class RecommendationPolicyProvider(Protocol):
 	def for_tenant(self, tenant_id: str) -> RecommendationPolicy: ...
 
@@ -410,5 +417,6 @@ __all__ = [
 	"RecommendationRequest",
 	"SafetyAction",
 	"SafetyDirective",
+	"SafetyEscalationRouter",
 	"SafetyProvider",
 ]

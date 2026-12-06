@@ -39,6 +39,10 @@ class KnowledgeNotFoundError(KnowledgeError):
 	pass
 
 
+class KnowledgeConflictError(KnowledgeError):
+	pass
+
+
 class KnowledgePermissionError(PermissionError):
 	pass
 
@@ -53,6 +57,7 @@ class IngestionResult:
 	status: str
 	item_ids: tuple[str, ...] = ()
 	error: str | None = None
+	item_versions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -350,8 +355,8 @@ class KnowledgeRepository:
 		self.taxonomy.validate_source(source)
 		if source["rights_review"]["status"] != "pending" or source["review_status"] not in {"draft", "pending"}:
 			raise ValueError("New sources must start pending rights and governance review")
-		if source["clinical_review"]["status"] not in {"pending", "not_required"}:
-			raise ValueError("New sources must start with pending or explicitly not-required clinical review")
+		if source["clinical_review"]["status"] != "pending":
+			raise ValueError("New sources must start with pending clinical review")
 		with self._connect() as connection:
 			try:
 				connection.execute(
@@ -363,27 +368,33 @@ class KnowledgeRepository:
 			self._audit(connection, tenant_id, actor, "source_registered", "source",
 						source["source_id"], {"record_version": source["record_version"]})
 
-	def review_source(
+	def review_source_rights(
 		self,
 		tenant_id: str,
 		source_id: str,
 		decision: str,
 		reviewer: str,
-		reviewer_role: str,
 		reviewed_on: str,
+		expected_version: str,
 		*,
-		clinical_review_status: str,
 		notes_ref: str | None = None,
 	) -> dict[str, Any]:
 		self._require_identity(tenant_id, reviewer)
 		if decision not in _SOURCE_REVIEW_STATUSES:
 			raise ValueError("Unsupported source review decision")
-		if clinical_review_status not in {"approved", "not_required", "restricted", "rejected"}:
-			raise ValueError("A source clinical review decision is required")
-		if not isinstance(reviewer_role, str) or not reviewer_role.strip():
-			raise ValueError("reviewer_role is required")
+		if not isinstance(expected_version, str) or not expected_version:
+			raise ValueError("expected_version is required")
 		date.fromisoformat(reviewed_on)
 		current = self._current_source(tenant_id, source_id)
+		if current["record_version"] != expected_version:
+			raise KnowledgeConflictError("Source version changed; reload before reviewing")
+		if current["rights_review"]["status"] != "pending":
+			raise KnowledgeConflictError("Source rights review is already recorded; update the source before re-review")
+		if decision == "approved" and current["clinical_review"].get("status") != "pending":
+			raise KnowledgePermissionError("A separate clinical review is required for this source version")
+		contributor = self._source_contributor(tenant_id, source_id)
+		if contributor is None or reviewer == contributor:
+			raise KnowledgePermissionError("Source rights review must be independent of its contributor")
 		license_info = current["license"]
 		if decision == "approved" and (
 			license_info.get("commercial_ai_use_permission") != _PERMITTED
@@ -392,45 +403,87 @@ class KnowledgeRepository:
 			raise KnowledgePermissionError("Commercial AI use and knowledge retrieval permissions must be explicitly permitted")
 		if decision == "approved" and not license_info.get("permission_evidence_ref"):
 			raise KnowledgePermissionError("Rights approval requires a permission evidence reference")
-		if decision == "approved" and clinical_review_status in {"restricted", "rejected"}:
-			raise KnowledgePermissionError("A restricted or rejected clinical review cannot approve a source")
 		if (decision == "approved" and current.get("review_due_on")
 				and current["review_due_on"] < date.today().isoformat()):
 			raise KnowledgePermissionError("Source review is overdue")
 		next_source = dict(current)
 		next_source["rights_review"] = {
 			**current["rights_review"],
-			"status": "approved" if decision == "approved" else decision,
-			"reviewer_role": reviewer_role,
+			"status": decision,
+			"reviewer_role": "knowledge_rights_reviewer",
+			"reviewer_ref": reviewer,
 			"reviewed_on": reviewed_on,
 			"notes_ref": notes_ref,
 		}
-		next_source["clinical_review"] = {
-			**current["clinical_review"],
-			"status": clinical_review_status,
-			"reviewer_role": reviewer_role,
-			"reviewed_on": reviewed_on,
-			"notes_ref": notes_ref,
-		}
-		next_source["review_status"] = "approved" if decision == "approved" else decision
+		next_source["review_status"] = self._source_review_status(next_source)
 		next_source["last_reviewed_on"] = reviewed_on
 		next_source["record_version"] = _next_version(current["record_version"])
 		next_source["previous_record_version"] = current["record_version"]
 		self.taxonomy.validate_source(next_source)
-		with self._connect() as connection:
-			connection.execute(
-				"UPDATE sources SET is_current = 0 WHERE tenant_id = ? AND source_id = ? AND is_current = 1",
-				(tenant_id, source_id),
-			)
-			connection.execute(
-				"INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?)",
-				(tenant_id, source_id, next_source["record_version"], _json(next_source), _utcnow()),
-			)
-			self._audit(connection, tenant_id, reviewer, "source_reviewed", "source", source_id, {
+		self._append_source_version(
+			tenant_id, source_id, expected_version, next_source, reviewer,
+			"source_rights_reviewed", {
 				"decision": decision,
-				"clinical_review_status": clinical_review_status,
+				"reviewer_role": "knowledge_rights_reviewer",
+				"previous_record_version": expected_version,
 				"record_version": next_source["record_version"],
-			})
+				"notes_ref": notes_ref,
+			},
+		)
+		return next_source
+
+	def review_source_clinical(
+		self,
+		tenant_id: str,
+		source_id: str,
+		decision: str,
+		reviewer: str,
+		reviewed_on: str,
+		expected_version: str,
+		*,
+		notes_ref: str | None = None,
+	) -> dict[str, Any]:
+		self._require_identity(tenant_id, reviewer)
+		if decision not in {"approved", "not_required", "restricted", "rejected"}:
+			raise ValueError("Unsupported source clinical review decision")
+		if not isinstance(expected_version, str) or not expected_version:
+			raise ValueError("expected_version is required")
+		date.fromisoformat(reviewed_on)
+		current = self._current_source(tenant_id, source_id)
+		if current["record_version"] != expected_version:
+			raise KnowledgeConflictError("Source version changed; reload before reviewing")
+		if current["rights_review"].get("status") != "approved":
+			raise KnowledgePermissionError("Source rights must be approved before clinical review")
+		if current["clinical_review"].get("status") != "pending":
+			raise KnowledgeConflictError("Source clinical review is already recorded; update the source before re-review")
+		rights_reviewer = current["rights_review"].get("reviewer_ref")
+		contributor = self._source_contributor(tenant_id, source_id)
+		if contributor is None or not rights_reviewer or reviewer in {rights_reviewer, contributor}:
+			raise KnowledgePermissionError("Source clinical review must be independent of its contributor and rights reviewer")
+		next_source = dict(current)
+		next_source["clinical_review"] = {
+			**current["clinical_review"],
+			"status": decision,
+			"reviewer_role": "knowledge_clinical_reviewer",
+			"reviewer_ref": reviewer,
+			"reviewed_on": reviewed_on,
+			"notes_ref": notes_ref,
+		}
+		next_source["review_status"] = self._source_review_status(next_source)
+		next_source["last_reviewed_on"] = reviewed_on
+		next_source["record_version"] = _next_version(current["record_version"])
+		next_source["previous_record_version"] = current["record_version"]
+		self.taxonomy.validate_source(next_source)
+		self._append_source_version(
+			tenant_id, source_id, expected_version, next_source, reviewer,
+			"source_clinical_reviewed", {
+				"decision": decision,
+				"reviewer_role": "knowledge_clinical_reviewer",
+				"previous_record_version": expected_version,
+				"record_version": next_source["record_version"],
+				"notes_ref": notes_ref,
+			},
+		)
 		return next_source
 
 	def update_source(
@@ -453,11 +506,11 @@ class KnowledgeRepository:
 		next_source = {**current, **metadata}
 		next_source["rights_review"] = {
 			**current["rights_review"], "status": "pending", "reviewer_role": "pending",
-			"reviewed_on": None, "notes_ref": None,
+			"reviewer_ref": None, "reviewed_on": None, "notes_ref": None,
 		}
 		next_source["clinical_review"] = {
 			**current["clinical_review"], "status": "pending", "reviewer_role": None,
-			"reviewed_on": None, "notes_ref": None,
+			"reviewer_ref": None, "reviewed_on": None, "notes_ref": None,
 		}
 		next_source["review_status"] = "pending"
 		next_source["last_reviewed_on"] = None
@@ -465,19 +518,13 @@ class KnowledgeRepository:
 		next_source["record_version"] = _next_version(current["record_version"])
 		next_source["previous_record_version"] = current["record_version"]
 		self.taxonomy.validate_source(next_source)
-		with self._connect() as connection:
-			connection.execute(
-				"UPDATE sources SET is_current = 0 WHERE tenant_id = ? AND source_id = ? AND is_current = 1",
-				(tenant_id, source_id),
-			)
-			connection.execute(
-				"INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?)",
-				(tenant_id, source_id, next_source["record_version"], _json(next_source), _utcnow()),
-			)
-			self._audit(connection, tenant_id, actor, "source_updated_pending_review", "source", source_id, {
+		self._append_source_version(
+			tenant_id, source_id, current["record_version"], next_source, actor,
+			"source_updated_pending_review", {
 				"from_version": current["record_version"],
 				"to_version": next_source["record_version"],
-			})
+			},
+		)
 		return next_source
 
 	def ingest_file(
@@ -607,6 +654,7 @@ class KnowledgeRepository:
 			return IngestionResult(document_id, "blocked_rights",
 								   error="Source permissions/review do not authorize processing")
 		created_items: list[str] = []
+		processed_item_versions: list[tuple[str, str]] = []
 		try:
 			records = extract_documents(Path(document["raw_path"]), item_metadata.get("extraction", {}))
 			if not records:
@@ -645,6 +693,8 @@ class KnowledgeRepository:
 					"source_version": source["record_version"],
 					"source_locator": record_metadata.get("source_locator") or display_name,
 					"clinical_review_status": "pending",
+					"safety_review_status": "pending",
+					"reviewer_refs": {"content": None, "clinical": None, "safety": None},
 					"review_status": "pending",
 					"record_version": "1",
 					"updated_on": today,
@@ -657,14 +707,17 @@ class KnowledgeRepository:
 			processed_item_ids: list[str] = []
 			with self._connect() as connection:
 				for item_id, item, text in prepared_items:
-					if connection.execute(
-						"SELECT 1 FROM items WHERE tenant_id = ? AND item_id = ?",
+					existing = connection.execute(
+						"SELECT record_version FROM items WHERE tenant_id = ? AND item_id = ? "
+						"ORDER BY CAST(record_version AS INTEGER) DESC LIMIT 1",
 						(tenant_id, item_id),
-					).fetchone():
+					).fetchone()
+					if existing:
 						processed_item_ids.append(item_id)
+						processed_item_versions.append((item_id, existing["record_version"]))
 						continue
 					connection.execute(
-						"INSERT INTO items VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+						"INSERT INTO items VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
 						(tenant_id, item_id, "1", source["source_id"], document_id, _json(item), _utcnow()),
 					)
 					connection.execute(
@@ -676,77 +729,158 @@ class KnowledgeRepository:
 						"record_version": "1", "review_status": "pending",
 					})
 					processed_item_ids.append(item_id)
+					processed_item_versions.append((item_id, "1"))
 			created_items = processed_item_ids
 			self._set_document_status(
 				tenant_id, document_id, "processed_pending_review", None, actor,
 				detail={"item_ids": created_items},
 			)
-			return IngestionResult(document_id, "processed_pending_review", tuple(created_items))
+			return IngestionResult(
+				document_id, "processed_pending_review", tuple(created_items),
+				item_versions=tuple(processed_item_versions),
+			)
 		except Exception as exc:
 			self._set_document_status(
 				tenant_id, document_id, "failed", f"{type(exc).__name__}: {exc}", actor,
 			)
 			_LOGGER.exception("Knowledge document processing failed document_id=%s", document_id)
-			return IngestionResult(document_id, "failed", tuple(created_items), str(exc))
+			return IngestionResult(
+				document_id, "failed", tuple(created_items), str(exc),
+				tuple(processed_item_versions) if created_items else (),
+			)
 
 	def review_item(
 		self, tenant_id: str, item_id: str, decision: str, reviewer: str,
-		reviewer_role: str, reviewed_on: str, *,
-		clinical_review_status: str,
-		notes_ref: str | None = None,
+		reviewed_on: str, expected_version: str, *, notes_ref: str | None = None,
 	) -> dict[str, Any]:
-		self._require_identity(tenant_id, reviewer)
 		if decision not in _ITEM_STATUSES:
 			raise ValueError("Unsupported item review decision")
-		if clinical_review_status not in {"approved", "not_required", "restricted", "rejected"}:
-			raise ValueError("A clinical review decision is required")
+		return self._review_item_version(
+			tenant_id, item_id, "content", decision, reviewer, reviewed_on,
+			expected_version, notes_ref,
+		)
+
+	def review_item_clinical(
+		self, tenant_id: str, item_id: str, decision: str, reviewer: str,
+		reviewed_on: str, expected_version: str, *, notes_ref: str | None = None,
+	) -> dict[str, Any]:
+		if decision not in {"approved", "not_required", "restricted", "rejected"}:
+			raise ValueError("Unsupported item clinical review decision")
+		return self._review_item_version(
+			tenant_id, item_id, "clinical", decision, reviewer, reviewed_on,
+			expected_version, notes_ref,
+		)
+
+	def review_item_safety(
+		self, tenant_id: str, item_id: str, decision: str, reviewer: str,
+		reviewed_on: str, expected_version: str, *, notes_ref: str | None = None,
+	) -> dict[str, Any]:
+		if decision not in {"approved", "not_required", "restricted", "rejected"}:
+			raise ValueError("Unsupported item safety review decision")
+		return self._review_item_version(
+			tenant_id, item_id, "safety", decision, reviewer, reviewed_on,
+			expected_version, notes_ref,
+		)
+
+	def _review_item_version(
+		self, tenant_id: str, item_id: str, review_kind: str, decision: str,
+		reviewer: str, reviewed_on: str, expected_version: str,
+		notes_ref: str | None,
+	) -> dict[str, Any]:
+		self._require_identity(tenant_id, reviewer)
+		if not isinstance(expected_version, str) or not expected_version:
+			raise ValueError("expected_version is required")
 		date.fromisoformat(reviewed_on)
+		index_after_review = False
 		with self._connect() as connection:
+			connection.execute("BEGIN IMMEDIATE")
 			row = connection.execute(
 				"SELECT * FROM items WHERE tenant_id = ? AND item_id = ? "
-				"ORDER BY created_at DESC LIMIT 1",
+				"ORDER BY CAST(record_version AS INTEGER) DESC, created_at DESC LIMIT 1",
 				(tenant_id, item_id),
 			).fetchone()
 			if row is None:
 				raise KnowledgeNotFoundError("Knowledge item not found")
+			if row["record_version"] != expected_version:
+				raise KnowledgeConflictError("Item version changed; reload before reviewing")
 			item = json.loads(row["metadata_json"])
-			if item.get("review_status") not in {"pending", "draft"}:
-				raise ValueError("Only a pending knowledge item version can be reviewed")
 			source = self._current_source(tenant_id, row["source_id"])
-			if decision == "approved":
+			contributor = self._item_contributor(tenant_id, item_id)
+			reviewer_refs = item.get("reviewer_refs") or {
+				"content": None, "clinical": None, "safety": None,
+			}
+			if not isinstance(reviewer_refs, dict):
+				raise TypeError("Stored reviewer references must be an object")
+			reviewer_refs = {
+				"content": reviewer_refs.get("content"),
+				"clinical": reviewer_refs.get("clinical"),
+				"safety": reviewer_refs.get("safety"),
+			}
+			item["safety_review_status"] = item.get("safety_review_status", "pending")
+			if contributor is None or reviewer == contributor:
+				raise KnowledgePermissionError("Item review must be independent of its contributor")
+			if review_kind == "content":
+				if item.get("review_status") not in {"pending", "draft"}:
+					raise ValueError("Only a pending knowledge item version can receive content review")
+				if reviewer_refs["content"] is not None:
+					raise KnowledgeConflictError("Item content review is already recorded")
+				if decision == "approved":
+					self._require_source_retrievable(source, "internal")
+				item["review_status"] = decision
+				reviewer_refs["content"] = reviewer
+				promote = decision in {"restricted", "withdrawn"}
+				reviewer_role = "knowledge_reviewer"
+			elif review_kind == "clinical":
+				if item.get("review_status") != "approved":
+					raise KnowledgePermissionError("Content approval is required before clinical review")
+				if item.get("clinical_review_status") != "pending":
+					raise KnowledgeConflictError("Item clinical review is already recorded")
 				self._require_source_retrievable(source, "internal")
-				if clinical_review_status not in {"approved", "not_required"}:
-					raise KnowledgePermissionError("Item clinical review must be approved or explicitly not required")
-			item["review_status"] = decision
-			item["clinical_review_status"] = clinical_review_status
+				if reviewer_refs["content"] is None or reviewer == reviewer_refs["content"]:
+					raise KnowledgePermissionError("Clinical review must be performed by a different reviewer")
+				item["clinical_review_status"] = decision
+				reviewer_refs["clinical"] = reviewer
+				promote = decision in {"restricted", "rejected"}
+				reviewer_role = "knowledge_clinical_reviewer"
+			else:
+				if (item.get("review_status") != "approved"
+						or item.get("clinical_review_status") not in {"approved", "not_required"}):
+					raise KnowledgePermissionError("Content and clinical approval are required before safety review")
+				if item.get("safety_review_status", "pending") != "pending":
+					raise KnowledgeConflictError("Item safety review is already recorded")
+				if decision in {"approved", "not_required"}:
+					self._require_source_retrievable(source, "internal")
+				if reviewer_refs["content"] is None or reviewer_refs["clinical"] is None:
+					raise KnowledgePermissionError("Content and clinical reviewers must be recorded before safety review")
+				if reviewer in {reviewer_refs["content"], reviewer_refs["clinical"]}:
+					raise KnowledgePermissionError("Safety review must be performed by a different reviewer")
+				item["safety_review_status"] = decision
+				reviewer_refs["safety"] = reviewer
+				promote = True
+				reviewer_role = "knowledge_safety_reviewer"
+				index_after_review = decision in {"approved", "not_required"}
+			item["reviewer_refs"] = reviewer_refs
 			item["last_reviewed_on"] = reviewed_on
-			item["review_due_on"] = item.get("review_due_on")
 			item["record_version"] = _next_version(row["record_version"])
 			item["previous_record_version"] = row["record_version"]
 			item["updated_on"] = date.today().isoformat()
-			item["index_status"] = "pending" if decision == "approved" else "removed"
+			item["index_status"] = "pending" if index_after_review else (
+				"removed" if promote else "not_indexed"
+			)
 			item["embedding_status"] = (
-				"pending" if decision == "approved" and self.embedding_provider is not None
-				else "not_configured" if decision == "approved" else "failed"
+				"pending" if index_after_review and self.embedding_provider is not None
+				else "not_configured"
 			)
 			item["embedding_model"] = (
-				self.embedding_provider.model_id if decision == "approved" and self.embedding_provider
-				else None
+				self.embedding_provider.model_id
+				if index_after_review and self.embedding_provider else None
 			)
 			item["embedding_version"] = (
-				self.embedding_provider.model_version if decision == "approved" and self.embedding_provider
-				else None
+				self.embedding_provider.model_version
+				if index_after_review and self.embedding_provider else None
 			)
-			if decision in {"rejected", "restricted", "withdrawn"}:
-				item["limitations"] = list(item.get("limitations", []))
 			self._taxonomy_for_source(source).validate_item(item)
-			connection.execute(
-				"UPDATE items SET is_current = 0 WHERE tenant_id = ? AND item_id = ? "
-				"AND record_version = ?",
-				(tenant_id, item_id, row["record_version"]),
-			)
-			is_current = decision in {"approved", "restricted", "withdrawn"}
-			if is_current:
+			if promote:
 				connection.execute(
 					"UPDATE items SET is_current = 0 WHERE tenant_id = ? AND item_id = ?",
 					(tenant_id, item_id),
@@ -754,7 +888,7 @@ class KnowledgeRepository:
 			connection.execute(
 				"INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 				(tenant_id, item_id, item["record_version"], row["source_id"],
-				 row["document_id"], int(is_current), _json(item), _utcnow()),
+				 row["document_id"], int(promote), _json(item), _utcnow()),
 			)
 			content = connection.execute(
 				"SELECT content_text FROM contents WHERE tenant_id = ? AND item_id = ? AND record_version = ?",
@@ -764,12 +898,15 @@ class KnowledgeRepository:
 				"INSERT INTO contents VALUES (?, ?, ?, ?)",
 				(tenant_id, item_id, item["record_version"], content),
 			)
-			self._audit(connection, tenant_id, reviewer, f"item_{decision}", "item", item_id, {
-				"reviewer_role": reviewer_role, "reviewed_on": reviewed_on,
-				"clinical_review_status": clinical_review_status,
-				"notes_ref": notes_ref, "record_version": item["record_version"],
+			self._audit(connection, tenant_id, reviewer, f"item_{review_kind}_reviewed", "item", item_id, {
+				"decision": decision,
+				"reviewer_role": reviewer_role,
+				"reviewed_on": reviewed_on,
+				"previous_record_version": row["record_version"],
+				"record_version": item["record_version"],
+				"notes_ref": notes_ref,
 			})
-		if decision == "approved":
+		if index_after_review:
 			self._index_item(tenant_id, item_id, item["record_version"], reviewer)
 			return self.item(tenant_id, item_id, item["record_version"])
 		return item
@@ -785,6 +922,7 @@ class KnowledgeRepository:
 		immutable = {
 			"item_id", "source_id", "source_version", "content_ref", "content_sha256", "record_version",
 			"previous_record_version", "review_status", "clinical_review_status",
+			"safety_review_status", "reviewer_refs",
 		}
 		if immutable.intersection(metadata):
 			raise ValueError("Updated metadata cannot replace identity, provenance, or review fields")
@@ -807,6 +945,8 @@ class KnowledgeRepository:
 			next_item["content_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
 			next_item["review_status"] = "pending"
 			next_item["clinical_review_status"] = "pending"
+			next_item["safety_review_status"] = "pending"
+			next_item["reviewer_refs"] = {"content": None, "clinical": None, "safety": None}
 			next_item["record_version"] = _next_version(row["record_version"])
 			next_item["previous_record_version"] = row["record_version"]
 			next_item["last_reviewed_on"] = None
@@ -850,18 +990,12 @@ class KnowledgeRepository:
 		next_source["previous_record_version"] = current["record_version"]
 		next_source["last_reviewed_on"] = date.today().isoformat()
 		self.taxonomy.validate_source(next_source)
-		with self._connect() as connection:
-			connection.execute(
-				"UPDATE sources SET is_current = 0 WHERE tenant_id = ? AND source_id = ? AND is_current = 1",
-				(tenant_id, source_id),
-			)
-			connection.execute(
-				"INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?)",
-				(tenant_id, source_id, next_source["record_version"], _json(next_source), _utcnow()),
-			)
-			self._audit(connection, tenant_id, actor, "source_withdrawn", "source", source_id, {
+		self._append_source_version(
+			tenant_id, source_id, current["record_version"], next_source, actor,
+			"source_withdrawn", {
 				"reason": reason, "record_version": next_source["record_version"],
-			})
+			},
+		)
 		return next_source
 
 	def search(
@@ -1086,6 +1220,65 @@ class KnowledgeRepository:
 			raise ValueError("tenant_id is required")
 		if not isinstance(actor, str) or not actor.strip():
 			raise ValueError("actor is required")
+
+	def _source_contributor(self, tenant_id: str, source_id: str) -> str | None:
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT actor FROM audit_events WHERE tenant_id = ? AND entity_type = 'source' "
+				"AND entity_id = ? AND action IN ('source_registered', 'source_updated_pending_review') "
+				"ORDER BY rowid DESC LIMIT 1",
+				(tenant_id, source_id),
+			).fetchone()
+		return row["actor"] if row else None
+
+	def _item_contributor(self, tenant_id: str, item_id: str) -> str | None:
+		with self._connect() as connection:
+			row = connection.execute(
+				"SELECT actor FROM audit_events WHERE tenant_id = ? AND entity_type = 'item' "
+				"AND entity_id = ? AND action IN ('item_ingested', 'item_updated_pending_review') "
+				"ORDER BY rowid DESC LIMIT 1",
+				(tenant_id, item_id),
+			).fetchone()
+		return row["actor"] if row else None
+
+	def _append_source_version(
+		self, tenant_id: str, source_id: str, expected_version: str,
+		source: dict[str, Any], actor: str, action: str, detail: dict[str, Any],
+	) -> None:
+		with self._connect() as connection:
+			connection.execute("BEGIN IMMEDIATE")
+			row = connection.execute(
+				"SELECT record_version FROM sources WHERE tenant_id = ? AND source_id = ? "
+				"AND is_current = 1",
+				(tenant_id, source_id),
+			).fetchone()
+			if row is None:
+				raise KnowledgeNotFoundError("Knowledge source not found")
+			if row["record_version"] != expected_version:
+				raise KnowledgeConflictError("Source version changed; reload before updating")
+			cursor = connection.execute(
+				"UPDATE sources SET is_current = 0 WHERE tenant_id = ? AND source_id = ? "
+				"AND record_version = ? AND is_current = 1",
+				(tenant_id, source_id, expected_version),
+			)
+			if cursor.rowcount != 1:
+				raise KnowledgeConflictError("Source version changed; reload before updating")
+			connection.execute(
+				"INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?)",
+				(tenant_id, source_id, source["record_version"], _json(source), _utcnow()),
+			)
+			self._audit(connection, tenant_id, actor, action, "source", source_id, detail)
+
+	@staticmethod
+	def _source_review_status(source: dict[str, Any]) -> str:
+		rights_status = source["rights_review"]["status"]
+		clinical_status = source["clinical_review"]["status"]
+		for status in ("rejected", "restricted"):
+			if rights_status == status or clinical_status == status:
+				return status
+		if rights_status == "approved" and clinical_status in {"approved", "not_required"}:
+			return "approved"
+		return "pending"
 
 	@staticmethod
 	def _audit(

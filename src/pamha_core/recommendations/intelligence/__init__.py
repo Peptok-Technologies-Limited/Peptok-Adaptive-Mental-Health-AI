@@ -18,6 +18,7 @@ from .contracts import (
 	RecommendationRequest,
 	SafetyAction,
 	SafetyDirective,
+	SafetyEscalationRouter,
 	SafetyProvider,
 )
 from .engine import RecommendationIntelligenceService
@@ -54,6 +55,7 @@ __all__ = [
 	"RecommendationRequest",
 	"SafetyAction",
 	"SafetyDirective",
+	"SafetyEscalationRouter",
 	"SafetyProvider",
 	"load_ranking_configuration",
 	"select_diverse",

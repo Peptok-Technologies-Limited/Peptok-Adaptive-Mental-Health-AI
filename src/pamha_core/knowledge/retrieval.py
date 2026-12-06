@@ -261,12 +261,21 @@ class KnowledgeRetriever:
 					item_version=row["record_version"],
 					text=row["chunk_text"],
 					score=1.0 / (60 + rank + 1),
-					metadata=item,
+					metadata={key: value for key, value in item.items() if key != "reviewer_refs"},
 					source={
-						**source,
+						**{
+							key: value for key, value in source.items()
+							if key not in {"rights_review", "clinical_review"}
+						},
 						"license": current_source["license"],
-						"rights_review": current_source["rights_review"],
-						"clinical_review": current_source["clinical_review"],
+						"rights_review": {
+							key: value for key, value in current_source["rights_review"].items()
+							if key != "reviewer_ref"
+						},
+						"clinical_review": {
+							key: value for key, value in current_source["clinical_review"].items()
+							if key != "reviewer_ref"
+						},
 						"review_status": current_source["review_status"],
 						"update_status": current_source["update_status"],
 						"current_record_version": current_source["record_version"],
@@ -282,6 +291,7 @@ class KnowledgeRetriever:
 def _item_is_retrievable(item: dict[str, Any]) -> bool:
 	if (item.get("review_status") != "approved"
 			or item.get("clinical_review_status") not in {"approved", "not_required"}
+			or item.get("safety_review_status") not in {"approved", "not_required"}
 			or item.get("index_status") != "indexed"):
 		return False
 	review_due = item.get("review_due_on")

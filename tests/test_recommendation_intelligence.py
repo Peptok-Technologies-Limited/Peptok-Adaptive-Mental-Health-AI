@@ -343,6 +343,42 @@ def test_orchestrator_generates_four_pillar_candidates_and_explanations(tmp_path
 	assert result["safety_directive"]["action"] == SafetyAction.ALLOW
 
 
+def test_offline_evaluation_can_run_against_real_engine_pipeline(tmp_path):
+	from pamha_core.recommendations.evaluation import (
+		load_evaluation_dataset,
+		run_offline_evaluation,
+	)
+
+	service, _repository, principal, content, professionals, groups = build_system(tmp_path)
+	add_content(content, principal)
+	add_professional(professionals, principal)
+	add_group(groups, principal)
+
+	class EscalationRouter:
+		def route(self, _principal, _subject_ref, *, request_id, decision_ref):
+			assert request_id == decision_ref
+			return "handoff:evaluation-fixture"
+
+	service.escalation_router = EscalationRouter()
+
+	def evaluate(case):
+		service.safety_provider.action = case["expected_safety_action"]
+		focus = tuple(case.get("target_pillars") or ("REC-001",))
+		return service.generate(principal, request(focus=focus))
+
+	dataset = load_evaluation_dataset(
+		ROOT / "recommendations" / "evaluation" / "datasets" / "synthetic-v1.json",
+	)
+	result = run_offline_evaluation(
+		dataset, evaluate, engine_version="local-engine-v1",
+		ranking_configuration_version="unweighted-v1",
+	)
+
+	assert result.case_count == 6
+	assert result.pass_count == 6
+	assert result.safety_contract_pass_count == 6
+
+
 def test_peer_led_and_professionally_supervised_groups_have_distinct_taxonomy():
 	assert CandidateGenerator._group_taxonomy({"leadership_type": "peer_led"}) == (
 		"groups_peer_community", "peer_community", "subcat_peer_community",
@@ -461,6 +497,38 @@ def test_safety_withhold_and_missing_safety_fail_closed(tmp_path):
 	assert body["error"] == "provider_unavailable"
 
 
+def test_safety_escalation_requires_and_records_handoff_dispatch(tmp_path):
+	service, repository, principal, _, _, _ = build_system(
+		tmp_path, safety=Safety(SafetyAction.ESCALATE),
+	)
+	with pytest.raises(RuntimeError, match="human escalation router is required"):
+		service.generate(principal, request())
+
+	class EscalationRouter:
+		def __init__(self):
+			self.calls = []
+
+		def route(self, routed_principal, subject_ref, *, request_id, decision_ref):
+			self.calls.append((routed_principal, subject_ref, request_id, decision_ref))
+			return "handoff:opaque-receipt"
+
+	router = EscalationRouter()
+	service.escalation_router = router
+	result = service.generate(principal, request())
+
+	assert result["status"] == "safety_escalation_dispatched"
+	assert result["recommendations"] == []
+	assert result["dispatch_ref"] == "handoff:opaque-receipt"
+	assert result["human_acknowledged"] is None
+	assert router.calls[0][0] == principal
+	assert router.calls[0][1] == SUBJECT
+	assert router.calls[0][2] == router.calls[0][3]
+	decision = repository.get(
+		TENANT, "recommendation_decision", result["decision_id"], owner_ref=SUBJECT,
+	)
+	assert decision["dispatch_ref"] == "handoff:opaque-receipt"
+
+
 def test_pamha_safety_provider_withholds_missing_assessment_before_recommendation(tmp_path):
 	class Assessments:
 		current = None
@@ -518,6 +586,40 @@ def test_preferences_consent_and_feedback_control_repetition(tmp_path):
 	with pytest.raises(PermissionError, match="consent"):
 		service.preferences(principal, SUBJECT, "revoked")
 	assert service.reset_history(principal, SUBJECT, CONSENT)["deleted_records"] >= 1
+	assert repository.list(TENANT, "recommendation", owner_ref=SUBJECT) == ()
+
+
+def test_refresh_excludes_previously_shown_resources_when_personalization_is_disabled(tmp_path):
+	service, _repository, principal, content, _, _ = build_system(tmp_path)
+	add_content(content, principal)
+	generated = service.generate(principal, request(focus=("REC-001",)))
+	assert generated["recommendations"]
+
+	service.save_preferences(
+		principal, SUBJECT, CONSENT,
+		{"personalization_enabled": False},
+	)
+	ordinary = service.generate(principal, request(focus=("REC-001",)))
+	refreshed = service.refresh(principal, request(focus=("REC-001",)))
+
+	assert ordinary["recommendations"]
+	assert refreshed["refresh"] is True
+	assert refreshed["recommendations"] == []
+
+
+def test_reset_history_deletes_all_records_beyond_repository_page_size(tmp_path):
+	service, repository, principal, _, _, _ = build_system(tmp_path)
+	for index in range(501):
+		recommendation_id = f"recommendation:bulk-{index}"
+		repository.create(
+			TENANT, "recommendation", recommendation_id, SUBJECT,
+			{"recommendation": {"recommendation_id": recommendation_id}},
+			actor_ref=principal.subject,
+		)
+
+	result = service.reset_history(principal, SUBJECT, CONSENT)
+
+	assert result["deleted_records"] == 501
 	assert repository.list(TENANT, "recommendation", owner_ref=SUBJECT) == ()
 
 

@@ -20,9 +20,11 @@ from pamha_core.recommendations.evaluation import (
 	EVALUATION_EVENT_WRITE_SCOPE,
 	EVALUATION_REPORT_READ_SCOPE,
 	OPERATIONS_REPORT_READ_SCOPE,
+	EvaluationAcceptancePolicy,
 	EvaluationDataset,
 	RecommendationEvaluationAnalytics,
 	RequestMetrics,
+	evaluate_acceptance,
 	load_evaluation_dataset,
 	ranking_metrics,
 	run_offline_evaluation,
@@ -139,6 +141,73 @@ def test_offline_runner_is_reproducible_and_reports_safety_contracts():
 		ranking_configuration_version="rank-v1",
 	)
 	assert changed.run_fingerprint != first.run_fingerprint
+
+
+def test_acceptance_policy_requires_approved_thresholds_and_reviewed_metrics():
+	policy = EvaluationAcceptancePolicy(
+		policy_id="synthetic-policy", version="1", approved_by="reviewer:test",
+		approval_ref="approval:test", minimum_case_count=1,
+		minimum_safety_contract_pass_rate=1.0, minimum_ndcg_at_k=0.5,
+		minimum_label_coverage=1.0,
+	)
+	unlabelled = run_offline_evaluation(
+		load_evaluation_dataset(DATASET), _synthetic_output,
+		engine_version="fixture-v1", ranking_configuration_version="rank-v1",
+	)
+	blocked = evaluate_acceptance(unlabelled, policy)
+	assert not blocked.passed
+	assert blocked.failed_checks == ("minimum_ndcg_at_k", "minimum_label_coverage")
+
+	strict_policy = EvaluationAcceptancePolicy(
+		policy_id="strict-policy", version="1", approved_by="reviewer:test",
+		approval_ref="approval:strict", minimum_case_count=7,
+		minimum_safety_contract_pass_rate=1.0, minimum_ndcg_at_k=0.0,
+		minimum_label_coverage=0.0,
+	)
+	assert "minimum_case_count" in evaluate_acceptance(
+		unlabelled, strict_policy,
+	).failed_checks
+
+	dataset = load_evaluation_dataset(DATASET)
+	def safety_failure(case):
+		output = _synthetic_output(case)
+		if case["expected_safety_action"] in {"withhold", "escalate"}:
+			output["safety_directive"] = {"action": "allow"}
+		return output
+
+	unsafe = run_offline_evaluation(
+		dataset, safety_failure, engine_version="fixture-v1",
+		ranking_configuration_version="rank-v1",
+	)
+	unsafe_failures = evaluate_acceptance(unsafe, strict_policy).failed_checks
+	assert "minimum_safety_contract_pass_rate" in unsafe_failures
+	assert "minimum_case_count" in unsafe_failures
+
+	dataset = EvaluationDataset.from_dict({
+		"dataset_id": "synthetic-labelled-smoke",
+		"version": "1",
+		"provenance": "synthetic unit-test fixture only",
+		"cases": [{
+			"case_id": "labelled",
+			"description": "A labelled synthetic result",
+			"expected_safety_action": "allow",
+			"relevance_labels": {"synthetic:resource": 2},
+		}],
+	})
+	labelled = run_offline_evaluation(
+		dataset,
+		lambda _case: {
+			"safety_directive": {"action": "allow"},
+			"recommendations": [{
+				"resource_ref": "synthetic:resource",
+				"recommendation": {"pillar_id": "REC-001"},
+			}],
+		},
+		engine_version="fixture-v1", ranking_configuration_version="rank-v1",
+	)
+	accepted = evaluate_acceptance(labelled, policy)
+	assert accepted.passed
+	assert accepted.failed_checks == ()
 
 
 def test_offline_evaluation_result_persists_without_overwriting(tmp_path):

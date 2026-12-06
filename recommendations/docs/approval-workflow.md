@@ -1,6 +1,8 @@
 # Recommendation approval workflow
 
-`RecommendationApprovalWorkflow` implements an in-memory lifecycle state machine with pseudonymous actor references and exported audit events. It is an executable reference implementation; it is not a production persistence or authentication service.
+`RecommendationApprovalWorkflow` is the legacy in-memory lifecycle reference. `DurableRecommendationApprovalService` adds a tenant-scoped approval authority backed by `RecommendationRepository`: it requires a trusted `TenantPrincipal`, checks action scopes and approval roles, rejects self-approval, and uses optimistic version checks to prevent concurrent transitions from overwriting one another. It persists each transition's event sequence and retains version history in the repository.
+
+The durable service is not wired into the public WSGI API or a deployed production application. Principal construction and role/scope claims remain the responsibility of the host authenticator. Repository history is not cryptographically tamper-proof and remains subject to database privileges and retention/deletion controls.
 
 ## States and allowed progression
 
@@ -27,4 +29,4 @@ Professional/clinical review requirements and review/permission metadata are che
 
 ## Production requirements
 
-The current implementation uses process-local dictionaries and a list: state disappears on restart, has no concurrent-write protection, and does not authenticate actor claims. Before deployment, integrate a durable transactional store, authenticated role/capability claims, append-only audit retention, concurrency controls, and privacy/access controls. Never treat a caller-provided `ApprovalActor` as authentication.
+Do not use the in-memory workflow as an approval authority. Before deployment, wire the durable service to a production repository and authenticated host identity, enforce database-level history protection and retention, and complete privacy/access controls. Never treat a caller-provided `ApprovalActor` as authentication.

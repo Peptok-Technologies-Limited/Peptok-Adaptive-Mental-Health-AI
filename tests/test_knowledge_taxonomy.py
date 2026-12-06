@@ -137,7 +137,10 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 	assert all("source_provenance" not in issue and "provenance_ref" not in issue for issue in issues)
 	assert all("source_provenance" not in label for label in labels)
 	corpus_item_required = set(registry.item_validator.schema["required"])
-	assert {"source_id", "source_version", "content_sha256"}.issubset(corpus_item_required)
+	assert {
+		"source_id", "source_version", "content_sha256",
+		"safety_review_status", "reviewer_refs",
+	}.issubset(corpus_item_required)
 	assert any(issue["record_type"] == "service" for issue in issues)
 	assert any(issue["record_type"] == "professional_service" for issue in issues)
 	assert any(issue["record_type"] == "assessment" for issue in issues)
@@ -282,6 +285,8 @@ def test_item_classification_requires_registered_source_and_matching_subdomain(
 		"geographic_relevance": [],
 		"languages": ["en"],
 		"clinical_review_status": "pending",
+		"safety_review_status": "pending",
+		"reviewer_refs": {"content": None, "clinical": None, "safety": None},
 		"review_status": "pending",
 		"record_version": "1",
 		"updated_on": "2026-01-01",
@@ -319,6 +324,8 @@ def test_runtime_item_schema_requires_limits_and_age_groups(registry: TaxonomyRe
 		"languages": ["en"],
 		"limitations": [],
 		"clinical_review_status": "pending",
+		"safety_review_status": "pending",
+		"reviewer_refs": {"content": None, "clinical": None, "safety": None},
 		"review_status": "pending",
 		"record_version": "1",
 		"updated_on": "2026-01-01",

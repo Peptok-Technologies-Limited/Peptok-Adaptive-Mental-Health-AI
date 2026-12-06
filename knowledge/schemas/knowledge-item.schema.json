@@ -3,7 +3,7 @@
   "title": "PAMHA retrieval-ready knowledge item metadata",
   "description": "Metadata contract only. Content remains in an independently governed corpus and is not model-training data by implication.",
   "type": "object",
-  "required": ["item_id", "title", "content_ref", "content_sha256", "domain_id", "subdomain_ids", "source_id", "source_version", "evidence_classification", "confidence", "applicable_populations", "age_groups", "geographic_relevance", "languages", "limitations", "clinical_review_status", "review_status", "record_version", "updated_on"],
+  "required": ["item_id", "title", "content_ref", "content_sha256", "domain_id", "subdomain_ids", "source_id", "source_version", "evidence_classification", "confidence", "applicable_populations", "age_groups", "geographic_relevance", "languages", "limitations", "clinical_review_status", "safety_review_status", "reviewer_refs", "review_status", "record_version", "updated_on"],
   "properties": {
     "item_id": {"type": "string", "minLength": 1},
     "title": {"type": "string", "minLength": 1},
@@ -27,6 +27,17 @@
     "languages": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
     "limitations": {"type": "array", "items": {"type": "string"}},
     "clinical_review_status": {"enum": ["not_required", "pending", "approved", "restricted", "rejected"]},
+    "safety_review_status": {"enum": ["pending", "approved", "not_required", "restricted", "rejected"]},
+    "reviewer_refs": {
+      "type": "object",
+      "required": ["content", "clinical", "safety"],
+      "properties": {
+        "content": {"type": ["string", "null"]},
+        "clinical": {"type": ["string", "null"]},
+        "safety": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
     "review_status": {"enum": ["draft", "pending", "approved", "restricted", "rejected", "withdrawn"]},
     "record_version": {"type": "string", "minLength": 1},
     "previous_record_version": {"type": ["string", "null"]},
