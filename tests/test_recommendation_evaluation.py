@@ -1,6 +1,6 @@
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -52,10 +52,16 @@ def _event(
 	event_id="event:one", *, subject_ref=SUBJECT,
 	event_type="generated", recommendation_id=None, pillar_id=None,
 ):
+	current_month = datetime.now(timezone.utc).replace(
+		day=1, hour=0, minute=0, second=0, microsecond=0,
+	)
+	previous_month_day = (current_month - timedelta(days=1)).replace(
+		hour=12, minute=0, second=0, microsecond=0,
+	)
 	return {
 		"event_id": event_id, "subject_ref": subject_ref,
 		"consent_ref": CONSENT, "event_type": event_type,
-		"occurred_at": datetime.now(timezone.utc).isoformat(),
+		"occurred_at": previous_month_day.isoformat(),
 		"recommendation_id": recommendation_id, "pillar_id": pillar_id,
 	}
 
@@ -337,17 +343,52 @@ def test_event_capture_is_consent_scoped_tenant_scoped_and_idempotent(tmp_path):
 	report = service.report(principal)
 	assert report["suppressed"] is False
 	assert report["distinct_subjects"] == 2
-	assert report["by_event_type"] == {
-		"completed": 1, "displayed": 1, "feedback_submitted": 1, "generated": 1,
-	}
-	assert report["relevance_feedback"] == {"relevant": 1}
-	assert report["user_reported_usefulness"] == {"useful": 1}
-	assert report["engagement_statuses"] == {"completed": 1}
+	assert report["event_count"] == 4
+	assert report["release_id"].startswith("monthly:")
+	assert report["query"]["period"] == "utc_calendar_month"
+	assert len(report["query"]["query_id"]) == 64
+	assert report["policy"]["version"] == "tenant_monthly_totals_v1"
+	assert report["policy"]["subgroup_breakdowns"] is False
+	assert not {"by_event_type", "by_pillar", "relevance_feedback"}.intersection(report)
 	assert "subject:evaluation" not in json.dumps(report)
+	service.record_event(principal, _event("event:late"))
+	assert service.report(principal) == report
 	assert repository.delete_subject(
 		TENANT, SUBJECT, actor_ref="integration:evaluation",
-	) >= 3
+	) >= 4
 	assert repository.list(TENANT, "recommendation_evaluation_event") == ()
+
+
+def test_monthly_analytics_rejects_overlapping_queries_and_locks_policy(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "evaluation-monthly.sqlite")
+	service = RecommendationEvaluationAnalytics(
+		repository, Consent(), subject_fingerprint_key=b"evaluation-key-32-bytes-minimum!!",
+		minimum_cohort_size=2,
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:evaluation", frozenset({EVALUATION_REPORT_READ_SCOPE}),
+	)
+	current_month = datetime.now(timezone.utc).replace(
+		day=1, hour=0, minute=0, second=0, microsecond=0,
+	)
+	previous_month = (current_month - timedelta(days=1)).replace(
+		day=1, hour=0, minute=0, second=0, microsecond=0,
+	)
+	with pytest.raises(ValueError, match="complete, closed UTC calendar months"):
+		service.report(
+			principal, since=(previous_month + timedelta(days=1)),
+			until=current_month,
+		)
+
+	report = service.report(principal)
+	assert report["suppressed"] is True
+	assert "event_count" not in report
+	stricter_policy = RecommendationEvaluationAnalytics(
+		repository, Consent(), subject_fingerprint_key=b"evaluation-key-32-bytes-minimum!!",
+		minimum_cohort_size=3,
+	)
+	with pytest.raises(RuntimeError, match="different query or policy"):
+		stricter_policy.report(principal)
 
 
 def test_event_capture_rejects_bad_consent_free_text_and_wrong_pillar(tmp_path):
@@ -390,11 +431,16 @@ def test_event_capture_requires_authorization_and_report_suppresses_small_cohort
 		TENANT, "integration:evaluation", frozenset({EVALUATION_REPORT_READ_SCOPE}),
 	)
 	service.record_event(writer, _event())
-	assert service.report(reader)["suppressed"] is True
+	report = service.report(reader)
+	assert report["suppressed"] is True
+	assert "event_count" not in report
+	assert "distinct_subjects" not in report
 	other_tenant = TenantPrincipal(
 		"tenant-other", "integration:other", frozenset({EVALUATION_REPORT_READ_SCOPE}),
 	)
-	assert service.report(other_tenant)["suppressed"] is True
+	other_report = service.report(other_tenant)
+	assert other_report["suppressed"] is True
+	assert other_report["tenant_id"] == "tenant-other"
 
 
 def test_request_metrics_are_bounded_and_tenant_authorized():

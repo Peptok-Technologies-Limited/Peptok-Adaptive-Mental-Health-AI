@@ -8,6 +8,7 @@ from .enterprise import (
 	EnterpriseEngine,
 	EnterprisePrivacyBudgetExhausted,
 	EnterprisePrivacyBudgetStore,
+	EnterprisePrivacyBudgetUnavailable,
 	PrivacyPreservingEnterpriseAggregateProvider,
 )
 from .knowledge import MentalHealthKnowledgeEngine
@@ -25,6 +26,7 @@ __all__ = [
 	"EnterpriseEngine",
 	"EnterprisePrivacyBudgetExhausted",
 	"EnterprisePrivacyBudgetStore",
+	"EnterprisePrivacyBudgetUnavailable",
 	"LongitudinalIntelligenceEngine",
 	"MentalHealthKnowledgeEngine",
 	"PAMHARiskEngine",

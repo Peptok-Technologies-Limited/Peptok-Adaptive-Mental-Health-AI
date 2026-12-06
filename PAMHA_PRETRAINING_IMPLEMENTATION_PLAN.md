@@ -559,8 +559,6 @@ not an external pretrained model.
 
 * Readiness assessment, exact counts and resource assumptions:
   [`PAMHA_FOUNDATION_PRETRAINING_READINESS_REPORT.md`](PAMHA_FOUNDATION_PRETRAINING_READINESS_REPORT.md).
-* Parameter audit of the existing code baseline:
-  [`PAMHA_PARAMETER_COUNT_AUDIT.md`](PAMHA_PARAMETER_COUNT_AUDIT.md).
 * Data governance and dataset status:
   [`PAMHA_TRAINING_DATA_READINESS.md`](PAMHA_TRAINING_DATA_READINESS.md),
   [`PAMHA_PRETRAINING_DATA_STRATEGY.md`](PAMHA_PRETRAINING_DATA_STRATEGY.md),

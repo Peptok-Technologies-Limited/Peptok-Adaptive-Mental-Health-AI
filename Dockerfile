@@ -29,7 +29,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PAMHA_REGISTRY_ROOT=/var/lib/pamha \
     PAMHA_TENANT_CREDENTIALS_FILE=/run/secrets/tenant-credentials.json \
     PAMHA_DEVICE=cpu \
-    PAMHA_PRECISION=fp32
+    PAMHA_PRECISION=fp32 \
+    PAMHA_METRICS_EXPORTER=cloudwatch_emf
 
 COPY --from=builder /usr/local /usr/local
 

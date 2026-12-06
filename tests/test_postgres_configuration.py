@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from pamha_core.data.postgres import (
 	AwsSecretsManagerTenantCredentialProvider,
 	PostgresDatabase,
 )
+from pamha_core.timeouts import request_deadline_scope
 
 
 class CredentialProvider:
@@ -105,3 +108,55 @@ def test_aws_secret_provider_binds_credentials_to_tenant_and_rds_host(tmp_path: 
 	)
 	with pytest.raises(ValueError, match="RDS endpoint"):
 		bad_host_provider.dsn_for_tenant("tenant-a")
+
+
+def test_postgres_checkout_and_statement_timeouts_use_remaining_request_budget(
+	monkeypatch,
+):
+	import pamha_core.data.postgres as postgres_module
+
+	captured = {}
+
+	class Cursor:
+		def fetchone(self):
+			return {"current_tenant_id": "tenant-a"}
+
+	class Connection:
+		def execute(self, query, parameters=()):
+			captured.setdefault("queries", []).append((query, parameters))
+			return Cursor()
+
+	class Pool:
+		def __init__(self, **kwargs):
+			captured["pool"] = kwargs
+
+		def open(self, *, wait):
+			assert wait is False
+
+		@contextmanager
+		def connection(self, *, timeout):
+			captured["checkout_timeout"] = timeout
+			yield Connection()
+
+		def close(self):
+			pass
+
+	monkeypatch.setattr(postgres_module, "ConnectionPool", Pool)
+
+	class Credentials:
+		def dsn_for_tenant(self, tenant_id):
+			assert tenant_id == "tenant-a"
+			return "host=localhost dbname=pamha user=pamha sslmode=disable"
+
+	database = PostgresDatabase(Credentials(), environment="testing")
+	deadline = time.monotonic() + 0.2
+
+	with request_deadline_scope(deadline), database.connection_for_tenant("tenant-a"):
+		pass
+
+	pool_kwargs = captured["pool"]["kwargs"]
+	assert 0 < pool_kwargs["connect_timeout"] <= 0.200001
+	assert 0 < captured["checkout_timeout"] <= 0.200001
+	statement_setting = captured["queries"][0][1][0]
+	assert statement_setting.endswith("ms")
+	assert 0 < int(statement_setting[:-2]) <= 200

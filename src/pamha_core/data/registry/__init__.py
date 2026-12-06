@@ -71,13 +71,21 @@ DATASET_CLASSES = (
 	"unclassified",
 )
 DATASET_CLASS_PURPOSES = {
-	"general_language_pretraining": ("tokenizer_fitting", "foundation_model_pretraining"),
-	"psychology_academic_research": ("tokenizer_fitting", "foundation_model_pretraining"),
-	"mental_health_education": ("tokenizer_fitting", "foundation_model_pretraining"),
-	"clinical_guidance_reference": ("tokenizer_fitting", "foundation_model_pretraining"),
+	"general_language_pretraining": (
+		"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+	),
+	"psychology_academic_research": (
+		"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+	),
+	"mental_health_education": (
+		"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+	),
+	"clinical_guidance_reference": (
+		"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+	),
 	"governed_conversational_data": ("supervised_finetuning",),
 	"synthetic_training_examples": ("supervised_finetuning",),
-	"human_reviewed_instruction": ("supervised_finetuning",),
+	"human_reviewed_instruction": ("supervised_finetuning", "preference_alignment"),
 	"evaluation_only": ("model_evaluation",),
 	SYNTHETIC_TOKENIZER_DATASET_CLASS: ("tokenizer_fitting",),
 	"unclassified": (),
@@ -97,10 +105,11 @@ SOURCE_QUALITY_DIMENSIONS = (
 )
 TRAINING_PURPOSES = (
 	"internal_research", "tokenizer_fitting", "foundation_model_pretraining",
-	"supervised_finetuning",
+	"domain_adaptive_pretraining", "supervised_finetuning", "preference_alignment",
 )
 MODEL_TRAINING_PURPOSES = (
-	"tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning",
+	"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+	"supervised_finetuning", "preference_alignment",
 )
 DATASET_APPROVAL_PURPOSES = (*TRAINING_PURPOSES, "model_evaluation", "commercial_deployment")
 LICENSE_VERIFICATION_STATUSES = ("unverified", "verified", "ambiguous", "rejected")
@@ -1802,7 +1811,9 @@ class DatasetRegistry:
 		if source["dataset_class"] in (
 			"governed_conversational_data", "synthetic_training_examples",
 			"human_reviewed_instruction",
-		) and purpose not in ("supervised_finetuning", "internal_research"):
+		) and purpose not in (
+			"supervised_finetuning", "preference_alignment", "internal_research",
+		):
 			restrictions.append("instructional_data_requires_finetuning_scope")
 		if not source["source_quality_review_id"] or source["source_quality_score"] is None:
 			restrictions.append("source_quality_assessment_missing")

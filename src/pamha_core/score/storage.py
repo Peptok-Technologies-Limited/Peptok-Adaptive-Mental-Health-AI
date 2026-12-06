@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..storage_security import require_local_sqlite
+from ..timeouts import connect_sqlite
 from .contracts import (
 	SCORE_CLINICAL_VALIDATION_STATUS,
 	SCORE_LIMITATIONS,
@@ -45,7 +46,7 @@ class SQLiteScoreRepository:
 				ON score_records(tenant_id, subject_ref, calculated_at DESC)""")
 
 	def _connect(self) -> sqlite3.Connection:
-		connection = sqlite3.connect(self.path)
+		connection = connect_sqlite(self.path, timeout_seconds=5)
 		connection.row_factory = sqlite3.Row
 		return connection
 

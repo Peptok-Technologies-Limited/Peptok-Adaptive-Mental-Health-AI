@@ -26,9 +26,9 @@ local dataset candidates were used.
 **Configuration implementation update (2026-11-09):** after this assessment,
 `configs/default.json` and `ModelConfig()` were set to exactly 500,000,000
 trainable parameters; `configs/model-small.json` was set to 601,436,160.
-Current parameter counts and dimensions are detailed in
-[`PAMHA_PARAMETER_COUNT_AUDIT.md`](PAMHA_PARAMETER_COUNT_AUDIT.md). The data,
-hardware, scale-readiness, and no-quality-guarantee conclusions remain.
+Current parameter counts vary by configuration and must be checked against
+the selected model-size policy. The data, hardware, scale-readiness, and
+no-quality-guarantee conclusions remain.
 
 **Model-size policy update (2026-12-06):** the unconditional 500M training
 floor has been replaced by configurable minimum/maximum bounds. The default

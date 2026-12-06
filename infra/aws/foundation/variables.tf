@@ -100,6 +100,42 @@ variable "operations_alerting_approved" {
   default     = false
 }
 
+variable "application_slo_approved" {
+  description = "Explicit approval that inference SLO targets and alert windows are reviewed against an operating baseline."
+  type        = bool
+  default     = false
+}
+
+variable "application_slo_thresholds" {
+  description = "Owner-selected inference availability, p95 latency, error-budget burn, and CloudWatch evaluation window."
+  type = object({
+    availability_target_percent = number
+    latency_p95_seconds         = number
+    error_budget_burn_rate      = number
+    period_seconds              = number
+    evaluation_periods          = number
+    datapoints_to_alarm         = number
+  })
+
+  validation {
+    condition = (
+      var.application_slo_thresholds.availability_target_percent > 0 &&
+      var.application_slo_thresholds.availability_target_percent < 100 &&
+      var.application_slo_thresholds.latency_p95_seconds > 0 &&
+      var.application_slo_thresholds.error_budget_burn_rate > 0 &&
+      var.application_slo_thresholds.period_seconds >= 60 &&
+      floor(var.application_slo_thresholds.period_seconds / 60) == var.application_slo_thresholds.period_seconds / 60 &&
+      var.application_slo_thresholds.evaluation_periods >= 1 &&
+      floor(var.application_slo_thresholds.evaluation_periods) == var.application_slo_thresholds.evaluation_periods &&
+      var.application_slo_thresholds.period_seconds * var.application_slo_thresholds.evaluation_periods <= 604800 &&
+      var.application_slo_thresholds.datapoints_to_alarm >= 1 &&
+      floor(var.application_slo_thresholds.datapoints_to_alarm) == var.application_slo_thresholds.datapoints_to_alarm &&
+      var.application_slo_thresholds.datapoints_to_alarm <= var.application_slo_thresholds.evaluation_periods
+    )
+    error_message = "Application SLO thresholds must be positive, availability below 100%, periods whole minutes, alarm windows no longer than seven days, and datapoints within the evaluation window."
+  }
+}
+
 variable "database_alarm_thresholds" {
   description = "Owner-approved RDS alarm thresholds and evaluation window, selected from the measured deployment baseline."
   type = object({

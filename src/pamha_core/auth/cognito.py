@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 import jwt
 from jwt import PyJWKClient
 from jwt.exceptions import PyJWTError
+
+from ..timeouts import current_request_deadline, remaining_timeout
 
 if TYPE_CHECKING:
 	from ..inference.security import Principal
@@ -161,6 +164,7 @@ class CognitoAuthenticator:
 			cache_keys=True,
 			timeout=5,
 		)
+		self._jwks_timeout_lock = threading.Lock()
 
 	@classmethod
 	def from_environment(
@@ -211,7 +215,7 @@ class CognitoAuthenticator:
 		if not isinstance(access_token, str) or not access_token:
 			raise PermissionError("Invalid bearer token")
 		try:
-			signing_key = self._jwks_client.get_signing_key_from_jwt(access_token)
+			signing_key = self._get_signing_key(access_token)
 			claims = jwt.decode(
 				access_token,
 				signing_key.key,
@@ -319,6 +323,29 @@ class CognitoAuthenticator:
 			mfa_verified=mfa_verified,
 			auth_time=auth_time,
 		)
+
+	def _get_signing_key(self, access_token: str) -> Any:
+		deadline = current_request_deadline()
+		if deadline is None:
+			return self._jwks_client.get_signing_key_from_jwt(access_token)
+		with self._jwks_timeout_lock:
+			timeout = getattr(self._jwks_client, "timeout", None)
+			if (
+				isinstance(timeout, bool)
+				or not isinstance(timeout, (int, float))
+				or timeout <= 0
+			):
+				raise TimeoutError(
+					"JWKS provider cannot honor the active request deadline",
+				)
+			original_timeout = timeout
+			self._jwks_client.timeout = remaining_timeout(
+				original_timeout, deadline=deadline,
+			)
+			try:
+				return self._jwks_client.get_signing_key_from_jwt(access_token)
+			finally:
+				self._jwks_client.timeout = original_timeout
 
 	def authenticate_tenant(self, access_token: str) -> TenantPrincipal:
 		return self.authenticate(access_token).as_tenant_principal()

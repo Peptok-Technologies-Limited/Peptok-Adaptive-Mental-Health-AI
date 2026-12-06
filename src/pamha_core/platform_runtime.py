@@ -20,6 +20,11 @@ from .inference.observability import (
 	configure_structured_logging,
 	trace_span,
 )
+from .timeouts import (
+	current_request_clock,
+	current_request_deadline,
+	request_deadline_scope,
+)
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _API_VERSION = "v1"
@@ -146,8 +151,12 @@ class PlatformRequestOrchestrator:
 		request_id: str,
 	) -> Iterable[bytes]:
 		method = str(environ.get("REQUEST_METHOD", ""))
-		started = self._clock()
+		outer_deadline = current_request_deadline()
+		clock = current_request_clock() if outer_deadline is not None else self._clock
+		started = clock()
 		deadline = started + self.settings.request_timeout_seconds
+		if outer_deadline is not None:
+			deadline = min(deadline, outer_deadline)
 		request_environ = dict(environ)
 		request_environ["HTTP_X_CORRELATION_ID"] = request_id
 		request_environ["pamha.request_id"] = request_id
@@ -171,11 +180,23 @@ class PlatformRequestOrchestrator:
 							response = self._invoke_once(
 								service_id, application, request_environ,
 							)
+							if clock() >= deadline:
+								raise PlatformRequestTimeoutError(
+									"Platform request deadline exceeded"
+								)
 							if self._status_code(response.status) >= 500:
 								raise _ServiceResponseFailure(response)
 							return response
 
-						last_response = breaker.call(invoke_and_check)
+						with request_deadline_scope(deadline, clock=clock):
+							last_response = breaker.call(invoke_and_check)
+						break
+					except PlatformRequestTimeoutError:
+						last_response = self._error(
+							HTTPStatus.GATEWAY_TIMEOUT, "request_timeout",
+							"Capability service exceeded the configured request deadline.",
+							request_id,
+						)
 						break
 					except _ServiceResponseFailure as failure:
 						last_response = failure.response
@@ -201,14 +222,30 @@ class PlatformRequestOrchestrator:
 						)
 						if not retries_allowed or attempt + 1 >= max_attempts:
 							last_response = self._error(
-								HTTPStatus.BAD_GATEWAY, "service_failure",
-								"Capability service could not complete the request.", request_id,
+								HTTPStatus.GATEWAY_TIMEOUT
+								if isinstance(error, TimeoutError)
+								else HTTPStatus.BAD_GATEWAY,
+								"request_timeout" if isinstance(error, TimeoutError)
+								else "service_failure",
+								"Capability service exceeded the configured request deadline."
+								if isinstance(error, TimeoutError)
+								else "Capability service could not complete the request.",
+								request_id,
 							)
 							break
+					remaining = deadline - clock()
+					if remaining <= 0:
+						last_response = self._error(
+							HTTPStatus.GATEWAY_TIMEOUT, "request_timeout",
+							"Capability service exceeded the configured request deadline.",
+							request_id,
+						)
+						break
 					if self.settings.retry_backoff_seconds:
 						self._sleep(min(
 							self.settings.retry_backoff_seconds * (2 ** attempt),
 							1.0,
+							remaining,
 						))
 
 				if last_response is None:
@@ -216,9 +253,9 @@ class PlatformRequestOrchestrator:
 						HTTPStatus.BAD_GATEWAY, "service_failure",
 						"Capability service returned no response.", request_id,
 					)
-				elapsed = max(0.0, self._clock() - started)
+				elapsed = max(0.0, clock() - started)
 				status_code = self._status_code(last_response.status)
-				if elapsed > self.settings.request_timeout_seconds:
+				if clock() >= deadline and status_code < 500:
 					last_response = self._error(
 						HTTPStatus.GATEWAY_TIMEOUT, "request_timeout",
 						"Capability service exceeded the configured request deadline.",
@@ -364,6 +401,10 @@ class _ServiceResponseFailure(RuntimeError):
 	def __init__(self, response: PlatformResponse):
 		self.response = response
 		super().__init__("Capability service returned an error status")
+
+
+class PlatformRequestTimeoutError(TimeoutError):
+	"""A mounted service completed after the shared platform deadline."""
 
 
 __all__ = [

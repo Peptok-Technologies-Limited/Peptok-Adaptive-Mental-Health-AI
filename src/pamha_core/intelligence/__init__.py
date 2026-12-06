@@ -19,6 +19,7 @@ from .inference import (
 from .orchestration import IntelligenceRequestOrchestrator, OperationPolicy
 from .runtime import (
 	ENGINE_IDS,
+	PlatformServiceApplicationFactory,
 	create_intelligence_wsgi_app,
 	create_pamha_platform_wsgi_app,
 )
@@ -56,6 +57,7 @@ __all__ = [
 	"PAMHAJournalAnalysisProvider",
 	"PAMHAModelProviders",
 	"PAMHAReasoningProvider",
+	"PlatformServiceApplicationFactory",
 	"TenantBoundInferenceIdentityResolver",
 	"authorize_engine_context",
 	"create_intelligence_wsgi_app",

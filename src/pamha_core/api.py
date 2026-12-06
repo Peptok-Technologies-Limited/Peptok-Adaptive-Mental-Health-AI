@@ -16,7 +16,12 @@ from .integration import (
 	AssessmentService,
 	TenantPrincipal,
 )
-from .rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
+from .rate_limit import (
+	RateLimitUnavailable,
+	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
 
 Authenticator = Callable[[str], TenantPrincipal]
 StartResponse = Callable[..., Any]
@@ -70,7 +75,7 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 	"""Create a REST adapter; authenticate must verify credentials and return a trusted principal."""
 	if max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
-	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
+	limiter = configure_tenant_rate_limiter(rate_limiter)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		if environ.get("PATH_INFO") != "/v1/assessments":
@@ -92,7 +97,13 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 		if not isinstance(principal, TenantPrincipal):
 			return _error(start_response, HTTPStatus.UNAUTHORIZED, "unauthorized",
 					  "Valid bearer credentials are required", [("WWW-Authenticate", "Bearer")])
-		decision = limiter.check(principal.tenant_id)
+		try:
+			decision = check_tenant_rate_limit(limiter, principal.tenant_id)
+		except RateLimitUnavailable:
+			return _error(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				"rate_limiter_unavailable", "Request limit cannot be verified",
+			)
 		if not decision.allowed:
 			return _error(start_response, HTTPStatus.TOO_MANY_REQUESTS, "rate_limited",
 					  "Request limit exceeded", [("Retry-After", str(decision.retry_after_seconds))])

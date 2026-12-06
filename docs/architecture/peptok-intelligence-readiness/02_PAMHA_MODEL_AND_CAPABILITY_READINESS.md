@@ -23,7 +23,7 @@
 | Inference service | Partially implemented, unavailable without model | Authenticated inference API, registry/loader, health and metrics code exist. Inference service fails startup if an active required model is not registered. | Need a deployed service with validated weights, credentials, tenant isolation, capacity, rollback and SLO evidence. |
 | External model strategy | Unresolved | No evidence of an approved pretrained model/provider binding or commercial/data processing terms. | Founder decision and vendor review required; a provider adapter does not by itself approve provider use. |
 
-The 2026-11-09 `PAMHA_CORE_COMPREHENSIVE_TECHNICAL_AUDIT.md` says there were no data assets, while the current local ignored data and later 2026-11-10 inventory show candidate/quarantine assets. The older data-state sentence is superseded, not the audit's distinction between software prototype and trained model. Current registry/manifests remain no-go. The audit also recorded a tokenizer/evaluator artifact-contract mismatch; verify and resolve that in a focused current pipeline test before claiming the training/evaluation pipeline is complete.
+Later local inventories identified candidate and quarantine assets; current registry/manifests remain no-go. Verify tokenizer/evaluator artifact compatibility in a focused pipeline test before claiming the training/evaluation pipeline is complete.
 
 ## Core API serving and platform infrastructure (PAM-001–PAM-012)
 

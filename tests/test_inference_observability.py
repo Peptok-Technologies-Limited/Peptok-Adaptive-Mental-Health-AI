@@ -10,6 +10,7 @@ from pamha_core.inference.observability import (
     AlertRule,
     CircuitBreaker,
     CircuitOpenError,
+    CloudWatchEMFExporter,
     HealthChecker,
     InferenceMonitor,
     MetricsRegistry,
@@ -49,6 +50,69 @@ def test_metrics_tenant_snapshot_is_scoped_and_prometheus_is_aggregated():
 def test_metrics_reject_sensitive_labels():
     with pytest.raises(ValueError, match="Sensitive"):
         MetricsRegistry().increment("requests_total", labels={"prompt": "private text"})
+
+
+def test_cloudwatch_emf_exporter_emits_aggregate_request_metrics_without_tenant_data():
+    output = io.StringIO()
+    exporter = CloudWatchEMFExporter(stream=output, clock=lambda: 1.25)
+    monitor = InferenceMonitor(metrics_exporter=exporter)
+
+    result = monitor.run(
+        lambda: "done",
+        request_id="private-request-id",
+        tenant_id="private-tenant-id",
+    )
+
+    event = json.loads(output.getvalue())
+    assert result == "done"
+    assert event["_aws"]["Timestamp"] == 1250
+    assert event["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "PAMHA/Inference"
+    assert event["Service"] == "inference"
+    assert event["InferenceRequestsTotal"] == 1
+    assert event["InferenceRequestsGood"] == 1
+    assert event["InferenceRequestLatencySeconds"] >= 0
+    assert "private-tenant-id" not in output.getvalue()
+    assert "private-request-id" not in output.getvalue()
+
+
+def test_cloudwatch_emf_exporter_counts_failed_requests_as_not_good():
+    output = io.StringIO()
+    monitor = InferenceMonitor(
+        metrics_exporter=CloudWatchEMFExporter(stream=output, clock=lambda: 1.25),
+    )
+
+    def fail():
+        raise RuntimeError("synthetic inference failure")
+
+    with pytest.raises(RuntimeError):
+        monitor.run(fail)
+
+    event = json.loads(output.getvalue())
+    assert event["InferenceRequestsTotal"] == 1
+    assert event["InferenceRequestsGood"] == 0
+
+
+def test_metrics_exporter_failure_is_logged_without_masking_inference():
+    output = io.StringIO()
+    logger = logging.getLogger("test.metrics_export")
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(StructuredJSONFormatter())
+    logger.addHandler(handler)
+
+    class FailingExporter:
+        def export_request(self, *, duration_seconds, succeeded):
+            raise OSError("collector unavailable")
+
+    try:
+        result = InferenceMonitor(
+            logger=logger, metrics_exporter=FailingExporter(),
+        ).run(lambda: "still served")
+    finally:
+        logger.removeHandler(handler)
+
+    assert result == "still served"
+    events = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert any(event["event"] == "metrics_export_failed" for event in events)
 
 
 def test_structured_monitor_logs_correlated_metadata_without_exception_text():

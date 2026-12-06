@@ -92,11 +92,13 @@ knowledge. Layer 4 evaluates independently and can block promotion. Layer 5
 owns governed data and knowledge assets. Layer 6 supplies research and compute
 infrastructure; runtime and integration interfaces consume approved artifacts
 but do not own model training. The repository has no approved training corpus,
-distinct DAPT or post-training pipeline, qualified long-context/FlashAttention
-configuration, distributed training, or integrated mental-health safety
-assessment and escalation service. A fail-closed adapter accepts externally
-issued decisions; it does not detect risk, perform clinical triage, or deliver
-human escalation.
+trained PAMHA weights, or clinical capability evidence. DAPT, SFT, and
+preference-alignment mechanics now exist, but no approved stage datasets or
+trained stage checkpoints are established. Qualified long-context/
+FlashAttention configuration, distributed training, and integrated
+mental-health safety assessment and escalation also remain outstanding. A
+fail-closed adapter accepts externally issued decisions; it does not detect
+risk, perform clinical triage, or deliver human escalation.
 
 ## Current implementation and status
 
@@ -109,11 +111,11 @@ human escalation.
 | 1 — Foundation Model | Efficient attention | Partially implemented | Model uses PyTorch SDPA; runtime backend selection is not evidence that FlashAttention is installed, selected, or qualified on target hardware. |
 | 1 — Foundation Model | Base weights and checkpoint lineage | Partially implemented | [`src/pamha_core/training/checkpoint/`](../../src/pamha_core/training/checkpoint/) supports local checkpoint roles/resume; no trained PAMHA weights are established. Model activation and active serving now require a host-injected release verifier, but no verifier, trust root, approved corpus, trained release, or independent quality/safety result is supplied. |
 | 2 — Mental-health Specialisation | Stage A broad-language pretraining with a measured mental-health share | Planned | Generic causal training exists. No approved broad/domain mixture, source-scale corpus, or measured ratio is available. |
-| 2 — Mental-health Specialisation | Stage B domain-adaptive continued pretraining (DAPT) | Planned | Generic trainer is reusable; distinct stage configuration, parent-artifact lineage, domain corpus release and promotion gates are not implemented. |
-| 3 — Post-training and Alignment | SFT, expert-reviewed conversation and preference optimization | Planned | No instruction-response training, preference dataset, DPO/RL pipeline, or behavioral release gate exists. RL is not a baseline prerequisite. |
-| 3 — Post-training and Alignment | Professional handoff behavior and safety-specific training | Planned | No dedicated alignment pipeline or supported handoff behavior is demonstrated. |
-| 4 — Safety and Evaluation | General-language and domain model evaluation | Partially implemented | [`src/pamha_core/evaluation/`](../../src/pamha_core/evaluation/) provides held-out LM evaluation and an independent mental-health expert-review intake across knowledge, empathy, safety, reliability, boundaries, reasoning, fairness, and multilingualism. No benchmark or actual-model result is established. |
-| 4 — Safety and Evaluation | Safety, reliability, boundaries and independent expert review | Partially implemented | The review workflow requires blinded, per-case dual review including a mental-health professional, pre-registered criteria, critical-safety hard stops, and a separate release decision. It does not authenticate reviewers, supply a validated benchmark, or constitute clinical certification or a deployment safety system. |
+| 2 — Mental-health Specialisation | Stage B domain-adaptive continued pretraining (DAPT) | Mechanics implemented | [`training/domain_adaptation`](../../src/pamha_core/training/domain_adaptation/) has a purpose-approval gate, deterministic resume, and parent-checkpoint lineage; no approved domain corpus or trained DAPT checkpoint is established. |
+| 3 — Post-training and Alignment | Prompt-masked SFT and DPO-style preference optimization | Mechanics implemented | [`training/fine_tuning`](../../src/pamha_core/training/fine_tuning/) and [`alignment`](../../src/pamha_core/alignment/) implement training mechanics; signed human-reviewed stage data, approvals, and a trained aligned checkpoint remain outstanding. RL is not a baseline prerequisite. |
+| 3 — Post-training and Alignment | Professional handoff behavior and safety-specific training | Planned | Preference-training mechanics do not establish safety-specific training, professional handoff behavior, or supported model behavior. |
+| 4 — Safety and Evaluation | General-language and domain model evaluation | Partially implemented | [`src/pamha_core/evaluation/`](../../src/pamha_core/evaluation/) provides held-out LM evaluation, candidate-run identity binding, digest-linked outputs, and independent mental-health expert-review intake. No approved real benchmark or actual-model result is established. |
+| 4 — Safety and Evaluation | Safety, reliability, boundaries and independent expert review | Partially implemented | Safety metrics now include per-language/population false-negative rates and confidence intervals with minimum-coverage and subgroup gates; combined candidate reports remain pending committee decision. Reviewer credentials/independence are not authenticated, and no validated benchmark, clinical certification, or deployment safety system is supplied. |
 | 4 — Safety and Evaluation | Five proposed proprietary assets and acceptance framework | Partially implemented | [`PAMHA_PROPRIETARY_ASSETS_EVALUATION_FRAMEWORK.md`](../PAMHA_PROPRIETARY_ASSETS_EVALUATION_FRAMEWORK.md) defines proposed evaluation gates. Initial external-decision Safety adapter and State Model prototype (including local-only SQLite persistence) have synthetic tests; the thresholds require independent ratification and no clinical or production validation is claimed. |
 | 5 — Data and Knowledge Infrastructure | Corpus registry, approval, preparation and versioning | Partially implemented | [`src/pamha_core/data/`](../../src/pamha_core/data/) has governance and preparation controls; candidate datasets remain unapproved and no eligible training corpus is present. |
 | 5 — Data and Knowledge Infrastructure | Domain knowledge store and retrieval | Experimental | [`src/pamha_core/knowledge/`](../../src/pamha_core/knowledge/) supplies local repository/retrieval foundations; no populated, clinically reviewed knowledge release or training connection is established. |

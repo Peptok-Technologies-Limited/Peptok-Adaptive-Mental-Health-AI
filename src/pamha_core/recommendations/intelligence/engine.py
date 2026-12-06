@@ -346,6 +346,7 @@ class RecommendationIntelligenceService:
 		candidate = ranked.candidate
 		recommendation = candidate.recommendation.to_dict()
 		recommendation["confidence"] = None
+		recommendation["relevance_score"] = None
 		focused = recommendation["pillar_id"] in interpreted.focus_pillars
 		basis = interpreted.basis_for(
 			ranked.matched_factors or (("focus",) if focused else ()),
@@ -365,12 +366,18 @@ class RecommendationIntelligenceService:
 			"professional_input_appropriate": recommendation["pillar_id"] == "REC-003",
 		}
 		limitations = [
-			"Relevance is a heuristic match indicator, not clinical urgency, diagnosis, treatment, or effectiveness.",
+			"factor_match_score is an uncalibrated matching heuristic, not a probability, clinical urgency, diagnosis, treatment, or effectiveness.",
 			"Engagement and user-reported usefulness do not establish clinical benefit.",
 		]
 		return {
 			"recommendation": recommendation,
 			"resource_ref": candidate.resource_ref,
+			"ranking": {
+				"factor_match_score": ranked.factor_match_score,
+				"method": "unweighted_factor_match_ratio_v1",
+				"configuration_version": ranked.configuration_version,
+				"calibrated": False,
+			},
 			"priority_label": ranked.priority_label,
 			"explanation": explanation,
 			"limitations": limitations,

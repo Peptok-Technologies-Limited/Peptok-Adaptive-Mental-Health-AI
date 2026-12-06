@@ -192,11 +192,11 @@ def _create_synthetic_registry(
 	return registry, source_id, document_ids
 
 
-def test_synthetic_dataset_class_is_tokenizer_only_without_changing_existing_classes():
+def test_synthetic_dataset_class_is_tokenizer_only_and_general_language_supports_dapt():
 	assert DATASET_CLASS_PURPOSES["synthetic_tokenizer_corpus"] == ("tokenizer_fitting",)
 	assert DATASET_CLASS_PURPOSES["synthetic_training_examples"] == ("supervised_finetuning",)
 	assert DATASET_CLASS_PURPOSES["general_language_pretraining"] == (
-		"tokenizer_fitting", "foundation_model_pretraining")
+		"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining")
 
 
 def test_synthetic_source_requires_provenance_and_quality_assessment(tmp_path):

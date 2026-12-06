@@ -2,7 +2,7 @@ import io
 import json
 
 from pamha_core.platform_api import create_platform_wsgi_app
-from pamha_core.platform_runtime import PlatformSettings
+from pamha_core.platform_runtime import PlatformRequestOrchestrator, PlatformSettings
 
 
 def _call(app, path, *, method="GET", headers=None, body=b"", environ=None):
@@ -119,6 +119,41 @@ def test_platform_gateway_does_not_retry_post_and_normalizes_timeout():
 	timeout = _call(timeout_app, "/v1/knowledge/search")
 	assert timeout["status"].startswith("504 ")
 	assert json.loads(timeout["body"])["error"] == "request_timeout"
+
+
+def test_platform_timeout_opens_breaker_and_does_not_retry_late_service():
+	now = [0.0]
+	calls = []
+	settings = PlatformSettings(
+		request_timeout_seconds=1,
+		safe_method_retries=2,
+		circuit_failure_threshold=1,
+		retry_backoff_seconds=0,
+	)
+
+	def late_service(_environ, start_response):
+		calls.append(True)
+		now[0] += 2
+		start_response("200 OK", [])
+		return [b"late"]
+
+	app = create_platform_wsgi_app(
+		{"knowledge": late_service},
+		settings=settings,
+		orchestrator=PlatformRequestOrchestrator(
+			settings,
+			clock=lambda: now[0],
+			sleep=lambda _seconds: None,
+		),
+	)
+
+	first = _call(app, "/v1/knowledge/search")
+	second = _call(app, "/v1/knowledge/search")
+
+	assert first["status"].startswith("504 ")
+	assert json.loads(first["body"])["error"] == "request_timeout"
+	assert second["status"].startswith("503 ")
+	assert len(calls) == 1
 
 
 def test_platform_routing_is_configurable_and_circuit_breaks_failed_services():

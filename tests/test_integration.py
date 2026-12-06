@@ -358,6 +358,38 @@ def test_wsgi_api_does_not_treat_authentication_dependency_failure_as_invalid_cr
 		app(environ, lambda _status, _headers: None)
 
 
+def test_wsgi_api_fails_closed_when_shared_rate_limiter_is_unavailable():
+	principal = TenantPrincipal("tenant-a", "integration-client", frozenset({ASSESSMENT_SUBMIT_SCOPE}))
+	service = AssessmentService(FakeProcessor(), FakeSettingsProvider(frozenset({"wellbeing.signal"})))
+
+	class UnavailableLimiter:
+		def check(self, _tenant_id):
+			raise OSError("database unavailable")
+
+	app = create_wsgi_app(
+		service, lambda _token: principal, rate_limiter=UnavailableLimiter(),
+	)
+	statuses = []
+	body = json.dumps({
+		"contract_version": "v1",
+		"subject_ref": "subject-123",
+		"observed_at": datetime.now(timezone.utc).isoformat(),
+		"capabilities": ["wellbeing.signal"],
+		"signals": {"check_in": "positive"},
+	}).encode()
+	response = json.loads(b"".join(app({
+		"PATH_INFO": "/v1/assessments",
+		"REQUEST_METHOD": "POST",
+		"CONTENT_TYPE": "application/json",
+		"CONTENT_LENGTH": str(len(body)),
+		"HTTP_AUTHORIZATION": "Bearer valid-token",
+		"wsgi.input": io.BytesIO(body),
+	}, lambda status, _headers: statuses.append(status))))
+
+	assert statuses[0].startswith("503")
+	assert response["error"] == "rate_limiter_unavailable"
+
+
 def test_wsgi_api_accepts_versioned_assessment_with_legacy_contract_fields():
 	principal = TenantPrincipal(
 		"tenant-a", "integration-client", frozenset({ASSESSMENT_SUBMIT_SCOPE}),

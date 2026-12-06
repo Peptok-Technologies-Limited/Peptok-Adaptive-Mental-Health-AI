@@ -73,10 +73,11 @@ knowledge_engine = MentalHealthKnowledgeEngine(
     knowledge_repository,
     KnowledgeRAG(knowledge_repository, safety_gate, providers.knowledge_answers),
     consent_verifier,
+    escalation_router,
 )
 ```
 
-Reasoning and Emotion still require their existing subject consent and scopes. Grounded Knowledge answers are exposed only when both `KnowledgeRAG` and a consent verifier are configured; the safety gate runs before retrieval or generation, and generated answers must cite only retrieved, permissioned chunks. Model outputs are parsed as strict JSON and then checked against the engine's existing bounded labels, evidence references, and response contracts. The inference adapter does not bypass tenant model access, tenant grants, quotas, or request-capacity checks.
+Reasoning and Emotion still require their existing subject consent and scopes. Grounded Knowledge answers require `KnowledgeRAG` and the same purpose-specific consent verifier across API and engine entry points; the safety gate runs before retrieval or generation, and generated answers must cite only retrieved, permissioned chunks. Escalations use an injected host-owned workflow that durably persists receipts and retry state, and reports dispatch and human acknowledgement separately. The repository defines and calls this adapter contract but does not ship a host workflow implementation; do not enable user-facing escalation without one. Model outputs are parsed as strict JSON and then checked against the engine's existing bounded labels, evidence references, and response contracts. The inference adapter does not bypass tenant model access, tenant grants, quotas, or request-capacity checks.
 
 Do not invoke generative inference for state writes/retractions/erasure, validated assessment scoring, deterministic recommendation ranking, or final risk decisions. Those operations must remain owned by their authoritative services. In particular, PAMHA model output is not a crisis detector or replacement for the external risk assessor. No model binding is configured by default, and this repository does not certify any model for clinical use; unconfigured inference-dependent calls fail unavailable rather than returning synthetic results.
 

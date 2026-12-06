@@ -1056,13 +1056,21 @@ def test_registry_isolates_tenants(tmp_path):
 
 def test_dataset_classes_separate_training_purposes(tmp_path):
 	assert DATASET_CLASS_PURPOSES == {
-		"general_language_pretraining": ("tokenizer_fitting", "foundation_model_pretraining"),
-		"psychology_academic_research": ("tokenizer_fitting", "foundation_model_pretraining"),
-		"mental_health_education": ("tokenizer_fitting", "foundation_model_pretraining"),
-		"clinical_guidance_reference": ("tokenizer_fitting", "foundation_model_pretraining"),
+		"general_language_pretraining": (
+			"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+		),
+		"psychology_academic_research": (
+			"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+		),
+		"mental_health_education": (
+			"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+		),
+		"clinical_guidance_reference": (
+			"tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining",
+		),
 		"governed_conversational_data": ("supervised_finetuning",),
 		"synthetic_training_examples": ("supervised_finetuning",),
-		"human_reviewed_instruction": ("supervised_finetuning",),
+		"human_reviewed_instruction": ("supervised_finetuning", "preference_alignment"),
 		"evaluation_only": ("model_evaluation",),
 		"synthetic_tokenizer_corpus": ("tokenizer_fitting",),
 		"unclassified": (),
@@ -1078,6 +1086,33 @@ def test_dataset_classes_separate_training_purposes(tmp_path):
 		document_id, purpose="tokenizer_fitting")
 	assert approval["status"] == "PENDING_COMPLIANCE_REVIEW"
 	assert "dataset_class_ineligible_for_purpose" in approval["restrictions"]
+
+
+def test_preference_alignment_requires_human_reviewed_instruction_approval(tmp_path):
+	registry = DatasetRegistry(tmp_path / "registry.sqlite", tenant_id="local")
+	source_id = register_source(registry, dataset_class="human_reviewed_instruction")
+	document_path = tmp_path / "reviewed-instruction.txt"
+	document_path.write_text("Synthetic reviewed instruction fixture.", encoding="utf-8")
+	document_id = registry.register_document(source_id, document_path)
+	evidence_path = tmp_path / "preference-review.txt"
+	evidence_path.write_text("Synthetic review evidence only.", encoding="utf-8")
+	registry.review_document(
+		document_id,
+		status="approved",
+		reviewer="synthetic-reviewer",
+		reviewed_at="2026-01-02",
+		evidence_ref=str(evidence_path),
+		evidence_sha256=hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
+		details=approved_review_details(),
+	)
+	record_three_authority_approvals(
+		registry, source_id, [document_id], purpose="preference_alignment",
+	)
+	approval = registry.training_approval_status(
+		document_id, purpose="preference_alignment",
+	)
+	assert approval["status"] == "APPROVED_FOR_TRAINING"
+	assert approval["restrictions"] == []
 
 
 def test_evaluation_only_documents_use_distinct_evaluation_approval(tmp_path):

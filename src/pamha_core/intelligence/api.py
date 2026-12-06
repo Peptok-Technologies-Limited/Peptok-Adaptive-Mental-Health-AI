@@ -24,7 +24,12 @@ from ..idempotency import (
 from ..inference.observability import CircuitOpenError
 from ..integration import TenantPrincipal
 from ..platform_runtime import PlatformSettings
-from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
+from ..rate_limit import (
+	RateLimitUnavailable,
+	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
 from ..security_audit import (
 	AuditUnavailableError,
 	LoggingSecurityAuditSink,
@@ -194,7 +199,7 @@ def create_engine_wsgi_app(
 	response_validator = Draft202012Validator(
 		_openapi_document(operation_list)["components"]["schemas"]["EngineResponse"]
 	)
-	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
+	limiter = configure_tenant_rate_limiter(rate_limiter)
 	security_audit = audit_sink if audit_sink is not None else LoggingSecurityAuditSink()
 
 	def record_audit(
@@ -275,17 +280,8 @@ def create_engine_wsgi_app(
 		if not isinstance(principal, TenantPrincipal):
 			return _unauthorized(start_response, request_id)
 		try:
-			decision = limiter.check(principal.tenant_id)
-		except Exception as error:  # noqa: BLE001 - rate-limiter dependency failures return 503.
-			_LOGGER.error(
-				"Intelligence rate limiter dependency failed",
-				extra={
-					"event": "rate_limiter_failed",
-					"component": "rate_limiter",
-					"request_id": request_id,
-					"error_type": type(error).__name__,
-				},
-			)
+			decision = check_tenant_rate_limit(limiter, principal.tenant_id)
+		except RateLimitUnavailable:
 			return _response(
 				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
 				{"error": "rate_limiter_unavailable", "request_id": request_id},
@@ -703,7 +699,10 @@ def _openapi_document(operations: tuple[EngineOperation, ...]) -> dict[str, Any]
 						"request_id": {"type": "string"},
 						"status": {
 							"type": "string",
-							"enum": ["completed", "insufficient_evidence", "withheld", "unavailable"],
+							"enum": [
+								"completed", "insufficient_evidence", "escalation_required",
+								"withheld", "unavailable",
+							],
 						},
 						"result": {"type": "object"},
 						"evidence_refs": {"type": "array", "items": {"type": "string"}},

@@ -339,7 +339,11 @@ def test_orchestrator_generates_four_pillar_candidates_and_explanations(tmp_path
 		assert item["explanation"]["why"]
 		assert item["explanation"]["contextual_confidence"]["status"] == "not_calibrated"
 		assert "stress" not in str(item["explanation"]["context_basis"])
-		assert item["recommendation"]["relevance_score"] is not None
+		assert item["recommendation"]["relevance_score"] is None
+		assert 0 <= item["ranking"]["factor_match_score"] <= 1
+		assert item["ranking"]["method"] == "unweighted_factor_match_ratio_v1"
+		assert item["ranking"]["calibrated"] is False
+		assert item["ranking"]["configuration_version"] == service.ranking_configuration.version
 	assert result["safety_directive"]["action"] == SafetyAction.ALLOW
 
 

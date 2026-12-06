@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterator, Protocol
 
 from ..storage_security import require_local_sqlite
+from ..timeouts import connect_sqlite
 
 
 class RecommendationRepository(Protocol):
@@ -91,7 +92,7 @@ class SQLiteRecommendationRepository:
 
 	@contextmanager
 	def _connect(self) -> Iterator[sqlite3.Connection]:
-		connection = sqlite3.connect(self.path, timeout=10)
+		connection = connect_sqlite(self.path, timeout_seconds=10)
 		connection.row_factory = sqlite3.Row
 		connection.execute("PRAGMA foreign_keys=ON")
 		try:

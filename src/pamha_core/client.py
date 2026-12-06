@@ -22,6 +22,11 @@ from .score.contracts import (
 	WellbeingScoreRequest,
 	WellbeingScoreResult,
 )
+from .timeouts import (
+	current_request_deadline,
+	current_request_time,
+	remaining_timeout,
+)
 from .verification.contracts import (
 	OverallDecision,
 	ProfessionalCategory,
@@ -155,6 +160,10 @@ class PAMHAClient:
 		return self._decode_verification_response(data, request.subject_ref, monitoring)
 
 	def _post_json(self, path: str, payload: dict[str, Any]) -> Any:
+		deadline = current_request_time() + self.timeout
+		inherited_deadline = current_request_deadline()
+		if inherited_deadline is not None:
+			deadline = min(deadline, inherited_deadline)
 		token = self.token_provider()
 		if not isinstance(token, str) or not token.strip():
 			raise ValueError("token_provider must return a non-empty bearer token")
@@ -166,8 +175,14 @@ class PAMHAClient:
 			method="POST",
 		)
 		try:
-			with _urlopen_without_redirects(http_request, timeout=self.timeout) as response:
-				return json.loads(response.read())
+			with _urlopen_without_redirects(
+				http_request,
+				timeout=remaining_timeout(self.timeout, deadline=deadline),
+			) as response:
+				body = response.read()
+			if current_request_time() >= deadline:
+				raise TimeoutError("PAMHA request exceeded its deadline")
+			return json.loads(body)
 		except HTTPError as exc:
 			raise PAMHAClientError(exc.code) from None
 

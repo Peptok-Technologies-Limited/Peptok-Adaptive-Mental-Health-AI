@@ -130,7 +130,7 @@ class AuthorizationDecision:
 
 @dataclass(frozen=True)
 class TenantQuota:
-    max_requests_per_minute: int = 60
+    max_requests_per_minute: int = 120
     max_concurrent_requests: int = 4
     max_prompt_tokens: int = 4096
     max_generation_tokens: int = 256

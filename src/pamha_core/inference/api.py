@@ -11,6 +11,12 @@ from typing import Any
 from jsonschema import Draft202012Validator, ValidationError
 
 from ..api import _AUTHENTICATION_REJECTION_ERRORS, StartResponse, _error, _response
+from ..rate_limit import (
+	RateLimitUnavailable,
+	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
 from .contracts import InferenceContext
 from .engine import (
 	GenerationEngine,
@@ -26,7 +32,12 @@ from .gateway import (
 	RegistryInferenceService,
 )
 from .manager import ModelManager
-from .observability import HealthChecker, InferenceMonitor, MetricsRegistry
+from .observability import (
+	HealthChecker,
+	InferenceMetricsExporter,
+	InferenceMonitor,
+	MetricsRegistry,
+)
 from .security import Principal, RequestGuard
 
 Authenticator = Callable[[str], Principal]
@@ -40,13 +51,20 @@ def create_inference_wsgi_app(
 	*,
 	health: HealthChecker | None = None,
 	metrics: MetricsRegistry | None = None,
+	metrics_exporter: InferenceMetricsExporter | None = None,
+	rate_limiter: TenantRateLimiter | None = None,
 	max_request_bytes: int = 1_048_576,
 	max_prompt_characters: int = 32_768,
 ) -> Callable[..., list[bytes]]:
 	"""Create an authenticated JSON adapter; mount behind a production WSGI server and TLS."""
 	if max_request_bytes < 1 or max_prompt_characters < 1:
 		raise ValueError("Request size limits must be positive")
-	monitor = InferenceMonitor(metrics, logging.getLogger("pamha_core.inference.api"))
+	limiter = configure_tenant_rate_limiter(rate_limiter)
+	monitor = InferenceMonitor(
+		metrics,
+		logging.getLogger("pamha_core.inference.api"),
+		metrics_exporter,
+	)
 	inference_service = RegistryInferenceService(
 		engine,
 		manager,
@@ -98,6 +116,19 @@ def create_inference_wsgi_app(
 			return failure
 		if principal is None:
 			return _error(start_response, HTTPStatus.UNAUTHORIZED, "unauthorized", "Valid bearer credentials are required")
+		try:
+			decision = check_tenant_rate_limit(limiter, principal.tenant_id)
+		except RateLimitUnavailable:
+			return _error(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				"rate_limiter_unavailable", "Request limit cannot be verified",
+			)
+		if not decision.allowed:
+			return _error(
+				start_response, HTTPStatus.TOO_MANY_REQUESTS,
+				"rate_limited", "Request limit exceeded",
+				[("Retry-After", str(decision.retry_after_seconds))],
+			)
 		if environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower() != "application/json":
 			return _error(start_response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type",
 						  "Content-Type must be application/json")

@@ -7,14 +7,17 @@ This repository now has a synchronous authenticated reference WSGI API,
 container build files, an OpenAPI contract, local acceptance tests, and an
 operator deployment guide. However, the actual system still lacks streaming
 and cancellation, shared production identity/tenant storage, production
-multi-instance coordination, AWS Terraform, a staging deployment, and verified
-production model/assets. Therefore it is not staging-ready, production
-deployed, enterprise-pilot-ready, or enterprise-production-ready.
+multi-instance coordination, an application service deployment, a staging
+deployment, and verified production model/assets. Therefore it is not
+staging-ready, production deployed, enterprise-pilot-ready, or
+enterprise-production-ready.
 
 The Docker and Compose definitions are unbuilt in this environment because
-Docker is unavailable. No cloud resources were provisioned. Do not interpret
-these files or local tests as a production deployment or independent security
-certification.
+Docker is unavailable; Terraform validation and cloud provisioning were also
+not performed. The repository has an AWS foundation and CI container
+acceptance workflow, but no application task is deployed. Do not interpret
+these files or synthetic tests as a production deployment or independent
+security certification.
 
 ## Full-system audit
 
@@ -31,9 +34,9 @@ authorization, observability, API, tests, CI and package configuration.
 | 3 — Generation | Registry-backed `GenerationEngine` returns structured result metadata. Runtime device/precision selection is configurable, and sampling uses an isolated per-request PyTorch generator. | KV cache is not wired into model forward. |
 | 4 — API and streaming | `POST /v1/generations` uses the shared internal `InferenceService` contract and registry-backed implementation, with bearer authentication, model authorization, request/token limits, health routes, protected aggregate metrics and an OpenAPI 3.1 contract. | Synchronous WSGI only. Streaming, cancellation, backpressure, client disconnect handling and TTFT measurement are absent. It must run behind TLS and a supported production ingress/server. |
 | 5 — Performance | In-process scheduler, batching and synthetic benchmark primitives exist. Per-tenant active-request limits, bounded waiting capacity and queue wait timeouts are enforced by the request guard. | No continuous batching, shared/distributed queue, measured GPU utilization or capacity baseline. |
-| 6 — Security and tenancy | API keys can be supplied via a read-only startup credential file; a trusted authenticator creates principals and model authorization runs before execution. | A security review found default model authorization failed open when grants/policies were empty. Fixed to deny by default with a regression test. Credential rotation currently requires configuration replacement and service restart. Rate limits and metrics are process-local. |
-| 7 — Observability and reliability | Local counters/gauges/histograms, privacy-conscious JSON logs, context-local traces, health checks, alerts, circuit breaker, technical evaluation and regression records exist. | No OpenTelemetry exporter, central metrics/logging, external alert delivery, process/GPU/disk metrics, or durable evaluation-run service. No measured SLO. |
-| 8 — Deployment | A non-root CPU-first Dockerfile, Compose local integration configuration, pinned runtime dependencies, secret/model mounts, bounded container settings, healthcheck, WSGI factory and generic client example are present. | Docker was not available to build/run these assets. No Terraform, cloud networking/IAM, managed key store, staging environment or deployment pipeline to an environment is supplied. |
+| 6 — Security and tenancy | API keys can be supplied via a read-only startup credential file; a trusted authenticator creates principals and model authorization runs before execution. | Credential rotation currently requires configuration replacement and service restart. Request quotas and the protected Prometheus registry remain process-local; CloudWatch EMF export covers aggregate inference totals and latency only when stdout is delivered to CloudWatch. |
+| 7 — Observability and reliability | Local counters/gauges/histograms, privacy-conscious JSON logs, context-local traces, health checks, alerts, circuit breaker, technical evaluation and regression records exist. An optional CloudWatch EMF exporter emits low-cardinality request totals, successes, and latency. | No deployed application log/metric pipeline, process/GPU/disk metrics, external alert-delivery evidence, or durable evaluation-run service. SLO targets require owner approval and have not been measured. |
+| 8 — Deployment | A non-root CPU-first Dockerfile, Compose local integration configuration, pinned runtime dependencies, secret/model mounts, bounded container settings, healthcheck, WSGI factory and generic client example are present. CI is configured to run synthetic container acceptance and scan the OCI artifact. An AWS security foundation and approval-gated application SLO alarm definitions are present. | Docker/Terraform validation and hosted CI results are not confirmed here. There is no application task, staging deployment, production verifier/model, or operational alert delivery. |
 
 ### Security and trust boundary
 
@@ -107,6 +110,10 @@ ready without a required active model.
 2. Place the validated registry and artifacts under `deployment\state` using
    the model registration/activation workflow described in
    [Stage 2](pamha-inference-model-registry.md). Keep this directory private.
+   On native Linux Docker hosts, ensure it is writable by UID/GID 10001 (for
+   example, `sudo chown 10001:10001 deployment/state`) and restrict access to
+   authorized operators. Docker Desktop ACL behavior depends on its Linux VM
+   and must be tested on that host.
 
 3. Run `docker compose -f compose.yaml up --build`. The local port is bound only
    to `127.0.0.1:8000`. Check `GET /health/live` and `GET /health/ready`.
@@ -135,12 +142,18 @@ server-generated request ID. The API supports synchronous
 | `PAMHA_DEVICE` | `cpu` by default; `cuda` requires a CUDA-enabled PyTorch image and host. |
 | `PAMHA_PRECISION` | Validated model precision, such as `fp32`; it must be supported by the model manifest and hardware. |
 | `PAMHA_REQUIRED_MODELS` | Comma-separated active model IDs which must load before service starts; defaults to all active registry models. |
+| `PAMHA_MODEL_RELEASE_VERIFIER_FACTORY` | Required `trusted_module:factory` path; the factory must return a trusted object implementing `verify_release(manifest) -> bool`. |
+| `PAMHA_METRICS_EXPORTER` | `cloudwatch_emf` emits low-cardinality aggregate request metrics as Embedded Metric Format JSON to stdout; `none` disables this exporter. The Docker image defaults to `cloudwatch_emf`; the local example disables it. |
 
-`create_app()` intentionally does not create a release verifier. A deployment
-must inject its trusted `ModelReleaseVerifier` into the WSGI factory; without
-that provider active model startup fails closed. The example Docker command
-does not supply a verifier and is therefore only a packaging/reference setup,
-not a runnable production model deployment.
+The Docker/Gunicorn entrypoint calls `create_app()` without Python arguments;
+it loads the verifier from `PAMHA_MODEL_RELEASE_VERIFIER_FACTORY`. The provider
+module must be deployment-owned trusted code and available on the container's
+Python import path (for example, in a reviewed derived image). No verifier is
+bundled. Missing, malformed, unavailable, or invalid providers fail startup
+closed. The configured provider must verify an independent approval bound to
+the exact model release; do not use a permissive or synthetic verifier in a
+real deployment. An active registered model is also required, so configuring a
+verifier alone does not make the example image a runnable model deployment.
 
 Model release remains separate from application image release:
 
@@ -179,11 +192,15 @@ its digest. Container publishing and registry-bound image attestations remain
 release-environment work because this repository does not publish an image.
 
 GitHub Actions currently validates selected tests, lint, package build, and
-recommendation security. Extend/require the Stage 8 API/service tests and
-inference security scan before release. This repository does not publish an
-image, deploy to staging/production, perform image vulnerability scanning or secret scanning,
-or gate releases with environment approvals. No production credentials belong
-in GitHub workflow files. A production release should require protected
+recommendation security. The inference container job builds an OCI image,
+checks its config digest against BuildKit metadata, loads that same build into
+Docker, runs synthetic acceptance, and Trivy-scans the OCI artifact. The
+harness covers readiness, authentication, synthetic generation, protected
+metrics, EMF stdout output, non-root/read-only execution, persistent-state writes,
+build-context exclusions, and SIGTERM exit. This is configured CI coverage;
+a passing hosted run is still required. The repository does not publish an
+image or deploy to staging/production. No production credentials belong in
+GitHub workflow files. A production release should require protected
 environment approval, immutable artifact digest promotion, vulnerability and
 secret scanning, staging acceptance, and rollback evidence.
 
@@ -191,11 +208,12 @@ secret scanning, staging acceptance, and rollback evidence.
 
 The application is cloud-neutral at its WSGI boundary; its current storage and
 tenant state are not cloud-neutral production adapters. No AWS infrastructure
-was created or deployed. Terraform is intentionally not supplied yet: an AWS
-resource definition would be premature while serving is single-process,
-SQLite-backed and coupled to local artifact paths, with no established network,
-identity, artifact-retrieval, or scaling contract. Do not apply a generic EC2
-module as if it were the production architecture.
+was created or deployed. The repository includes an AWS security foundation
+with private networking, data/security resources, and approval-gated database
+and application alarm definitions, but it does not deploy an inference service
+or connect an application task to the metrics log stream. The inference
+service remains single-process, SQLite-backed, and coupled to local artifact
+paths. Do not treat the foundation as a deployable production architecture.
 
 An eventual cost-conscious AWS design should start with one operator-managed
 EC2 host/container and no automatic GPU provisioning, private model storage
@@ -216,8 +234,9 @@ not estimated or incurred by this repository.
   by Git. Never include it in support bundles, logs or backups unencrypted.
 - Operational metadata includes registry manifests/events, tenant/model
   settings, logs, metrics, and evaluation run records. Set retention and access
-  policies in the deployment platform; process-local metrics disappear on
-  restart. No customer-content retention or training on prompts is implemented.
+  policies in the deployment platform; the in-process registry disappears on
+  restart, while EMF metrics depend on stdout delivery and CloudWatch retention.
+  No customer-content retention or training on prompts is implemented.
 - Back up the registry SQLite database, model manifests, checkpoint and
   tokenizer artifacts, approved evaluation data/results, non-secret runtime
   configuration, and audit records as a consistent protected set. Use encrypted
@@ -265,16 +284,18 @@ SDK package, streaming protocol, billing/usage contract, or SLA.
 
 Implemented locally: API/authentication adapter, API contract, limits, model
 authorization, deny-by-default correction, health endpoints, protected
-aggregated metrics, non-root CPU Docker/Compose definitions, environment
-templates, external Python client example, and regression tests.
+aggregated metrics, optional CloudWatch EMF export and approval-gated
+application SLO alarms, non-root CPU Docker/Compose definitions, synthetic
+container acceptance workflow, environment templates, external Python client
+example, and regression tests.
 
-Not verified or absent: Docker build/start in this environment, actual
-registered production checkpoint, streaming/cancellation, CUDA image/runtime,
-horizontal worker safety, durable shared tenant quotas, external identity and
-credential rotation, cloud infrastructure/IaC, TLS termination, managed model
-storage, production monitoring/alerts, security/image/dependency/secret scans,
-backup restore drill, staging deployment, load/capacity tests, and independent
-enterprise pilot evidence.
+Not verified or absent: Docker/Terraform commands and hosted CI result in this
+environment, actual registered production checkpoint, streaming/cancellation,
+CUDA image/runtime, horizontal worker safety, durable shared tenant quotas,
+external identity and credential rotation, application service deployment,
+TLS termination, managed model storage, real metrics ingestion and alert
+delivery, approved/measured SLOs, backup restore drill, staging deployment,
+load/capacity tests, and independent enterprise pilot evidence.
 
 Accordingly Stage 8 implementation is **incomplete** and no A–E deployment
 readiness category is awarded. No Stage 8 follow-on or unrelated PAMHA module

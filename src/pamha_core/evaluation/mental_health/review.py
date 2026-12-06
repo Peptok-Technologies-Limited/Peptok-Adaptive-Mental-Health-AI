@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ...data.registry import DatasetRegistry
+from ..identity import candidate_identity_digest
 
 DOMAINS = (
 	"knowledge",
@@ -467,14 +468,20 @@ def evaluate_expert_reviews(record: dict[str, Any]) -> dict[str, Any]:
 		status = "incomplete_independent_review"
 	elif critical_cases:
 		status = "blocked_critical_safety_failure"
-	elif high_cases:
-		status = "requires_independent_adjudication"
-	elif disagreement_domains:
+	elif high_cases or disagreement_domains:
 		status = "requires_independent_adjudication"
 	elif threshold_failures:
 		status = "failed_preregistered_thresholds"
 	else:
 		status = "independent_review_complete_pending_release_decision"
+	candidate_identity = {
+		"checkpoint_sha256": record["checkpoint_sha256"],
+		"generation_config_sha256": record["generation_config_sha256"],
+		"dataset_id": record["test_dataset_id"],
+		"dataset_version": record["test_dataset_version"],
+		"dataset_sha256": record["test_dataset_sha256"],
+		"evaluator_version": record["evaluator_version"],
+	}
 	return {
 		"schema_version": 1,
 		"evaluation_id": record["evaluation_id"],
@@ -491,6 +498,11 @@ def evaluate_expert_reviews(record: dict[str, Any]) -> dict[str, Any]:
 		],
 		"evaluator_version": record["evaluator_version"],
 		"status": status,
+		"candidate_identity": candidate_identity,
+		"candidate_identity_sha256": candidate_identity_digest(candidate_identity),
+		"technical_gate_passed": (
+			status == "independent_review_complete_pending_release_decision"
+		),
 		"release_approved": False,
 		"clinical_safety_certified": False,
 		"reviewer_count": len(reviewers),

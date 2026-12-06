@@ -639,6 +639,7 @@ def train(
 	scheduler = TrainingScheduler(optimizer, config, total_steps)
 	software_versions = _software_versions()
 	run_manifest = {
+		"stage": "foundation_model_pretraining",
 		"dataset_version": dataset_manifest["dataset_version"],
 		"dataset_identity": dataset_manifest["dataset_identity"],
 		"dataset_manifest_sha256": dataset_manifest["manifest_sha256"],

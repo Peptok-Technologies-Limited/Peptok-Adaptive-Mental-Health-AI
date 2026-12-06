@@ -341,6 +341,12 @@ def test_tokenizer_approval_does_not_authorize_foundation_pretraining(tmp_path):
 		verify_prepared_approvals(manifest, purpose="foundation_model_pretraining")
 
 
+def test_tokenizer_approval_does_not_authorize_domain_adaptation(tmp_path):
+	manifest = create_fixture_dataset(tmp_path / "dataset")
+	with pytest.raises(ValueError, match="Document is not approved for domain_adaptive_pretraining"):
+		verify_prepared_approvals(manifest, purpose="domain_adaptive_pretraining")
+
+
 def test_locked_test_split_requires_external_key_and_decrypts(tmp_path, monkeypatch):
 	root = tmp_path / "dataset"
 	manifest = create_fixture_dataset(root)

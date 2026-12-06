@@ -14,6 +14,7 @@ from pamha_core.intelligence.engines.enterprise import (
 	EnterpriseAggregateRequest,
 	EnterpriseContribution,
 	EnterpriseEngine,
+	EnterprisePrivacyBudgetUnavailable,
 	PrivacyPreservingEnterpriseAggregateProvider,
 	TenantAggregate,
 )
@@ -93,6 +94,15 @@ def test_enterprise_returns_only_tenant_scoped_aggregate_metrics():
 	assert response.evidence_refs == ()
 	assert provider.calls == [("tenant-a", _request())]
 	assert "analyst-1" not in repr(response.result)
+
+
+def test_enterprise_fails_closed_when_durable_budget_is_unavailable():
+	response = EnterpriseEngine(
+		AggregateProvider(error=EnterprisePrivacyBudgetUnavailable()),
+	).aggregate(_context(), _request())
+
+	assert response.status is EngineResponseStatus.UNAVAILABLE
+	assert response.result == {}
 
 
 @pytest.mark.parametrize(

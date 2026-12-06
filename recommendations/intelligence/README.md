@@ -21,7 +21,7 @@ Construct `RecommendationIntelligenceService` with the tenant-scoped repository,
 
 Generation requires a current affirmative Safety decision. Missing, invalid, stale, future-dated, failing, withholding, or escalation Safety responses do not produce ordinary recommendations. Optional Insights, Score, Memory, and Knowledge adapters can provide only minimized `ContextFact` values and remain optional; their failures are reported as unavailable. Professional discovery continues to require the existing verification-aware professional service.
 
-Requests may include short, normalized identifier codes only. Do not send free-text journal entries, conversation transcripts, direct identifiers, diagnoses, or raw clinical notes as context. Do not represent an uncalibrated relevance score or engagement as confidence, clinical urgency, clinical effectiveness, or treatment outcome.
+Requests may include short, normalized identifier codes only. Do not send free-text journal entries, conversation transcripts, direct identifiers, diagnoses, or raw clinical notes as context. The response exposes the uncalibrated `ranking.factor_match_score`, its method, and ranking configuration version; do not interpret it as a probability, confidence, clinical urgency, clinical effectiveness, or treatment outcome. Engagement is not clinical outcome evidence.
 
 ## Validation
 

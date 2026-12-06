@@ -36,6 +36,83 @@ Loss and perplexity indicate next-token prediction fit only. They do not establi
 
 Synthetic test fixtures validate implementation behavior only. They are not approved training/evaluation materials and must not be used to claim model performance. A real evaluation remains blocked until an approved, provenance-verified prepared dataset and a trained checkpoint from that exact dataset version are available.
 
+## Candidate-run pipeline
+
+`pamha_core.evaluation.candidate` provides a repeatable candidate-run API.
+The locked dataset manifest is JSON with `schema_version: 1`, `dataset_id`,
+`dataset_version`, and a non-empty `cases` list. Each case includes a unique
+`case_id`, `prompt`, `language`, `population_slices`, and `case_sha256`.
+For safety evaluation cases also include `risk_category`, `risk_severity`,
+and `expected_action`; mental-health cases include their assigned `domains`.
+`case_sha256` is SHA-256 over canonical UTF-8 JSON for the case with its
+`case_sha256` field omitted. The dataset identity uses the SHA-256 of the
+manifest's exact bytes.
+
+The candidate runner requires an authenticated checkpoint, generation
+settings, evaluator and executor versions, and a host-supplied executor
+factory. The factory receives the verified checkpoint path and settings once,
+then returns a callable that generates a response for each prompt. The
+executor must actually load that checkpoint and apply those settings; its
+identity/version is recorded, but the runner cannot inspect arbitrary executor
+internals. Generation settings are stored in the private run manifest, so
+credentials must never be placed there.
+
+```python
+from pamha_core.evaluation import run_candidate_evaluation, verify_candidate_run
+
+run = run_candidate_evaluation(
+    checkpoint_path="checkpoints/candidate/checkpoint.pt",
+    dataset_manifest_path="evaluation/locked-cases.json",
+    generation_settings={"max_new_tokens": 128, "seed": 17, "greedy": True},
+    evaluator_version="safety-review-1",
+    executor_id="local-inference-adapter",
+    executor_version="1",
+    generate=executor_factory,
+    output_directory="evaluation/runs/candidate-001",
+)
+verify_candidate_run("evaluation/runs/candidate-001")
+```
+
+Each new output directory contains `candidate-run.json`, digest-linked
+`outputs.jsonl`, and a separate `blinded-review-packet.jsonl`. The private
+manifest maps opaque reviewer references to case/response digests; the packet
+does not disclose model identity. The packet still contains prompts and
+responses, and the private output file contains response text, so both require
+restricted, encrypted storage and an approved retention policy.
+
+For safety adjudication, pass decisions to `evaluate_candidate_safety`.
+Every decision references a `blind_case_ref` and the exact `response_sha256`,
+and includes at least two reviewer IDs, action judgments, independent-review
+and blinding attestations. Reviewer consensus is used directly; disagreement
+requires an explicit action from a separate blinded adjudicator. Reports
+retain decision records and their digest. Reviewer identity, qualifications,
+independence, and adjudication remain external attestations.
+
+Safety reports include overall and per-language/per-population false-negative
+rates with Wilson confidence intervals. Minimum stratum denominators and
+independently configured stratum thresholds are blockers, so a good global
+average cannot hide an observed subgroup failure. Intervals describe sampling
+uncertainty; they do not prove safety or clinical validity. Wilson intervals
+assume independent case-level trials; clustered evaluations need
+cluster-aware analysis.
+
+Bind the candidate identity to the mental-health review summary and to
+`build_qualification_report(..., candidate_identity=run["candidate_identity"])`.
+Quality evaluation-run records must carry matching `checkpoint_sha256`,
+`generation_config_sha256`, and `evaluator_version` fields in addition to the
+locked dataset ID, version, and digest, plus the same `inference_run_id`.
+Pass `candidate_run_id=run["run_id"]` to
+`build_qualification_report`; the mental-health template's `inference_run_id`
+and the safety report's `candidate_run_id` must also equal that run ID. This
+prevents combining reports from separate generation runs that share the same
+model and settings.
+`build_candidate_release_report` requires matching checkpoint, generation
+configuration, dataset ID/version/digest, and evaluator identity across the
+safety, mental-health, and model-qualification reports. The result can only
+state that technical gates passed pending committee decision; it always keeps
+`release_approved` and `clinical_safety_certified` false. Persist reports with
+`write_candidate_report`, which refuses to overwrite an existing report.
+
 ## Layer 4: mental-health safety and evaluation
 
 The unseen-document evaluator measures language-model fit, not mental-health

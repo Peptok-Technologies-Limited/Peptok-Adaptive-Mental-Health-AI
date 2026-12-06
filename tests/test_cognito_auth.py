@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from pamha_core.auth.cognito import (
 )
 from pamha_core.inference.security import Principal
 from pamha_core.integration import TenantPrincipal
+from pamha_core.timeouts import request_deadline_scope
 
 ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_testpool"
 CLIENT_ID = "test-client"
@@ -22,8 +24,11 @@ CLIENT_ID = "test-client"
 class FakeJwksClient:
 	def __init__(self, public_key):
 		self.public_key = public_key
+		self.timeout = 5
+		self.timeouts = []
 
 	def get_signing_key_from_jwt(self, _token):
+		self.timeouts.append(self.timeout)
 		return SimpleNamespace(key=self.public_key)
 
 
@@ -90,6 +95,19 @@ def test_cognito_access_token_maps_verified_claims_to_api_principals(key_pair):
 	inference_principal = identity.as_inference_principal()
 	assert isinstance(inference_principal, Principal)
 	assert inference_principal.permissions == tuple(sorted(identity.scopes))
+
+
+def test_cognito_jwks_timeout_is_limited_by_active_request_deadline(key_pair):
+	private_key, public_key = key_pair
+	jwks_client = FakeJwksClient(public_key)
+	authenticator = _auth(public_key, _jwks_client=jwks_client)
+	deadline = time.monotonic() + 0.2
+
+	with request_deadline_scope(deadline):
+		authenticator.authenticate(_token(private_key))
+
+	assert 0 < jwks_client.timeouts[0] <= 0.200001
+	assert jwks_client.timeout == 5
 
 
 @pytest.mark.parametrize(

@@ -403,7 +403,7 @@
           "minLength": 1
         },
         "purpose": {
-          "enum": ["internal_research", "tokenizer_fitting", "foundation_model_pretraining", "supervised_finetuning"]
+          "enum": ["internal_research", "tokenizer_fitting", "foundation_model_pretraining", "domain_adaptive_pretraining", "supervised_finetuning", "preference_alignment"]
         },
         "test_fixture_registry": {
           "type": "boolean"

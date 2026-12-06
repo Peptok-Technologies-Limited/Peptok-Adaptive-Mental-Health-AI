@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import math
 import re
 from collections import Counter, defaultdict, deque
@@ -39,6 +40,8 @@ _PILLARS = frozenset({"REC-001", "REC-002", "REC-003", "REC-004"})
 _OPAQUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 _EVENT_RECORD = "recommendation_evaluation_event"
 _RECOMMENDATION_RECORD = "recommendation"
+_REPORT_RECORD = "recommendation_evaluation_monthly_report"
+_REPORT_POLICY_VERSION = "tenant_monthly_totals_v1"
 
 
 def _opaque(value: Any, name: str) -> str:
@@ -56,6 +59,29 @@ def _timestamp(value: Any, name: str) -> datetime:
 	if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
 		raise ValueError(f"{name} must be timezone-aware")
 	return value.astimezone(timezone.utc)
+
+
+def _month_start(value: datetime) -> datetime:
+	return value.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _next_month_start(value: datetime) -> datetime:
+	if value.month == 12:
+		return value.replace(year=value.year + 1, month=1)
+	return value.replace(month=value.month + 1)
+
+
+def _previous_month_start(value: datetime) -> datetime:
+	if value.month == 1:
+		return value.replace(year=value.year - 1, month=12)
+	return value.replace(month=value.month - 1)
+
+
+def _report_digest(report: Mapping[str, Any]) -> str:
+	serialized = json.dumps(
+		report, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False,
+	)
+	return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 class RecommendationEvaluationAnalytics:
@@ -229,59 +255,138 @@ class RecommendationEvaluationAnalytics:
 		since: datetime | str | None = None, until: datetime | str | None = None,
 	) -> dict[str, Any]:
 		authorize_tenant(principal, principal.tenant_id, EVALUATION_REPORT_READ_SCOPE)
-		start = _timestamp(since, "since") if since is not None else datetime.min.replace(tzinfo=timezone.utc)
-		end = _timestamp(until, "until") if until is not None else datetime.now(timezone.utc)
-		if start >= end:
-			raise ValueError("since must be earlier than until")
+		current_month = _month_start(datetime.now(timezone.utc))
+		if since is None and until is None:
+			end = current_month
+			start = _previous_month_start(end)
+		elif since is None or until is None:
+			raise ValueError("since and until must specify one complete UTC calendar month")
+		else:
+			start = _timestamp(since, "since")
+			end = _timestamp(until, "until")
+			if (
+				start != _month_start(start)
+				or end != _next_month_start(start)
+				or end > current_month
+			):
+				raise ValueError(
+					"Reports are limited to complete, closed UTC calendar months",
+				)
+
+		period_id = start.strftime("%Y-%m")
+		report_id = f"monthly:{period_id}"
+		query = {
+			"period": "utc_calendar_month",
+			"since": start.isoformat(),
+			"until_exclusive": end.isoformat(),
+		}
+		policy = {
+			"version": _REPORT_POLICY_VERSION,
+			"minimum_cohort_size": self.minimum_cohort_size,
+			"maximum_events": self.max_events,
+			"released_metrics": ["event_count", "distinct_subjects"],
+			"subgroup_breakdowns": False,
+		}
+		query_id = hashlib.sha256(json.dumps(
+			{
+				"tenant_id": principal.tenant_id,
+				"query": query,
+				"policy": policy,
+			},
+			sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+		).encode("utf-8")).hexdigest()
+		query_with_id = {**query, "query_id": query_id}
+		existing = self.repository.get(
+			principal.tenant_id, _REPORT_RECORD, report_id,
+		)
+		if existing is not None:
+			return self._load_monthly_report(existing, query_with_id, policy, query_id)
+
 		rows = self.repository.list(
 			principal.tenant_id, _EVENT_RECORD, include_all_owners=True,
 			limit=self.max_events,
 		)
 		filtered = [
 			item for item in rows
-			if start <= _timestamp(item["occurred_at"], "occurred_at") <= end
+			if start <= _timestamp(item["occurred_at"], "occurred_at") < end
 		]
 		cohort = {
 			item["subject_fingerprint"] for item in filtered
 			if item.get("subject_fingerprint")
 		}
+		truncated = len(rows) == self.max_events
+		if truncated:
+			suppression_reason = "event_limit_reached"
+		elif len(cohort) < self.minimum_cohort_size:
+			suppression_reason = "cohort_below_minimum"
+		else:
+			suppression_reason = None
 		report: dict[str, Any] = {
 			"tenant_id": principal.tenant_id,
-			"window": {"since": start.isoformat(), "until": end.isoformat()},
-			"truncated": len(rows) == self.max_events,
-			"suppressed": len(cohort) < self.minimum_cohort_size,
-			"minimum_cohort_size": self.minimum_cohort_size,
+			"release_id": report_id,
+			"query": query_with_id,
+			"policy": policy,
+			"suppressed": suppression_reason is not None,
+			"truncated": truncated,
 		}
-		if report["suppressed"]:
-			report["reason"] = "cohort_below_minimum"
-			return report
-		by_type = Counter(item["event_type"] for item in filtered)
-		by_pillar: dict[str, dict[str, int]] = defaultdict(dict)
-		for item in filtered:
-			pillar = item.get("pillar_id")
-			if pillar:
-				counts = by_pillar[pillar]
-				counts[item["event_type"]] = counts.get(item["event_type"], 0) + 1
-		relevance_feedback = Counter(
-			item["feedback_type"] for item in filtered if item.get("feedback_type") is not None
+		if suppression_reason is not None:
+			report["reason"] = suppression_reason
+		else:
+			report.update({
+				"event_count": len(filtered),
+				"distinct_subjects": len(cohort),
+			})
+
+		data = {
+			"query": query_with_id,
+			"policy": policy,
+			"query_id": query_id,
+			"report": report,
+			"report_digest": _report_digest(report),
+		}
+		try:
+			self.repository.create(
+				principal.tenant_id, _REPORT_RECORD, report_id, None, data,
+				actor_ref=principal.subject,
+			)
+		except ValueError:
+			existing = self.repository.get(
+				principal.tenant_id, _REPORT_RECORD, report_id,
+			)
+			if existing is None:
+				raise
+			return self._load_monthly_report(existing, query_with_id, policy, query_id)
+		persisted = self.repository.get(
+			principal.tenant_id, _REPORT_RECORD, report_id,
 		)
-		usefulness = Counter(
-			"useful" if item["user_reported_usefulness"] else "not_useful"
-			for item in filtered if item.get("user_reported_usefulness") is not None
-		)
-		engagement = Counter(
-			item["engagement_status"] for item in filtered
-			if item.get("engagement_status") is not None
-		)
-		report.update({
-			"event_count": len(filtered),
-			"distinct_subjects": len(cohort),
-			"by_event_type": dict(sorted(by_type.items())),
-			"by_pillar": {key: dict(sorted(value.items())) for key, value in sorted(by_pillar.items())},
-			"relevance_feedback": dict(sorted(relevance_feedback.items())),
-			"user_reported_usefulness": dict(sorted(usefulness.items())),
-			"engagement_statuses": dict(sorted(engagement.items())),
-		})
+		if persisted is None:
+			raise RuntimeError("Unable to verify persisted monthly analytics release")
+		return self._load_monthly_report(persisted, query_with_id, policy, query_id)
+
+	@staticmethod
+	def _load_monthly_report(
+		record: Mapping[str, Any], query: Mapping[str, Any],
+		policy: Mapping[str, Any], query_id: str,
+	) -> dict[str, Any]:
+		if (
+			record.get("query") != query
+			or record.get("policy") != policy
+			or record.get("query_id") != query_id
+		):
+			raise RuntimeError(
+				"The monthly analytics release already exists under a different query or policy",
+			)
+		report = record.get("report")
+		stored_digest = record.get("report_digest")
+		if (
+			not isinstance(report, dict)
+			or report.get("query") != query
+			or report.get("policy") != policy
+			or not isinstance(stored_digest, str)
+			or re.fullmatch(r"[a-f0-9]{64}", stored_digest) is None
+			or not hmac.compare_digest(stored_digest, _report_digest(report))
+		):
+			raise RuntimeError("Persisted monthly analytics release failed integrity validation")
 		return report
 
 

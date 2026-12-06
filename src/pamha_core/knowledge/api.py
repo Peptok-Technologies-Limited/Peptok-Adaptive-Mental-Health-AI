@@ -8,23 +8,38 @@ import re
 import uuid
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any, Protocol
+from typing import Any
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
 from ..consent import (
 	ConsentVerificationUnavailable,
 	PurposeConsentChecker,
-	verify_purpose_consent,
 )
 from ..integration import TenantPrincipal
+from ..intelligence.contracts import EngineRequestContext
 from ..rate_limit import (
-	SlidingWindowTenantRateLimiter,
+	RateLimitUnavailable,
 	TenantRateLimiter,
+	check_tenant_rate_limit,
+	configure_tenant_rate_limiter,
+)
+from .orchestration import (
+	ANSWER_PURPOSE,
+	HandoffReceipt,
+	KnowledgeAnswerOutcome,
+	SafetyEscalationRouter,
+	acknowledge_handoff,
+	answer_with_handoff,
+	get_handoff_status,
+	retry_handoff,
+	serialize_handoff,
+	validate_escalation_router,
 )
 from .rag import KnowledgeRAG
 from .repository import (
 	KnowledgeConflictError,
+	KnowledgeErasureIncompleteError,
 	KnowledgeError,
 	KnowledgeNotFoundError,
 	KnowledgeRepository,
@@ -37,15 +52,6 @@ _MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
 _MAX_CONVERSATION_CHARACTERS = 16_000
 _MAX_QUERY_CHARACTERS = 4_000
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
-_CONVERSATION_PURPOSE = "pamha.conversation.process"
-
-
-class SafetyEscalationRouter(Protocol):
-	"""Route an opaque safety decision to the host application's approved workflow."""
-
-	def route(
-		self, principal: TenantPrincipal, *, request_id: str, decision_ref: str,
-	) -> str: ...
 
 
 def create_wsgi_app(
@@ -55,17 +61,34 @@ def create_wsgi_app(
 	rag: KnowledgeRAG | None = None,
 	escalation_router: SafetyEscalationRouter | None = None,
 	conversation_consent_verifier: PurposeConsentChecker | None = None,
+	answer_consent_verifier: PurposeConsentChecker | None = None,
 	max_request_bytes: int = _MAX_REQUEST_BYTES,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
-	"""Create authenticated knowledge and reviewer APIs; tenant identity is never body-supplied."""
+	"""Create the authenticated Knowledge APIs.
+
+	``answer_consent_verifier`` is shared across answer and conversation routes;
+	``conversation_consent_verifier`` remains as a compatibility alias.
+	"""
 	if not isinstance(max_request_bytes, int) or isinstance(max_request_bytes, bool) or max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
-	if conversation_consent_verifier is not None and not callable(
-		getattr(conversation_consent_verifier, "is_authorized", None)
+	validate_escalation_router(escalation_router)
+	if (
+		answer_consent_verifier is not None
+		and conversation_consent_verifier is not None
+		and answer_consent_verifier is not conversation_consent_verifier
 	):
-		raise TypeError("conversation_consent_verifier must implement is_authorized")
-	limiter = rate_limiter or SlidingWindowTenantRateLimiter(max_requests=120)
+		raise ValueError("Configure only one Knowledge answer consent verifier")
+	consent_verifier = (
+		answer_consent_verifier
+		if answer_consent_verifier is not None
+		else conversation_consent_verifier
+	)
+	if consent_verifier is not None and not callable(
+		getattr(consent_verifier, "is_authorized", None)
+	):
+		raise TypeError("answer_consent_verifier must implement is_authorized")
+	limiter = configure_tenant_rate_limiter(rate_limiter)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
@@ -90,12 +113,23 @@ def create_wsgi_app(
 		if principal is None:
 			return _response(start_response, HTTPStatus.UNAUTHORIZED,
 							 {"error": "unauthorized"}, [("WWW-Authenticate", "Bearer")])
-		decision = limiter.check(principal.tenant_id)
+		try:
+			decision = check_tenant_rate_limit(limiter, principal.tenant_id)
+		except RateLimitUnavailable:
+			return _response(
+				start_response, HTTPStatus.SERVICE_UNAVAILABLE,
+				{"error": "rate_limiter_unavailable"},
+			)
 		if not decision.allowed:
 			return _response(start_response, HTTPStatus.TOO_MANY_REQUESTS,
 							 {"error": "rate_limited"},
 							 [("Retry-After", str(decision.retry_after_seconds))])
 		try:
+			if path.startswith("/v1/knowledge/escalations/"):
+				return _handoff_dispatch(
+					path, method, environ, start_response, principal,
+					escalation_router, request_id, max_request_bytes,
+				)
 			if path == "/v1/knowledge/domains" and method == "GET":
 				_require_scope(principal, "knowledge:read")
 				return _response(start_response, HTTPStatus.OK, {
@@ -137,27 +171,45 @@ def create_wsgi_app(
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
 						"error": "rag_unavailable", "message": "RAG is not configured",
 					})
+				if consent_verifier is None:
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "authorization_unavailable",
+						"message": "A trusted host consent verifier is required.",
+					})
 				payload = _read_json(environ, max_request_bytes)
-				if not {"query"}.issubset(payload) or set(payload) - {
-					"query", "filters", "top_k", "mode", "purpose",
+				if not {"query", "subject_ref", "consent_ref"}.issubset(payload) or set(payload) - {
+					"query", "subject_ref", "consent_ref", "filters", "top_k", "mode", "purpose",
 				}:
 					raise ValueError("Answer request fields are invalid")
+				subject_ref, consent_ref = _answer_references(payload)
 				if payload.get("purpose", "internal") == "third_party":
 					_require_scope(principal, "knowledge:redistribute")
-				result = rag.answer(
-					principal.tenant_id, payload["query"],
+				context = _answer_context(
+					principal, request_id, subject_ref, consent_ref,
+				)
+				outcome = answer_with_handoff(
+					rag, context, consent_verifier, escalation_router,
+					payload["query"],
 					filters=payload.get("filters"), top_k=payload.get("top_k", 5),
 					mode=payload.get("mode", "hybrid"), purpose=payload.get("purpose", "internal"),
 				)
-				repository.record_retrieval(
-					principal.tenant_id, principal.subject,
-					payload.get("mode", "hybrid"), len(result.citations),
-				)
-				return _response(start_response, HTTPStatus.OK, {
-					"status": result.status, "answer": result.answer,
-					"citations": list(result.citations), "limitations": list(result.limitations),
-					"escalation_required": result.escalation_required,
-				})
+				if outcome.response.status == "safety_unavailable":
+					body = _serialize_answer(outcome)
+					body["request_id"] = request_id
+					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+						"error": "safety_unavailable", **body,
+					})
+				if outcome.response.status in {"grounded", "no_reliable_knowledge"}:
+					repository.record_retrieval(
+						principal.tenant_id, principal.subject,
+						payload.get("mode", "hybrid"), len(outcome.response.citations),
+					)
+				status = _answer_http_status(outcome)
+				body = _serialize_answer(outcome)
+				body["request_id"] = request_id
+				if outcome.dispatch_failed:
+					body["error"] = "escalation_unavailable"
+				return _response(start_response, status, body)
 			if path == "/v1/knowledge/conversations" and method == "POST":
 				_require_scope(principal, "knowledge:read")
 				_require_scope(principal, "knowledge:answer")
@@ -166,7 +218,7 @@ def create_wsgi_app(
 						"error": "conversation_unavailable",
 						"message": "A configured safety-gated knowledge service is required.",
 					})
-				if conversation_consent_verifier is None:
+				if consent_verifier is None:
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
 						"error": "authorization_unavailable",
 						"message": "A trusted host consent verifier is required.",
@@ -177,23 +229,7 @@ def create_wsgi_app(
 					"mode", "purpose", "input_mode",
 				}:
 					raise ValueError("Conversation request fields are invalid")
-				subject_ref = payload["subject_ref"]
-				consent_ref = payload["consent_ref"]
-				if (
-					not isinstance(subject_ref, str)
-					or not _OPAQUE_REFERENCE.fullmatch(subject_ref)
-					or not isinstance(consent_ref, str)
-					or not _OPAQUE_REFERENCE.fullmatch(consent_ref)
-				):
-					raise ValueError("subject_ref and consent_ref must be opaque references")
-				if not verify_purpose_consent(
-					conversation_consent_verifier,
-					principal.tenant_id,
-					subject_ref,
-					consent_ref,
-					_CONVERSATION_PURPOSE,
-				):
-					raise PermissionError("Active conversation-processing consent is required")
+				subject_ref, consent_ref = _answer_references(payload)
 				query = _conversation_query(payload["messages"])
 				input_mode = payload.get("input_mode", "text")
 				if input_mode not in {"text", "voice_transcript"}:
@@ -201,49 +237,30 @@ def create_wsgi_app(
 				purpose = payload.get("purpose", "internal")
 				if purpose == "third_party":
 					_require_scope(principal, "knowledge:redistribute")
-				request_id = uuid.uuid4().hex
-				from ..intelligence.contracts import EngineRequestContext
-
-				inference_context = EngineRequestContext(
-					principal=principal,
-					request_id=request_id,
-					purpose=_CONVERSATION_PURPOSE,
-					subject_ref=subject_ref,
-					consent_ref=consent_ref,
+				context = _answer_context(
+					principal, request_id, subject_ref, consent_ref,
 				)
-				result = rag.answer(
-					principal.tenant_id, query, filters=payload.get("filters"),
+				outcome = answer_with_handoff(
+					rag, context, consent_verifier, escalation_router,
+					query, filters=payload.get("filters"),
 					top_k=payload.get("top_k", 5), mode=payload.get("mode", "hybrid"),
-					purpose=purpose, inference_context=inference_context,
+					purpose=purpose,
 				)
-				if result.status == "safety_unavailable":
+				if outcome.response.status == "safety_unavailable":
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
-						"error": "safety_unavailable", "request_id": request_id,
-						"reply": "", "escalation_required": False,
+						"error": "safety_unavailable",
+						**_serialize_conversation(outcome, request_id, input_mode),
 					})
-				if result.status == "escalation_required":
-					return _route_conversation_escalation(
-						start_response, principal, request_id, result, escalation_router,
-						input_mode,
-					)
-				if result.status in {"grounded", "no_reliable_knowledge"}:
+				if outcome.response.status in {"grounded", "no_reliable_knowledge"}:
 					repository.record_retrieval(
 						principal.tenant_id, principal.subject,
-						payload.get("mode", "hybrid"), len(result.citations),
+						payload.get("mode", "hybrid"), len(outcome.response.citations),
 					)
-				return _response(start_response, HTTPStatus.OK, {
-					"request_id": request_id,
-					"input_mode": input_mode,
-					"output_format": "text",
-					"stateless": True,
-					"status": result.status,
-					"reply": result.answer,
-					"citations": list(result.citations),
-					"limitations": list(result.limitations),
-					"escalation_required": result.escalation_required,
-					"handoff_status": None,
-					"handoff_ref": None,
-				})
+				status = _answer_http_status(outcome)
+				body = _serialize_conversation(outcome, request_id, input_mode)
+				if outcome.dispatch_failed:
+					body["error"] = "escalation_unavailable"
+				return _response(start_response, status, body)
 			if path.startswith("/v1/admin/knowledge/"):
 				return _admin_dispatch(
 					path, method, environ, start_response, principal, repository, max_request_bytes,
@@ -260,6 +277,13 @@ def create_wsgi_app(
 		except KnowledgeConflictError as exc:
 			return _response(start_response, HTTPStatus.CONFLICT, {
 				"error": "version_conflict", "message": str(exc),
+			})
+		except KnowledgeErasureIncompleteError as exc:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "erasure_incomplete",
+				"status": "partial",
+				"deleted_knowledge_records": exc.deleted_records,
+				"pending_raw_files": exc.pending_files,
 			})
 		except (ValueError, KeyError, TypeError, binascii.Error, json.JSONDecodeError) as exc:
 			return _response(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, {
@@ -303,45 +327,145 @@ def _conversation_query(messages: Any) -> str:
 	return query
 
 
-def _route_conversation_escalation(
-	start_response: StartResponse,
+def _answer_references(payload: dict[str, Any]) -> tuple[str, str]:
+	subject_ref, consent_ref = payload["subject_ref"], payload["consent_ref"]
+	if (
+		not isinstance(subject_ref, str)
+		or not _OPAQUE_REFERENCE.fullmatch(subject_ref)
+		or not isinstance(consent_ref, str)
+		or not _OPAQUE_REFERENCE.fullmatch(consent_ref)
+	):
+		raise ValueError("subject_ref and consent_ref must be opaque references")
+	return subject_ref, consent_ref
+
+
+def _answer_context(
 	principal: TenantPrincipal,
 	request_id: str,
-	result: Any,
-	router: SafetyEscalationRouter | None,
+	subject_ref: str,
+	consent_ref: str,
+) -> EngineRequestContext:
+	return EngineRequestContext(
+		principal=principal,
+		request_id=request_id,
+		purpose=ANSWER_PURPOSE,
+		subject_ref=subject_ref,
+		consent_ref=consent_ref,
+	)
+
+
+def _serialize_answer(outcome: KnowledgeAnswerOutcome) -> dict[str, Any]:
+	response = outcome.response
+	return {
+		"status": response.status,
+		"answer": response.answer,
+		"citations": list(response.citations),
+		"limitations": list(response.limitations),
+		"escalation_required": response.escalation_required,
+		"dispatch_status": outcome.dispatch_status,
+		"acknowledgement_status": outcome.acknowledgement_status,
+		"handoff_ref": outcome.handoff_ref,
+		"retry_count": outcome.retry_count,
+	}
+
+
+def _serialize_conversation(
+	outcome: KnowledgeAnswerOutcome,
+	request_id: str,
 	input_mode: str,
-) -> list[bytes]:
-	base = {
+) -> dict[str, Any]:
+	body = _serialize_answer(outcome)
+	body["reply"] = body.pop("answer")
+	body.update({
 		"request_id": request_id,
 		"input_mode": input_mode,
 		"output_format": "text",
 		"stateless": True,
-		"status": "escalation_required",
-		"reply": "",
-		"citations": [],
-		"limitations": [
-			"Use the host application's approved safety response and verified local resources.",
-		],
-		"escalation_required": True,
-	}
-	decision_ref = result.safety_decision_ref
-	if router is None or not isinstance(decision_ref, str) or not _OPAQUE_REFERENCE.fullmatch(decision_ref):
-		return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
-			**base, "error": "escalation_unavailable", "handoff_status": "unavailable",
-			"handoff_ref": None,
-		})
-	handoff_ref = router.route(
-		principal, request_id=request_id, decision_ref=decision_ref,
-	)
-	if not isinstance(handoff_ref, str) or not _OPAQUE_REFERENCE.fullmatch(handoff_ref):
-		_LOGGER.error("Conversation safety router returned an invalid handoff reference")
-		return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
-			**base, "error": "escalation_unavailable", "handoff_status": "unavailable",
-			"handoff_ref": None,
-		})
-	return _response(start_response, HTTPStatus.OK, {
-		**base, "handoff_status": "routed", "handoff_ref": handoff_ref,
 	})
+	return body
+
+
+def _answer_http_status(outcome: KnowledgeAnswerOutcome) -> HTTPStatus:
+	if outcome.dispatch_failed:
+		return HTTPStatus.SERVICE_UNAVAILABLE
+	if outcome.dispatch_status in {"queued", "retrying"}:
+		return HTTPStatus.ACCEPTED
+	return HTTPStatus.OK
+
+
+def _handoff_dispatch(
+	path: str,
+	method: str,
+	environ: dict[str, Any],
+	start_response: StartResponse,
+	principal: TenantPrincipal,
+	router: SafetyEscalationRouter | None,
+	request_id: str,
+	maximum: int,
+) -> list[bytes]:
+	parts = path.split("/")
+	if len(parts) not in {5, 6}:
+		return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+	handoff_ref = parts[4]
+	action = parts[5] if len(parts) == 6 else "status"
+	if not _OPAQUE_REFERENCE.fullmatch(handoff_ref):
+		return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+	operation: Callable[[], HandoffReceipt]
+	if action == "status" and method == "GET" and len(parts) == 5:
+		_require_scope(principal, "knowledge:escalation:read")
+		if router is None:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "escalation_unavailable",
+			})
+		operation = lambda: get_handoff_status(
+			router, principal, handoff_ref=handoff_ref,
+		)
+	elif action == "retry" and method == "POST" and len(parts) == 6:
+		_require_scope(principal, "knowledge:escalation:manage")
+		if _read_json(environ, maximum):
+			raise ValueError("Retry request body must be an empty object")
+		if router is None:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "escalation_unavailable",
+			})
+		operation = lambda: retry_handoff(
+			router, principal, request_id=request_id, handoff_ref=handoff_ref,
+		)
+	elif action == "acknowledge" and method == "POST" and len(parts) == 6:
+		_require_scope(principal, "knowledge:escalation:acknowledge")
+		payload = _read_json(environ, maximum)
+		if set(payload) != {"acknowledgement_ref"}:
+			raise ValueError("Acknowledgement request fields are invalid")
+		acknowledgement_ref = payload["acknowledgement_ref"]
+		if (
+			not isinstance(acknowledgement_ref, str)
+			or not _OPAQUE_REFERENCE.fullmatch(acknowledgement_ref)
+		):
+			raise ValueError("acknowledgement_ref must be an opaque reference")
+		if router is None:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": "escalation_unavailable",
+			})
+		operation = lambda: acknowledge_handoff(
+			router,
+			principal,
+			request_id=request_id,
+			handoff_ref=handoff_ref,
+			acknowledgement_ref=acknowledgement_ref,
+		)
+	else:
+		return _response(start_response, HTTPStatus.NOT_FOUND, {"error": "not_found"})
+	try:
+		receipt = operation()
+	except Exception as error:  # noqa: BLE001 - host workflow failures must return unavailable.
+		_LOGGER.error(
+			"Knowledge handoff workflow failed error_type=%s",
+			type(error).__name__,
+		)
+		return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+			"error": "escalation_unavailable",
+		})
+	return _response(start_response, HTTPStatus.OK, serialize_handoff(receipt))
 
 def _admin_dispatch(
 	path: str, method: str, environ: dict[str, Any], start_response: StartResponse,
@@ -540,13 +664,16 @@ def _admin_dispatch(
 			principal.tenant_id, payload["subject_ref"], actor=principal.subject,
 		)
 		return _response(start_response, HTTPStatus.OK, {
-			"subject_ref": payload["subject_ref"], "deleted_knowledge_records": deleted,
+			"subject_ref": payload["subject_ref"],
+			"status": "complete",
+			"deleted_knowledge_records": deleted,
+			"pending_raw_files": 0,
 		})
 	raise ValueError("Unsupported knowledge administration route")
 
 
 def _opaque_request_id(value: Any) -> str:
-	if isinstance(value, str) and _OPAQUE_REFERENCE.fullmatch(value):
+	if isinstance(value, str) and len(value) <= 128 and _OPAQUE_REFERENCE.fullmatch(value):
 		return value
 	return uuid.uuid4().hex
 

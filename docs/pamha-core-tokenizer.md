@@ -89,4 +89,4 @@ Training verifies that the tokenizer's dataset identity and training-split check
 
 ## Validation and release boundary
 
-Synthetic tests cover round-trip behavior and artifact loading, but do not constitute training data or produce a release tokenizer. A trained tokenizer must not be marked production-ready until an eligible approved dataset version, requested corpus composition, 5,000-term benchmark, disjoint validation metrics, and independent artifact verification are available and reviewed. See the [foundation tokenizer audit](foundation-tokenizer-audit.md) for current acquisition and corpus gaps.
+Synthetic tests cover round-trip behavior and artifact loading, but do not constitute training data or produce a release tokenizer. A trained tokenizer must not be marked production-ready until an eligible approved dataset version, requested corpus composition, 5,000-term benchmark, disjoint validation metrics, and independent artifact verification are available and reviewed. See [corpus preparation](corpus-preparation.md) for current acquisition and corpus requirements.

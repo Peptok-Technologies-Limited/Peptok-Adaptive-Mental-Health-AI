@@ -1,6 +1,6 @@
 # Sales-enablement drafts (internal review only)
 
-All copy below is a draft for discovery, not an approved public claim, customer offer, legal statement or service promise. Use the [product definition](product-overview.md) and [Stage 1-7 audit](stage-8-audit.md) as claim boundaries.
+All copy below is a draft for discovery, not an approved public claim, customer offer, legal statement or service promise. Use the [product definition](product-overview.md) and [production-readiness assessment](../docs/production-readiness.md) as claim boundaries.
 
 ## One-page product brief
 

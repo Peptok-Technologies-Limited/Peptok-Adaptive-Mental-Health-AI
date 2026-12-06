@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib
 import json
 import os
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,19 +15,35 @@ from ..auth.cognito import (
 	TokenRevocationChecker,
 	load_shared_token_revocation_checker,
 )
+from ..rate_limit import TenantRateLimiter
 from .api import create_inference_wsgi_app
 from .engine import GenerationEngine
 from .loader import ModelLoader
 from .manager import ModelManager, ModelReleaseVerifier
-from .observability import HealthChecker, MetricsRegistry, configure_structured_logging
+from .observability import (
+	CloudWatchEMFExporter,
+	HealthChecker,
+	InferenceMetricsExporter,
+	MetricsRegistry,
+	configure_structured_logging,
+)
 from .registry import ModelRegistry
 from .security import Principal, RequestGuard, TenantManager
+
+MODEL_RELEASE_VERIFIER_FACTORY_ENV = "PAMHA_MODEL_RELEASE_VERIFIER_FACTORY"
+METRICS_EXPORTER_ENV = "PAMHA_METRICS_EXPORTER"
+_FACTORY_PATH = re.compile(
+	r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:"
+	r"[A-Za-z_][A-Za-z0-9_]*$"
+)
 
 
 def create_app(
 	*,
 	revocation_checker: TokenRevocationChecker | None = None,
 	release_verifier: ModelReleaseVerifier | None = None,
+	rate_limiter: TenantRateLimiter | None = None,
+	metrics_exporter: InferenceMetricsExporter | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Build a WSGI service; model serving fails closed without release verification."""
 	registry_root = Path(os.environ["PAMHA_REGISTRY_ROOT"])
@@ -48,6 +66,10 @@ def create_app(
 		tenant_manager, authenticate = _load_cognito_tenant_policies(policy_file, authenticator)
 	else:
 		raise RuntimeError("PAMHA_AUTH_MODE must be 'static' or 'cognito'")
+	if release_verifier is None:
+		release_verifier = load_model_release_verifier()
+	if metrics_exporter is None:
+		metrics_exporter = load_inference_metrics_exporter()
 	device = os.environ.get("PAMHA_DEVICE", "cpu")
 	precision = os.environ.get("PAMHA_PRECISION", "fp32")
 	configure_structured_logging()
@@ -84,7 +106,56 @@ def create_app(
 		RequestGuard(tenant_manager),
 		health=health,
 		metrics=MetricsRegistry(),
+		metrics_exporter=metrics_exporter,
+		rate_limiter=rate_limiter,
 	)
+
+
+def load_inference_metrics_exporter(
+	exporter_name: str | None = None,
+) -> InferenceMetricsExporter | None:
+	configured_value = (
+		exporter_name
+		if exporter_name is not None
+		else os.environ.get(METRICS_EXPORTER_ENV, "none")
+	)
+	if not isinstance(configured_value, str):
+		raise TypeError(f"{METRICS_EXPORTER_ENV} must be a string")
+	configured_name = configured_value.strip().casefold()
+	if configured_name == "none":
+		return None
+	if configured_name == "cloudwatch_emf":
+		return CloudWatchEMFExporter()
+	raise RuntimeError(
+		f"{METRICS_EXPORTER_ENV} must be 'none' or 'cloudwatch_emf'",
+	)
+
+
+def load_model_release_verifier(
+	factory_path: str | None = None,
+) -> ModelReleaseVerifier:
+	"""Load the deployment-owned model release verifier from trusted configuration."""
+	configured_path = (
+		factory_path
+		if factory_path is not None
+		else os.environ.get(MODEL_RELEASE_VERIFIER_FACTORY_ENV, "")
+	)
+	if not isinstance(configured_path, str) or not _FACTORY_PATH.fullmatch(configured_path):
+		raise RuntimeError(
+			f"{MODEL_RELEASE_VERIFIER_FACTORY_ENV} must use the trusted module:factory form"
+		)
+	module_name, factory_name = configured_path.split(":", 1)
+	try:
+		module = importlib.import_module(module_name)
+	except ImportError as exc:
+		raise RuntimeError("Unable to import the configured model release verifier provider") from exc
+	factory = getattr(module, factory_name, None)
+	if not callable(factory):
+		raise TypeError("Configured model release verifier factory is not callable")
+	verifier = factory()
+	if not callable(getattr(verifier, "verify_release", None)):
+		raise TypeError("Model release verifier factory must return a verifier")
+	return verifier
 
 
 def _load_cognito_tenant_policies(

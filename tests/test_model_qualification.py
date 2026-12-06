@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pamha_core.configs import ModelConfig
+from pamha_core.evaluation.identity import candidate_identity_digest
 from pamha_core.training import (
 	ModelAcceptancePolicy,
 	benchmark_inference_profile,
@@ -130,8 +131,20 @@ def test_approved_policy_requires_consistent_dataset_and_target_gpu():
 		"dataset_id": "approved-tasks",
 		"dataset_version": "1",
 		"dataset_sha256": "a" * 64,
+		"checkpoint_sha256": "d" * 64,
+		"generation_config_sha256": "c" * 64,
+		"evaluator_version": "candidate-evaluator-1",
+		"inference_run_id": "e" * 64,
 		"passed": True,
 		"success_rate": 0.95,
+	}
+	candidate_identity = {
+		"checkpoint_sha256": "d" * 64,
+		"generation_config_sha256": "c" * 64,
+		"dataset_id": "approved-tasks",
+		"dataset_version": "1",
+		"dataset_sha256": "a" * 64,
+		"evaluator_version": "candidate-evaluator-1",
 	}
 	report = build_qualification_report(
 		{
@@ -140,11 +153,15 @@ def test_approved_policy_requires_consistent_dataset_and_target_gpu():
 		},
 		{"candidate": evaluation},
 		policy,
+		candidate_identity=candidate_identity,
+		candidate_run_id="e" * 64,
 	)
 
 	assert report["policy_approved"]
 	assert report["profiles"]["candidate"]["qualified"]
 	assert report["qualification_status"] == "qualified"
+	assert report["technical_gate_passed"] is True
+	assert report["candidate_identity"] == candidate_identity
 
 
 def test_synthetic_benchmarks_never_qualify_even_when_thresholds_pass():
@@ -220,3 +237,41 @@ def test_model_comparison_rejects_mixed_quality_dataset_identities():
 	assert not report["evaluation_dataset_consistent"]
 	assert not report["profiles"]["candidate-a"]["qualified"]
 	assert not report["profiles"]["candidate-b"]["qualified"]
+
+
+def test_candidate_qualification_rejects_a_mismatched_locked_dataset():
+	candidate_identity = {
+		"checkpoint_sha256": "a" * 64,
+		"generation_config_sha256": "b" * 64,
+		"dataset_id": "locked-cases",
+		"dataset_version": "v1",
+		"dataset_sha256": "c" * 64,
+		"evaluator_version": "candidate-evaluator-1",
+	}
+	report = build_qualification_report(
+		{
+			"comparison_conditions": {"synthetic_data": False},
+			"profiles": {"candidate": {"training": {}, "inference": {}, "cost": {}}},
+		},
+		{
+			"candidate": {
+				"dataset_id": "locked-cases",
+				"dataset_version": "v2",
+				"dataset_sha256": "d" * 64,
+				"checkpoint_sha256": "a" * 64,
+				"generation_config_sha256": "b" * 64,
+				"evaluator_version": "candidate-evaluator-1",
+				"inference_run_id": "e" * 64,
+			},
+		},
+		None,
+		candidate_identity=candidate_identity,
+		candidate_run_id="e" * 64,
+	)
+
+	assert report["candidate_identity_sha256"] == candidate_identity_digest(candidate_identity)
+	assert report["qualification_status"] == "unqualified"
+	assert any(
+		"does not match candidate identity" in reason
+		for reason in report["profiles"]["candidate"]["reasons"]
+	)

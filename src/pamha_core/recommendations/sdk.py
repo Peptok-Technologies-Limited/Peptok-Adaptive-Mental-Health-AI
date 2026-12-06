@@ -14,6 +14,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from ..timeouts import (
+	current_request_deadline,
+	current_request_time,
+	remaining_timeout,
+)
+
 _LOGGER = logging.getLogger(__name__)
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 
@@ -29,6 +35,13 @@ def _url_origin(url: str) -> tuple[str, str, int] | None:
 		return parts.scheme, parts.hostname.casefold(), port
 	except ValueError:
 		return None
+
+
+def _is_timeout_error(error: BaseException) -> bool:
+	if isinstance(error, TimeoutError):
+		return True
+	reason = getattr(error, "reason", None)
+	return isinstance(reason, TimeoutError)
 
 
 class _SameOriginRedirectHandler(HTTPRedirectHandler):
@@ -139,6 +152,10 @@ class PAMHAAPIError(PAMHAClientError):
 
 class PAMHAConnectionError(PAMHAClientError):
 	"""A request could not be completed due to a transport failure."""
+
+
+class PAMHARequestTimeoutError(PAMHAConnectionError, TimeoutError):
+	"""A request exceeded its configured or inherited deadline."""
 
 
 class PAMHAClient:
@@ -347,20 +364,40 @@ class PAMHAClient:
 			"X-Request-ID": request_id,
 			**({"Content-Type": "application/json"} if body is not None else {}),
 		})
-		started = time.monotonic()
+		started = current_request_time()
+		deadline = started + self.timeout
+		inherited_deadline = current_request_deadline()
+		if inherited_deadline is not None:
+			deadline = min(deadline, inherited_deadline)
 		status_code: int | None = None
 		try:
 			for attempt in range(self.max_retries + 1):
 				try:
-					with self._opener.open(request, timeout=self.timeout) as response:
+					attempt_timeout = remaining_timeout(
+						self.timeout, deadline=deadline,
+					)
+				except TimeoutError as error:
+					raise PAMHARequestTimeoutError(
+						"PAMHA request exceeded its deadline",
+					) from error
+				try:
+					with self._opener.open(request, timeout=attempt_timeout) as response:
 						status_code = response.status
 						response_body = response.read(self.max_response_bytes + 1)
+					if current_request_time() >= deadline:
+						raise PAMHARequestTimeoutError(
+							"PAMHA request exceeded its deadline",
+						)
 					if len(response_body) > self.max_response_bytes:
 						raise PAMHAClientError("PAMHA response exceeds the configured size limit")
 					return self._parse_success(response_body, status_code)
 				except HTTPError as error:
 					status_code = error.code
 					error_body = error.read(self.max_response_bytes + 1)
+					if current_request_time() >= deadline:
+						raise PAMHARequestTimeoutError(
+							"PAMHA request exceeded its deadline",
+						) from error
 					response_request_id = error.headers.get("X-Request-ID") if error.headers else None
 					if len(error_body) > self.max_response_bytes:
 						raise PAMHAAPIError(
@@ -370,14 +407,18 @@ class PAMHAClient:
 							request_id=response_request_id,
 						) from error
 					if method == "GET" and error.code in _RETRYABLE_STATUSES and attempt < self.max_retries:
-						self._wait(attempt)
+						self._wait(attempt, deadline)
 						continue
 					raise self._api_error(
 						error.code, error_body, response_request_id,
 					) from error
 				except (URLError, TimeoutError, OSError) as error:
+					if _is_timeout_error(error) or current_request_time() >= deadline:
+						raise PAMHARequestTimeoutError(
+							"PAMHA request exceeded its deadline",
+						) from error
 					if method == "GET" and attempt < self.max_retries:
-						self._wait(attempt)
+						self._wait(attempt, deadline)
 						continue
 					raise PAMHAConnectionError(
 						"PAMHA request could not be completed",
@@ -389,11 +430,19 @@ class PAMHAClient:
 				path=f"{prefix}{path}",
 				request_id=request_id,
 				status_code=status_code,
-				duration_ms=max(0, int((time.monotonic() - started) * 1000)),
+				duration_ms=max(0, int((current_request_time() - started) * 1000)),
 			))
 
-	def _wait(self, attempt: int) -> None:
-		time.sleep(min(self.retry_backoff * (2 ** attempt), 1.0))
+	def _wait(self, attempt: int, deadline: float) -> None:
+		try:
+			remaining = remaining_timeout(self.timeout, deadline=deadline)
+		except TimeoutError as error:
+			raise PAMHARequestTimeoutError(
+				"PAMHA request exceeded its deadline",
+			) from error
+		time.sleep(min(self.retry_backoff * (2 ** attempt), 1.0, remaining))
+		if current_request_time() >= deadline:
+			raise PAMHARequestTimeoutError("PAMHA request exceeded its deadline")
 
 	@staticmethod
 	def _parse_success(body: bytes, status_code: int) -> dict[str, Any]:

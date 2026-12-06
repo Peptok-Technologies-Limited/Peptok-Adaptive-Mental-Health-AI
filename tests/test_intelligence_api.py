@@ -28,6 +28,7 @@ from pamha_core.intelligence.runtime import (
 	create_intelligence_wsgi_app,
 	create_pamha_platform_wsgi_app,
 )
+from pamha_core.rate_limit import RateLimitDecision
 from pamha_core.state import LongitudinalStateModel
 
 TENANT = "tenant:engine-api"
@@ -284,6 +285,9 @@ def test_engine_openapi_lists_exact_routes_scopes_and_consent_purpose():
 	assert operation["x-consent-purpose"] == PURPOSE
 	assert operation["security"] == [{"bearerAuth": []}]
 	Draft202012Validator.check_schema(spec["components"]["schemas"]["EngineResponse"])
+	assert "escalation_required" in (
+		spec["components"]["schemas"]["EngineResponse"]["properties"]["status"]["enum"]
+	)
 
 
 def test_runtime_requires_and_mounts_all_ten_engine_boundaries():
@@ -386,6 +390,177 @@ def test_platform_runtime_routes_scores_through_the_required_service_mount():
 	assert response["status"].startswith("200 ")
 	assert response["body"] == {"ok": True}
 	assert received_paths == ["/v1/scores/calculate"]
+
+
+def test_platform_runtime_shares_limiter_with_intelligence_routes():
+	class SharedLimiter:
+		distributed = True
+
+		def __init__(self):
+			self.tenants = []
+
+		def check(self, tenant_id):
+			self.tenants.append(tenant_id)
+			return RateLimitDecision(True)
+
+	class Engine:
+		def __init__(self, engine_id):
+			self.engine_id = engine_id
+
+		def operations(self):
+			return (EngineOperation(
+				path=f"/v1/engines/{self.engine_id}/run",
+				engine_id=self.engine_id,
+				required_scope="engine:invoke",
+				purpose="pamha.test",
+				handler=lambda context, _data: EngineResponse(
+					self.engine_id, context.request_id,
+					EngineResponseStatus.COMPLETED, {},
+				),
+				subject_scoped=False,
+			),)
+
+	limiter = SharedLimiter()
+
+	def service_app(_environ, start_response):
+		start_response("200 OK", [])
+		return [b"{}"]
+
+	app = create_pamha_platform_wsgi_app(
+		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
+		{
+			"inference": service_app,
+			"engines": service_app,
+			"insights": service_app,
+			"knowledge": service_app,
+			"recommendations": service_app,
+			"scores": service_app,
+		},
+		lambda _token: _principal("engine:invoke"),
+		rate_limiter=limiter,
+	)
+
+	response = _request(
+		app, {"contract_version": "v1", "data": {}},
+		path="/v1/engines/assessment/run",
+	)
+
+	assert response["status"].startswith("200 ")
+	assert limiter.tenants == [TENANT]
+
+
+def test_platform_runtime_builds_mounted_apis_with_the_same_limiter(monkeypatch):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "testing")
+	constructed_with = {}
+	requested_tenants = []
+
+	class SharedLimiter:
+		distributed = True
+
+		def check(self, tenant_id):
+			requested_tenants.append(tenant_id)
+			return RateLimitDecision(True)
+
+	class Engine:
+		def __init__(self, engine_id):
+			self.engine_id = engine_id
+
+		def operations(self):
+			return (EngineOperation(
+				path=f"/v1/engines/{self.engine_id}/run",
+				engine_id=self.engine_id,
+				required_scope="engine:invoke",
+				purpose="pamha.test",
+				handler=lambda context, _data: EngineResponse(
+					self.engine_id, context.request_id,
+					EngineResponseStatus.COMPLETED, {},
+				),
+				subject_scoped=False,
+			),)
+
+	def app_factory(service_id):
+		def build(*, rate_limiter):
+			constructed_with[service_id] = rate_limiter
+
+			def service(_environ, start_response):
+				decision = rate_limiter.check(TENANT)
+				start_response(
+					"200 OK" if decision.allowed else "429 Too Many Requests",
+					[],
+				)
+				return [b"{}"]
+
+			return service
+
+		return build
+
+	limiter = SharedLimiter()
+	service_ids = (
+		"assessments", "inference", "insights", "knowledge", "recommendations",
+		"scores", "verification",
+	)
+	factories = {
+		service_id: app_factory(service_id)
+		for service_id in service_ids
+	}
+	app = create_pamha_platform_wsgi_app(
+		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
+		{},
+		lambda _token: _principal("engine:invoke"),
+		application_factories=factories,
+		rate_limiter=limiter,
+	)
+
+	assert set(constructed_with) == set(factories)
+	assert all(received is limiter for received in constructed_with.values())
+	response = _request(app, {}, path="/v1/knowledge/search")
+	assert response["status"].startswith("200 ")
+	assert requested_tenants == [TENANT]
+
+
+def test_platform_runtime_requires_shared_limiter_factories_in_hosted_env(monkeypatch):
+	monkeypatch.setenv("PAMHA_ENVIRONMENT", "production")
+	engines = {
+		engine_id: SimpleNamespace(operations=lambda: ())
+		for engine_id in ENGINE_IDS
+	}
+	service_ids = (
+		"assessments", "inference", "insights", "knowledge", "recommendations",
+		"scores", "verification",
+	)
+	factories = {
+		service_id: (
+			lambda *, rate_limiter: (
+				lambda _environ, start_response: (
+					start_response("200 OK", []), [b"{}"],
+				)[1]
+			)
+		)
+		for service_id in service_ids
+	}
+	limiter = SimpleNamespace(
+		distributed=True,
+		check=lambda _tenant: RateLimitDecision(True),
+	)
+
+	with pytest.raises(RuntimeError, match="application_factories"):
+		create_pamha_platform_wsgi_app(
+			engines,
+			{"inference": lambda _environ, _start: []},
+			lambda _token: _principal("engine:invoke"),
+			rate_limiter=limiter,
+		)
+	with pytest.raises(RuntimeError, match="deployment-wide"):
+		create_pamha_platform_wsgi_app(
+			engines,
+			{},
+			lambda _token: _principal("engine:invoke"),
+			application_factories=factories,
+			rate_limiter=SimpleNamespace(
+				distributed=False,
+				check=lambda _tenant: RateLimitDecision(True),
+			),
+		)
 
 
 def test_real_engine_adapters_compose_into_one_versioned_runtime():

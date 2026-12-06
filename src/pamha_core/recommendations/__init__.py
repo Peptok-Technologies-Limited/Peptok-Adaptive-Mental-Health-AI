@@ -75,6 +75,7 @@ from .sdk import (
 	PAMHAClient,
 	PAMHAClientError,
 	PAMHAConnectionError,
+	PAMHARequestTimeoutError,
 	RequestEvent,
 )
 from .services import (
@@ -146,6 +147,7 @@ __all__ = [
 	"PAMHAClient",
 	"PAMHAClientError",
 	"PAMHAConnectionError",
+	"PAMHARequestTimeoutError",
 	"PermissionStatus",
 	"ProfessionalCredentialStatus",
 	"ProfessionalHelpRecommendation",
