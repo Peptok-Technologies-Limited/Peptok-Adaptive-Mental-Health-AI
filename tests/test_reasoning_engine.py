@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.contracts import EngineRequestContext, EngineResponseStatus
@@ -67,6 +68,7 @@ def test_reasoning_preserves_uncertainty_missing_information_and_cited_evidence(
 	assert response.result["observations"][0]["code"] == "co_occurring_signals"
 	assert "does not establish causation" in response.result["observations"][0]["description"]
 	assert any("not diagnostic" in item for item in response.limitations)
+	assert any("not a calibrated probability" in item for item in response.limitations)
 
 
 @pytest.mark.parametrize(
@@ -123,6 +125,15 @@ def test_empty_evidence_is_reported_as_insufficient_without_provider_inference()
 	assert not provider.called
 
 
+def test_reasoning_input_bounds_evidence_count():
+	evidence = tuple(
+		ReasoningEvidence(f"note-{index}", "A short observation.")
+		for index in range(7)
+	)
+	with pytest.raises(ValueError, match="at most 6 items"):
+		ReasoningInput("What patterns are present?", evidence)
+
+
 def test_reasoning_operation_declares_authenticated_consent_scoped_route():
 	consent = _Consent()
 	operation, = ReasoningEngine(consent_verifier=consent).operations()
@@ -133,6 +144,14 @@ def test_reasoning_operation_declares_authenticated_consent_scoped_route():
 	assert operation.purpose == "mental_health_reasoning"
 	assert operation.subject_scoped is True
 	assert operation.consent_verifier is consent
+	validator = Draft202012Validator(operation.request_data_schema)
+	assert not validator.is_valid({
+		"question": "What patterns are present?",
+		"evidence": [
+			{"reference": f"note-{index}", "text": "Short note"}
+			for index in range(7)
+		],
+	})
 
 	response = operation.handler(_context(), {
 		"question": "What patterns are present?",

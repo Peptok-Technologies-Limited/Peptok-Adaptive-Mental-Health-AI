@@ -8,8 +8,10 @@
     "feed_forward_dim": 512,
     "dropout": 0.0
   },
-  "minimum_trainable_parameters": 1,
-  "allow_subminimum_for_testing": true,
+  "model_size_policy": {
+    "minimum_trainable_parameters": 1,
+    "maximum_trainable_parameters": null
+  },
   "steps": 100,
   "epochs": null,
   "batch_size": 2,

@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from ..api import StartResponse, _error, _response
+from ..api import _AUTHENTICATION_REJECTION_ERRORS, StartResponse, _error, _response
 from .contracts import InferenceContext
 from .engine import (
 	GenerationEngine,
@@ -164,7 +164,12 @@ def create_inference_wsgi_app(
 			return _error(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, "inference_failed",
 						  "Generation could not be completed",
 						  [("X-Request-ID", request_id)])
-		except Exception:
+		except Exception as exc:  # noqa: BLE001 - inference engine and registry failures map to a generic 500.
+			monitor.logger.error(
+				"Inference generation failed request_id=%s error_type=%s",
+				request_id,
+				type(exc).__name__,
+			)
 			return _error(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, "inference_failed",
 						  "Generation could not be completed",
 						  [("X-Request-ID", request_id)])
@@ -207,7 +212,7 @@ def _authenticate(
 		)
 	try:
 		principal = authenticate(authorization[1])
-	except Exception:
+	except _AUTHENTICATION_REJECTION_ERRORS:
 		return None, _error(
 			start_response, HTTPStatus.UNAUTHORIZED, "unauthorized",
 			"Valid bearer credentials are required", [("WWW-Authenticate", "Bearer")],

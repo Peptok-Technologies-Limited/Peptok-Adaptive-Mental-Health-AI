@@ -6,7 +6,6 @@ import pytest
 
 from pamha_core.recommendations import RecommendationRegistry
 
-
 RECOMMENDATIONS_DIR = Path(__file__).parents[1] / "recommendations"
 
 

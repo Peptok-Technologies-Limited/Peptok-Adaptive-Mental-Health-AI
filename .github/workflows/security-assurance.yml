@@ -45,7 +45,7 @@ jobs:
       - name: Scan application source for high-severity issues
         run: bandit -q -r src/pamha_core --severity-level high
       - name: Audit production runtime dependencies
-        run: pip-audit -r deployment/requirements-runtime.txt
+        run: pip-audit -r deployment/requirements-runtime.lock
 
   dependency-review:
     if: github.event_name == 'pull_request'

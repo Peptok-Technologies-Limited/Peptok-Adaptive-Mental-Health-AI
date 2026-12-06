@@ -19,13 +19,14 @@ Training token budgets below use **30 tokens per parameter** solely as a compari
 
 ## Candidate scenarios
 
-The firm minimum for a proposed PAMHA pretraining model is **500M trainable
-parameters**. The former 13.8M default is historical and is no longer a
-configured PAMHA profile. Exact dimensions and counts for the three proposed
-profiles are in [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md).
+The 500M, 600M and 750M sizes in this report are candidate scenarios, not a
+minimum policy. `TrainingConfig.model_size_policy` supports configurable
+minimum and maximum parameter counts; the default policy has no 500M floor.
+Exact dimensions and counts for the candidate profiles are in
+[`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md).
 Tokens are an illustrative 30 tokens/parameter scenario, not an approved
 budget. “Single-accelerator-equivalent time” is a cost model, not a
-recommendation that the model fits or should be trained on one GPU.
+recommendation that a candidate fits or should be trained on one GPU.
 
 | Candidate | Exact parameters | Tokens at 30 tokens/param | Estimated dense training compute | Planning time at assumed effective throughput | Illustrative accelerator cost |
 |---|---:|---:|---:|---:|---:|
@@ -73,7 +74,7 @@ Checkpoint storage is also nontrivial: a full training checkpoint can be on the 
   with current `tokenizer_fitting` decisions; synthetic tokenizer results do
   not satisfy that data gate.
 - Profile tokenizer, preprocessing, evaluation, and inference independently.
-- Do not use a sub-500M training model as a pretraining candidate. A short 500M+ qualification run is permitted only after data approval and the target model fits safely; use synthetic tests for mechanics before that gate.
+- Select candidate sizes only through an approved model-size policy. A qualification run is permitted only after data approval and the target model fits safely; synthetic benchmarks exercise mechanics but cannot qualify production performance or quality.
 - Measure tokens/sec, peak RAM/VRAM, checkpoint duration/size, and end-to-end utilization at several context/batch settings.
 
 ### Single 48–80 GB GPU

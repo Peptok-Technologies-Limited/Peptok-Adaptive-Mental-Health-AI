@@ -6,6 +6,8 @@ from .emotion import EmotionEngine
 from .enterprise import (
 	EnterpriseContribution,
 	EnterpriseEngine,
+	EnterprisePrivacyBudgetExhausted,
+	EnterprisePrivacyBudgetStore,
 	PrivacyPreservingEnterpriseAggregateProvider,
 )
 from .knowledge import MentalHealthKnowledgeEngine
@@ -21,6 +23,8 @@ __all__ = [
 	"EmotionEngine",
 	"EnterpriseContribution",
 	"EnterpriseEngine",
+	"EnterprisePrivacyBudgetExhausted",
+	"EnterprisePrivacyBudgetStore",
 	"LongitudinalIntelligenceEngine",
 	"MentalHealthKnowledgeEngine",
 	"PAMHARiskEngine",

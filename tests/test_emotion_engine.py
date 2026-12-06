@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.contracts import EngineRequestContext, EngineResponseStatus
@@ -103,6 +104,7 @@ def test_emotion_separates_reported_and_inferred_output_and_preserves_uncertaint
 	}]
 	assert response.uncertainty == "The provider marked this interpretation as moderately uncertain."
 	assert any("sensitive-trait" in item for item in response.limitations)
+	assert any("not a calibrated probability" in item for item in response.limitations)
 
 
 def test_sensitive_trait_or_unknown_evidence_provider_output_is_unavailable():
@@ -137,6 +139,13 @@ def test_provider_cannot_emit_sensitive_trait_labels():
 		EmotionProviderResult((), "diagnosis: depression")
 
 
+def test_user_reported_emotion_labels_are_bounded_and_unique():
+	with pytest.raises(ValueError, match="at most 20 labels"):
+		EmotionInput("I feel okay.", "message-1", tuple(f"label-{i}" for i in range(21)))
+	with pytest.raises(ValueError, match="must be unique"):
+		EmotionInput("I feel okay.", "message-1", ("calm", "calm"))
+
+
 def test_emotion_scope_is_required_before_provider_use():
 	class Provider:
 		called = False
@@ -163,6 +172,12 @@ def test_emotion_operation_declares_authenticated_consent_scoped_route():
 	assert operation.purpose == "emotional_intelligence_interpretation"
 	assert operation.subject_scoped is True
 	assert operation.consent_verifier is consent
+	validator = Draft202012Validator(operation.request_data_schema)
+	assert not validator.is_valid({
+		"text": "I feel okay.",
+		"text_ref": "message-1",
+		"user_reported": [f"label-{index}" for index in range(21)],
+	})
 
 	response = operation.handler(_context(), {
 		"text": "I feel sad.",

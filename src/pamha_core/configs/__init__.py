@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -102,8 +102,7 @@ class TrainingConfig:
 	activation_checkpointing: bool = False
 	oom_retries: int = 2
 	checkpoint_retention: int | None = 3
-	allow_subminimum_for_testing: bool = False
-	minimum_trainable_parameters: int = 500_000_000
+	model_size_policy: ModelSizePolicy = field(default_factory=lambda: ModelSizePolicy())
 
 	def __post_init__(self) -> None:
 		if self.steps is not None and (
@@ -161,32 +160,37 @@ class TrainingConfig:
 			or self.checkpoint_retention < 1
 		):
 			raise ValueError("checkpoint_retention must be a positive integer or None")
-		if not isinstance(self.allow_subminimum_for_testing, bool):
-			raise ValueError("allow_subminimum_for_testing must be a boolean")
-		if (
-			isinstance(self.minimum_trainable_parameters, bool)
-			or not isinstance(self.minimum_trainable_parameters, int)
-			or self.minimum_trainable_parameters < (
-				1 if self.allow_subminimum_for_testing else 500_000_000
-			)
-		):
-			minimum = "1 when allow_subminimum_for_testing is enabled" \
-				if self.allow_subminimum_for_testing else "500,000,000"
-			raise ValueError(f"minimum_trainable_parameters must be at least {minimum}")
+		if not isinstance(self.model_size_policy, ModelSizePolicy):
+			raise ValueError("model_size_policy must be a ModelSizePolicy")
 
 	def validate_model_parameter_count(self) -> int:
 		parameter_count = self.model.trainable_parameter_count
-		if parameter_count < self.minimum_trainable_parameters:
-			raise ValueError(
-				f"Model has {parameter_count:,} trainable parameters; "
-				f"the configured minimum is {self.minimum_trainable_parameters:,}"
-			)
+		self.model_size_policy.validate(parameter_count)
 		return parameter_count
 
 	@classmethod
 	def from_json(cls, path: Path) -> TrainingConfig:
 		data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
 		data["model"] = ModelConfig(**data["model"])
+		policy_data = data.pop("model_size_policy", None)
+		legacy_minimum = data.pop("minimum_trainable_parameters", None)
+		legacy_maximum = data.pop("maximum_trainable_parameters", None)
+		data.pop("allow_subminimum_for_testing", None)
+		if policy_data is not None and (
+			legacy_minimum is not None or legacy_maximum is not None
+		):
+			raise ValueError(
+				"Use model_size_policy or legacy parameter bounds, not both"
+			)
+		if policy_data is None:
+			policy_data = {}
+			if legacy_minimum is not None:
+				policy_data["minimum_trainable_parameters"] = legacy_minimum
+			if legacy_maximum is not None:
+				policy_data["maximum_trainable_parameters"] = legacy_maximum
+		if not isinstance(policy_data, dict):
+			raise ValueError("model_size_policy must be an object")
+		data["model_size_policy"] = ModelSizePolicy(**policy_data)
 		return cls(**data)
 
 	def to_dict(self) -> dict[str, Any]:
@@ -203,9 +207,48 @@ class TrainingConfig:
 			"activation_checkpointing": False,
 			"oom_retries": 2,
 			"checkpoint_retention": 3,
-			"allow_subminimum_for_testing": False,
 		}
 		for name, default in legacy_defaults.items():
 			if data[name] == default:
 				del data[name]
 		return data
+
+
+@dataclass(frozen=True)
+class ModelSizePolicy:
+	"""Configurable inclusive bounds for a training model's trainable parameters."""
+
+	minimum_trainable_parameters: int = 1
+	maximum_trainable_parameters: int | None = None
+
+	def __post_init__(self) -> None:
+		if (
+			isinstance(self.minimum_trainable_parameters, bool)
+			or not isinstance(self.minimum_trainable_parameters, int)
+			or self.minimum_trainable_parameters < 1
+		):
+			raise ValueError("minimum_trainable_parameters must be a positive integer")
+		if self.maximum_trainable_parameters is not None and (
+			isinstance(self.maximum_trainable_parameters, bool)
+			or not isinstance(self.maximum_trainable_parameters, int)
+			or self.maximum_trainable_parameters < self.minimum_trainable_parameters
+		):
+			raise ValueError(
+				"maximum_trainable_parameters must be an integer greater than or equal "
+				"to minimum_trainable_parameters"
+			)
+
+	def validate(self, parameter_count: int) -> None:
+		if parameter_count < self.minimum_trainable_parameters:
+			raise ValueError(
+				f"Model has {parameter_count:,} trainable parameters; "
+				f"the configured minimum is {self.minimum_trainable_parameters:,}"
+			)
+		if (
+			self.maximum_trainable_parameters is not None
+			and parameter_count > self.maximum_trainable_parameters
+		):
+			raise ValueError(
+				f"Model has {parameter_count:,} trainable parameters; "
+				f"the configured maximum is {self.maximum_trainable_parameters:,}"
+			)

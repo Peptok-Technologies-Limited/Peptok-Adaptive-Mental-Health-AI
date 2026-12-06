@@ -2,12 +2,12 @@ from .contracts import (
 	DATA_PURPOSE_WELLBEING_SCORE,
 	SCORE_CLINICAL_VALIDATION_STATUS,
 	SCORE_LIMITATIONS,
+	ObservationOrigin,
+	ScoreStatus,
+	WellbeingDimensionScore,
 	WellbeingObservation,
 	WellbeingScoreRequest,
 	WellbeingScoreResult,
-	WellbeingDimensionScore,
-	ObservationOrigin,
-	ScoreStatus,
 )
 from .engine import SCORE_METHODOLOGY_VERSION, WellbeingScoreEngine
 

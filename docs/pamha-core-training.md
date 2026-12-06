@@ -57,13 +57,11 @@ python train.py --dataset-dir data/prepared/TENANT_SCOPE_HASH/DATASET_VERSION --
 
 Omit `--tokenizer-dir` only to use the tokenizer bundled in the prepared corpus.
 The model vocabulary size is set to the loaded tokenizer's vocabulary, then
-the default training configuration enforces at least 500,000,000 trainable
-parameters before constructing the model. The constructed trainable parameter
-count is also checked against the validated configuration before optimization.
-A tokenizer whose actual vocabulary
-would put the count below the floor is rejected explicitly. A separately
-trained tokenizer must match the verified corpus identity and train split
-checksum. When the bundled tokenizer is used, training copies its files
+the configured `ModelSizePolicy` bounds are checked before model construction.
+The constructed trainable parameter count is checked against those bounds
+before optimization. A separately trained tokenizer must match the verified
+corpus identity and train split checksum. When the bundled tokenizer is used,
+training copies its files
 and the exact prepared-dataset manifest into the run output; tokenizer
 validation checks those copies against the dataset's recorded checksums.
 Separately trained tokenizers continue to require their own verified
@@ -72,10 +70,11 @@ Separately trained tokenizers continue to require their own verified
 the prepared manifest. CUDA mixed precision is explicit: `fp16`/`bf16` require CUDA,
 and bf16 additionally requires device support. CPU training uses fp32. For
 limited memory, lower microbatch size and compensate with gradient
-accumulation; use supported mixed precision where validated. Do not reduce the
-model below 500M to fit hardware. If the required dimensions do not fit,
-defer training until suitable hardware or a separately tested
-activation-checkpointing/distributed implementation is available.
+accumulation; use supported mixed precision where validated. Validate the
+configured model against `model_size_policy`; do not change bounds solely to
+mask an unmeasured hardware failure. If the chosen candidate does not fit,
+defer training or select another size through the approved policy and
+qualification evidence.
 
 ## Monitoring and outputs
 

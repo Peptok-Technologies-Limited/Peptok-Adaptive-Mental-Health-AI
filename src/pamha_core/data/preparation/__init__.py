@@ -678,7 +678,7 @@ def prepare_corpus(registry_path: Path, output_root: Path, *, tenant_id: str, da
 			outcomes[document_id] = {"document_id": document_id, "document_name": registered["document_name"],
 				"source_id": registered["source_id"], "status": status, "reason": reason,
 				"raw_sha256": actual_raw_hash, "source_file_sha256": actual_raw_hash}
-		except Exception as exc:
+		except Exception as exc:  # noqa: BLE001 - isolate document failures and persist each document's outcome.
 			failed_count += 1
 			registry.record_processing(document_id, run_id, "failed", f"{type(exc).__name__}: {exc}")
 			outcomes[document_id] = {"document_id": document_id, "document_name": registered["document_name"],

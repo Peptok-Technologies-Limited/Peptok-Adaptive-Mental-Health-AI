@@ -33,7 +33,11 @@ from ..checkpoint import (
 	load_checkpoint,
 	save_checkpoint,
 )
-from ..data import CausalLanguageDataset, DeterministicWindowSampler, read_split_documents
+from ..data import (
+	CausalLanguageDataset,
+	DeterministicWindowSampler,
+	read_split_documents,
+)
 from ..precision import create_grad_scaler, resolve_precision_settings
 
 

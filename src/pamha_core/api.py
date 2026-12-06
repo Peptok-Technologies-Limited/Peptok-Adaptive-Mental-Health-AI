@@ -1,24 +1,29 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from http import HTTPStatus
 from typing import Any, Callable
 
+from jwt.exceptions import PyJWTError
+
 from .api_security import strict_json_loads
+from .assessment_instruments import AssessmentInstrumentUnavailable
 from .integration import (
 	AssessmentRequest,
 	AssessmentResponse,
 	AssessmentService,
 	TenantPrincipal,
 )
-from .assessment_instruments import AssessmentInstrumentUnavailable
 from .rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
 
 Authenticator = Callable[[str], TenantPrincipal]
 StartResponse = Callable[..., Any]
 _REQUEST_FIELDS = {"contract_version", "subject_ref", "observed_at", "capabilities", "signals"}
 _OPTIONAL_REQUEST_FIELDS = {"instrument_id", "instrument_version"}
+_AUTHENTICATION_REJECTION_ERRORS = (PyJWTError, PermissionError, TypeError, ValueError)
+_LOGGER = logging.getLogger(__name__)
 
 
 def _response(start_response: StartResponse, status: HTTPStatus, body: dict[str, Any],
@@ -81,7 +86,7 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 					  "Valid bearer credentials are required", [("WWW-Authenticate", "Bearer")])
 		try:
 			principal = authenticate(authorization[1])
-		except Exception:
+		except _AUTHENTICATION_REJECTION_ERRORS:
 			return _error(start_response, HTTPStatus.UNAUTHORIZED, "unauthorized",
 					  "Valid bearer credentials are required", [("WWW-Authenticate", "Bearer")])
 		if not isinstance(principal, TenantPrincipal):
@@ -136,7 +141,11 @@ def create_wsgi_app(service: AssessmentService, authenticate: Authenticator,
 			return _error(start_response, HTTPStatus.FORBIDDEN, "forbidden", "Request is not authorized")
 		except ValueError as exc:
 			return _error(start_response, HTTPStatus.UNPROCESSABLE_ENTITY, "invalid_request", str(exc))
-		except Exception:
+		except Exception as exc:  # noqa: BLE001 - processor and backend failures map to a generic WSGI 500.
+			_LOGGER.error(
+				"Assessment service operation failed",
+				extra={"error_type": type(exc).__name__},
+			)
 			return _error(start_response, HTTPStatus.INTERNAL_SERVER_ERROR, "processing_error",
 					  "Assessment could not be completed")
 		return _response(start_response, HTTPStatus.OK, _serialize_response(result))

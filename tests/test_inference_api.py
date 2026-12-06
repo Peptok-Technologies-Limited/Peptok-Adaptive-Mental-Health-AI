@@ -3,6 +3,8 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from pamha_core.inference import (
     GenerationRequest,
     GenerationResult,
@@ -77,7 +79,7 @@ def _call(app, *, path="/v1/generations", method="POST", payload=None, key="vali
     return captured, response
 
 
-def _app(*, quota=None, engine=None):
+def _app(*, quota=None, engine=None, authenticate=None):
     tenant_manager = TenantManager()
     tenant_manager.register_tenant(
         "tenant-a",
@@ -97,7 +99,9 @@ def _app(*, quota=None, engine=None):
     app = create_inference_wsgi_app(
         engine or DummyEngine(),
         DummyManager(),
-        lambda raw: principal if raw == "valid" else None,
+        authenticate if authenticate is not None else (
+            lambda raw: principal if raw == "valid" else None
+        ),
         guard,
         health=health,
         metrics=metrics,
@@ -121,6 +125,15 @@ def test_wsgi_generation_authenticates_authorizes_and_returns_no_prompt_metrics(
     assert result["output_tokens"] == 1
     assert result["request_id"] == status["headers"]["X-Request-ID"]
     assert "private text" not in metrics.render_prometheus()
+
+
+def test_wsgi_authentication_dependency_failure_is_not_reported_as_unauthorized():
+    def unavailable(_token):
+        raise RuntimeError("authentication dependency unavailable")
+
+    app, _ = _app(authenticate=unavailable)
+    with pytest.raises(RuntimeError, match="authentication dependency unavailable"):
+        _call(app, payload={})
 
 
 def test_internal_inference_contract_uses_shared_registry_gateway():

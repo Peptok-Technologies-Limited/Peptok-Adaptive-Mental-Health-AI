@@ -4,12 +4,14 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from pamha_core.configs import ModelConfig, TrainingConfig
+from pamha_core.model import PAMHACore
 from pamha_core.training.data import (
 	CausalLanguageDataset,
 	DeterministicWindowSampler,
 	read_split_documents,
 )
-from pamha_core.configs import ModelConfig, TrainingConfig
+from pamha_core.training.precision import create_grad_scaler
 from pamha_core.training.trainer import (
 	_accumulate_gradients,
 	_next_microbatch_size,
@@ -17,8 +19,6 @@ from pamha_core.training.trainer import (
 	_require_finite_loss,
 	_training_loader,
 )
-from pamha_core.model import PAMHACore
-from pamha_core.training.precision import create_grad_scaler
 
 
 class FixtureTokenizer:

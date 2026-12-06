@@ -23,6 +23,7 @@ _INFERABLE_AFFECTS = frozenset({
 	"anger", "calm", "confusion", "disgust", "fear", "joy", "sadness",
 	"surprise", "mixed", "unclear",
 })
+_MAX_USER_REPORTED_LABELS = 20
 _UNCERTAINTY_DESCRIPTIONS = {
 	"not_estimated": "Uncertainty was not estimated by the configured provider.",
 	"low": "The provider marked this interpretation as lower uncertainty; it is not clinical certainty.",
@@ -32,6 +33,7 @@ _UNCERTAINTY_DESCRIPTIONS = {
 _LIMITATIONS = (
 	"Model-inferred affect is uncertain, is not a diagnosis, and is not a sensitive-trait assessment.",
 	"Text alone may not represent the user's feelings or circumstances.",
+	"Provider uncertainty is qualitative and is not a calibrated probability.",
 )
 
 
@@ -62,8 +64,14 @@ class EmotionInput:
 		_refs((self.text_ref,), "text_ref")
 		if not isinstance(self.user_reported, tuple):
 			raise TypeError("user_reported must be a tuple of user-reported labels")
+		if len(self.user_reported) > _MAX_USER_REPORTED_LABELS:
+			raise ValueError(
+				f"user_reported must contain at most {_MAX_USER_REPORTED_LABELS} labels"
+			)
 		for label in self.user_reported:
 			_text(label, "user-reported label", maximum=200)
+		if len(set(self.user_reported)) != len(self.user_reported):
+			raise ValueError("user_reported labels must be unique")
 
 
 @dataclass(frozen=True)
@@ -223,6 +231,8 @@ class EmotionEngine:
 					},
 					"user_reported": {
 						"type": "array",
+						"maxItems": _MAX_USER_REPORTED_LABELS,
+						"uniqueItems": True,
 						"items": {"type": "string", "minLength": 1, "maxLength": 200},
 					},
 				},

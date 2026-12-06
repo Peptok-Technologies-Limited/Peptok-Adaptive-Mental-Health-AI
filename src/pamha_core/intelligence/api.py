@@ -16,12 +16,12 @@ from jwt.exceptions import PyJWTError
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
-from ..inference.observability import CircuitOpenError
 from ..idempotency import (
 	IdempotencyConflictError,
 	IdempotencyInProgressError,
 	IdempotencyStore,
 )
+from ..inference.observability import CircuitOpenError
 from ..integration import TenantPrincipal
 from ..platform_runtime import PlatformSettings
 from ..rate_limit import SlidingWindowTenantRateLimiter, TenantRateLimiter
@@ -218,7 +218,7 @@ def create_engine_wsgi_app(
 				occurred_at=datetime.now(timezone.utc),
 				subject_ref=subject_ref,
 			))
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - audit storage failures return an explicit unavailable response.
 			raise AuditUnavailableError("Security audit record could not be written") from error
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
@@ -257,7 +257,7 @@ def create_engine_wsgi_app(
 			principal = authenticate(authorization[1])
 		except (PyJWTError, PermissionError, TypeError, ValueError):
 			return _unauthorized(start_response, request_id)
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - unexpected auth dependency failures return 503, not 401.
 			_LOGGER.error(
 				"Intelligence authentication dependency failed",
 				extra={
@@ -276,7 +276,7 @@ def create_engine_wsgi_app(
 			return _unauthorized(start_response, request_id)
 		try:
 			decision = limiter.check(principal.tenant_id)
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - rate-limiter dependency failures return 503.
 			_LOGGER.error(
 				"Intelligence rate limiter dependency failed",
 				extra={
@@ -554,7 +554,7 @@ def create_engine_wsgi_app(
 				start_response, HTTPStatus.INTERNAL_SERVER_ERROR,
 				{"error": "invalid_engine_response", "request_id": request_id}, request_id,
 			)
-		except Exception as error:
+		except Exception as error:  # noqa: BLE001 - engine failures are audited and mapped to a generic error.
 			try:
 				record_audit(
 					principal, operation, request_id, "processing", "failed",

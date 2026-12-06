@@ -63,6 +63,24 @@ access to named responders, require a reason and time limit, alert immediately,
 and review every use. Legal holds and incident evidence preservation must be
 approved and documented by the authorized privacy/legal owner.
 
+## Periodic audit and alert-path review
+
+The security and privacy owners must approve the review cadence and reviewer
+before launch; no cadence or owner is currently assigned. For each review
+period, record the UTC time range, reviewer, systems and log sources checked,
+query or evidence references, delivery/integrity gaps, privileged and
+break-glass access reviewed, findings, action owner, due date, and sign-off.
+Review only minimized metadata and do not copy health-data payloads into the
+review record.
+
+After alerting is deployed, exercise the path using a controlled synthetic
+alarm: verify the source event, CloudWatch state transition, SNS delivery and
+recipient confirmation, acknowledgement/escalation, recovery notification,
+and resulting incident record. Record missing delivery as a failed exercise;
+do not treat a configured topic or a unit test as proof that an on-call person
+received and acted on an alert. Repeat the exercise after routing, credential,
+or ownership changes.
+
 ## Incident handling
 
 Assign, before launch, a 24/7 incident commander/escalation path appropriate

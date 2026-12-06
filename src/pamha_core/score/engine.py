@@ -9,7 +9,6 @@ from .contracts import (
 	ObservationOrigin,
 	ScoreStatus,
 	WellbeingDimensionScore,
-	WellbeingObservation,
 	WellbeingScoreRequest,
 	WellbeingScoreResult,
 )

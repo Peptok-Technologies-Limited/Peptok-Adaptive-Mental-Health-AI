@@ -16,6 +16,12 @@ training guide now describes external-secret injection and key-retention
 requirements. No production secret or provider integration was created or
 verified; target-storage/process-kill recovery remains untested.
 
+**Model-size policy update (2026-12-06):** the 500M floor described by this
+2026-11-12 audit was removed as a universal training restriction. Current
+training validates configurable `ModelSizePolicy` bounds; the default policy
+does not impose a 500M minimum. The new comparison profiles and benchmark
+tooling do not establish target-GPU fit, approved thresholds, or task quality.
+
 ## 1. Executive summary
 
 PAMHA has a substantial software foundation: a randomly initialized decoder-only Transformer, a configurable single-process pretraining loop, checkpoint integrity and resume code, multiple tokenizer implementations, a governed local corpus-registration and preparation pipeline, a held-out language-model evaluator, a mental-health expert-review intake, and several inference and platform APIs.
@@ -155,7 +161,7 @@ The configured tokenizer algorithm/vocabulary grid is not proof of the final pro
 
 The repository has a genuine causal Transformer implementation, configuration parsing, random initialization, parameter counting, and model tests. This is an appropriate technical starting point for a model trained from scratch.
 
-The architecture is not equivalent to a validated foundation model. No trained PAMHA weights exist in the repository. The default profile is 500M parameters; training enforces a 500M minimum after applying the tokenizer vocabulary size. A 32,000-token vocabulary would yield approximately 513.8M parameters under that profile. This may be inappropriate for unproven data volume and compute budget. The configuration and training code need a jointly chosen, verified pilot profile rather than assuming a model size from a target number.
+The architecture is not equivalent to a validated foundation model. No trained PAMHA weights exist in the repository. At the time of this audit, the default profile was 500M parameters and training enforced a 500M minimum after applying the tokenizer vocabulary size. A 32,000-token vocabulary would yield approximately 513.8M parameters under that profile. This may be inappropriate for unproven data volume and compute budget. The configuration and training code need a jointly chosen, verified pilot profile rather than assuming a model size from a target number. The 2026-12-06 policy update above supersedes the former universal minimum.
 
 No real scaling, convergence, stability, throughput, or quality results were measured. The architecture is therefore **implemented but not empirically validated for PAMHA pretraining**.
 

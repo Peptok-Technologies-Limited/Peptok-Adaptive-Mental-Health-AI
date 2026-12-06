@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from ...intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 from ...integration import TenantPrincipal
+from ...intelligence.contracts import EngineConsentVerifier as ConsentVerifier
 
 DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION = "pamha.recommendations.personalization"
 RECOMMENDATION_GENERATE_SCOPE = "recommendations:intelligence:generate"
@@ -389,3 +389,26 @@ class SafetyProvider(Protocol):
 
 class RecommendationPolicyProvider(Protocol):
 	def for_tenant(self, tenant_id: str) -> RecommendationPolicy: ...
+
+
+__all__ = [
+	"DATA_PURPOSE_RECOMMENDATION_PERSONALIZATION",
+	"RECOMMENDATION_DISMISS_SCOPE",
+	"RECOMMENDATION_EXPLAIN_SCOPE",
+	"RECOMMENDATION_GENERATE_SCOPE",
+	"RECOMMENDATION_HISTORY_SCOPE",
+	"RECOMMENDATION_PREFERENCES_READ_SCOPE",
+	"RECOMMENDATION_PREFERENCES_WRITE_SCOPE",
+	"RECOMMENDATION_READ_SCOPE",
+	"ConsentVerifier",
+	"ContextFact",
+	"ContextSource",
+	"RankingConfiguration",
+	"RecommendationPolicy",
+	"RecommendationPolicyProvider",
+	"RecommendationPreferences",
+	"RecommendationRequest",
+	"SafetyAction",
+	"SafetyDirective",
+	"SafetyProvider",
+]

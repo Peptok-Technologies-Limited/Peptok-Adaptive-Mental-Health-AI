@@ -127,7 +127,7 @@ def test_cognito_authenticator_rejects_wrong_algorithm(key_pair):
 			"auth_time": int(datetime.now(timezone.utc).timestamp()),
 			"jti": "token-id",
 		},
-		"untrusted-secret",
+		"untrusted-service-signing-secret-32b",
 		algorithm="HS256",
 	)
 
@@ -172,6 +172,25 @@ def test_cognito_authenticator_rejects_expired_token_without_clock_skew_grace(ke
 
 	with pytest.raises(PermissionError, match="Invalid bearer"):
 		_auth(public_key).authenticate(_token(private_key, exp=expired_at))
+
+
+@pytest.mark.parametrize("audience", [None, "untrusted-audience"])
+def test_cognito_authenticator_requires_configured_api_audience(key_pair, audience):
+	private_key, public_key = key_pair
+	authenticator = _auth(public_key, api_audience="pamha-api")
+	token_audiences = {} if audience is None else {"aud": audience}
+
+	with pytest.raises(PermissionError, match="issued for this API"):
+		authenticator.authenticate(_token(private_key, **token_audiences))
+
+
+def test_cognito_authenticator_accepts_configured_api_audience(key_pair):
+	private_key, public_key = key_pair
+	authenticator = _auth(public_key, api_audience="pamha-api")
+
+	identity = authenticator.authenticate(_token(private_key, aud="pamha-api"))
+
+	assert identity.subject == "cognito-user-subject"
 
 
 def test_cognito_authenticator_fails_closed_on_invalid_revocation_result(key_pair):

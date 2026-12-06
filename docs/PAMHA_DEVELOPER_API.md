@@ -18,11 +18,15 @@ PAMHA is designed to be an authenticated backend for Peptok and external mental-
 
 The capability catalog is packaged at `src/pamha_core/platform_api_catalog.json`; the ten-engine registry is `src/pamha_core/engine_catalog.json`. Their discovery schemas are documented in `src/pamha_core/platform_api_openapi.json`. The engine OpenAPI is generated from configured operations and includes each operation's request-data schema. Maturity describes repository implementation, not clinical validation, production readiness, provider health, or entitlement. Mounted-service fields mean only that the corresponding WSGI application was supplied to this gateway instance.
 
+The `product_capabilities` field in `GET /v1/capabilities` is the product-module status catalog, distinct from the service API inventory. PAMHA-Memory, PAMHA-Safety, platform-wide PAMHA-Adapt, and PAMHA-Converse are explicitly `not_implemented`; listed reference routes do not change that status. Missing safety, verification, or consent providers never produce a successful safety/verification/consent decision: affected operations return unavailable, unable-to-verify, or denied outcomes.
+
 ## Capability inventory
+
+The following inventory describes API adapters and integration boundaries, not the implementation status of the named product modules above.
 
 | Capability | Repository status | Current boundary |
 | --- | --- | --- |
-| Conversation | Integration boundary | Stateless text/transcript route in Knowledge; requires externally provided generation, trusted safety assessment, and escalation routing |
+| Conversation API | Integration boundary | Stateless text/transcript route in Knowledge; requires externally provided generation, trusted safety assessment, escalation routing, and live host consent verification |
 | Emotion | Integration boundary | Consent-gated engine route; a trusted emotion provider is required |
 | Assessment | Reference available | Generic structured assessment contract and injected processor |
 | Insight | Reference available | Descriptive structured-observation analysis; not clinical conclusions |
@@ -31,7 +35,7 @@ The capability catalog is packaged at `src/pamha_core/platform_api_catalog.json`
 | Screening | Not implemented | No validated screening workflow or endpoint |
 | Therapist/professional assistance | Reference available | Provider-backed professional verification and professional-service routes; not a suitability guarantee |
 | Enterprise | Integration boundary | Privileged, tenant-scoped aggregate route; aggregate provider and privacy review required |
-| Safety | Integration boundary | Trusted external safety decisions can gate work and trigger a host-provided workflow; no crisis detector or standalone Safety API |
+| Safety adapter | Integration boundary | Trusted external safety decisions can gate work and trigger a host-provided workflow; no PAMHA-Safety product, crisis detector, or standalone Safety API |
 
 The runtime catalog reports `mounted: true` only when every service listed as required for that capability is mounted. A mounted API can still be unavailable because of its own configuration or external dependencies.
 

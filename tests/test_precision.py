@@ -4,12 +4,42 @@ import pytest
 import torch
 
 from pamha_core.configs import ModelConfig, TrainingConfig
+from pamha_core.model import PAMHACore
 from pamha_core.training import benchmark_training_paths
-from pamha_core.training.precision import precision_settings, resolve_precision_settings
+from pamha_core.training.benchmark import _precision_training_step
+from pamha_core.training.precision import (
+	create_grad_scaler,
+	precision_settings,
+	resolve_precision_settings,
+)
 
 
 def test_fp32_precision_settings_work_on_cpu():
 	assert precision_settings("fp32", torch.device("cpu")) == (torch.float32, False, False)
+
+
+def test_precision_benchmark_step_updates_model_on_cpu():
+	model = PAMHACore(
+		ModelConfig(vocab_size=32, context_length=4, width=8, layers=1, heads=2)
+	)
+	inputs = torch.randint(0, 32, (1, 4))
+	targets = torch.randint(0, 32, (1, 4))
+	optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+	scaler = create_grad_scaler(enabled=False)
+	before = model.token_embedding.weight.detach().clone()
+
+	_precision_training_step(
+		model,
+		optimizer,
+		scaler,
+		inputs,
+		targets,
+		device_type="cpu",
+		dtype=torch.float32,
+		autocast_enabled=False,
+	)
+
+	assert not torch.equal(before, model.token_embedding.weight)
 
 
 @pytest.mark.parametrize("precision", ["fp16", "bf16"])
@@ -68,13 +98,9 @@ def test_training_config_validates_precision():
 		TrainingConfig(model=model, prefetch_factor=0)
 	with pytest.raises(ValueError, match="checkpoint_retention"):
 		TrainingConfig(model=model, checkpoint_retention=0)
-	with pytest.raises(ValueError, match="minimum_trainable_parameters"):
-		TrainingConfig(model=model, minimum_trainable_parameters=1)
-	assert TrainingConfig(
-		model=model,
-		minimum_trainable_parameters=1,
-		allow_subminimum_for_testing=True,
-	).validate_model_parameter_count() == model.trainable_parameter_count
+	assert TrainingConfig(model=model).validate_model_parameter_count() == (
+		model.trainable_parameter_count
+	)
 	assert TrainingConfig.from_json(Path("configs/default.json")).precision == "fp32"
 	epoch_config = TrainingConfig(model=model, steps=None, epochs=3, gradient_clip_norm=0.5)
 	assert epoch_config.epochs == 3

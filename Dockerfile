@@ -1,8 +1,7 @@
-ARG PYTHON_BASE_IMAGE=python:3.12-slim
+ARG PYTHON_BASE_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 FROM ${PYTHON_BASE_IMAGE} AS builder
 
-ARG TORCH_PACKAGE=2.15.0+cpu
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -11,12 +10,12 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /build
 
-RUN python -m pip install --no-cache-dir --upgrade pip setuptools==80.9.0 wheel==0.45.1
-RUN python -m pip install --no-cache-dir "${TORCH_PACKAGE}" \
+RUN python -m pip install --no-cache-dir setuptools==80.9.0 wheel==0.45.1
+COPY deployment/requirements-runtime.txt deployment/requirements-runtime.lock ./
+RUN python -m pip install --no-cache-dir --require-hashes \
     --index-url "${TORCH_INDEX_URL}" \
-    --extra-index-url https://pypi.org/simple
-COPY deployment/requirements-runtime.txt ./requirements-runtime.txt
-RUN python -m pip install --no-cache-dir -r requirements-runtime.txt
+    --extra-index-url https://pypi.org/simple \
+    -r requirements-runtime.txt
 
 COPY pyproject.toml README.md ./
 COPY src ./src

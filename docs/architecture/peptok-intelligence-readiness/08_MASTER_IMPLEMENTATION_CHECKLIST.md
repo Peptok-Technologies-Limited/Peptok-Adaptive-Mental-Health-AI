@@ -5,8 +5,8 @@
 
 ## Gate 0 — Product scope and authority
 
-- [ ] **R0-01 — Decide product scope, model strategy and 500M parameter floor.** Owner: Founder/Product. Dependencies: none.
-  **Accept when:** signed decision records initial capabilities, prohibited claims, internal/external/hybrid model direction, parameter target and conditions for changing it.
+- [ ] **R0-01 — Decide product scope, model strategy and model-size policy.** Owner: Founder/Product. Dependencies: none.
+  **Accept when:** signed decision records initial capabilities, prohibited claims, internal/external/hybrid model direction, approved parameter bounds, target-hardware criteria, and conditions for changing them.
 - [ ] **R0-02 — Appoint capability, clinical/safety, privacy/legal, data, security and operations owners.** Owner: Founder/Product. Dependencies: R0-01.
   **Accept when:** named accountable roles, escalation route and sign-off requirements exist for every proposed sensitive service.
 - [ ] **R0-03 — Confirm service ownership and application/backend boundary.** Owner: Joint. Dependencies: R0-01.

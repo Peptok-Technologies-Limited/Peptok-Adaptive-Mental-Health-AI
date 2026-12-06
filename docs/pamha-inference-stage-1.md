@@ -3,11 +3,12 @@
 **Status:** Architecture proposal based on the repository state inspected on 2026-11-09.
 **Scope:** Audit and specification only. This document does not implement a registry, serving API, or production runtime.
 
-**Model configuration update:** The current default profile is 24 layers,
+**Model configuration update (2026-12-06):** The current default profile is 24 layers,
 1,280-wide with 20 heads, FFN width 5,120, context 512 and configured
-vocabulary 21,255 (exactly 500,000,000 trainable parameters). The training
-path enforces the 500M minimum after tokenizer vocabulary handoff. The
-historical findings below about model dimensions predate this change.
+vocabulary 21,255 (exactly 500,000,000 trainable parameters). Training
+validates tokenizer-adjusted parameter counts against configurable
+`ModelSizePolicy` bounds; the default policy imposes no 500M floor. The
+historical audit findings below predate this change.
 
 ## Executive summary
 
@@ -27,7 +28,7 @@ Inspected the model, configuration, tokenizer, corpus verification, training, ch
 | --- | --- |
 | Model | `src/pamha_core/model/transformer/` implements `PAMHACore`, a decoder-only causal Transformer with learned position embeddings, causal scaled-dot-product attention, residual blocks, and a tied input/output token embedding. |
 | Configuration | `ModelConfig` validates positive dimensions, head divisibility, and dropout range. There are two competing modules named `pamha_core.configs`: `src/pamha_core/configs.py` and `src/pamha_core/configs/__init__.py`. Python imports the package directory; its `TrainingConfig` uses legacy `amp` and lacks `precision`, unlike the sibling module. |
-| Default model/training settings | `configs/default.json` requests vocabulary 21,255, context 512, width 1,280, 24 layers, 20 heads, FFN width 5,120, dropout 0.1, 1,000 training steps, batch size 16, and `precision: "fp32"`; the exact count is 500,000,000 trainable parameters. Training replaces the configured vocabulary with the prepared tokenizer's actual vocabulary and rejects a resulting model below 500M. These settings are configuration, not evidence of a trained model's quality or suitability. |
+| Default model/training settings | `configs/default.json` requests vocabulary 21,255, context 512, width 1,280, 24 layers, 20 heads, FFN width 5,120, dropout 0.1, 1,000 training steps, batch size 16, and `precision: "fp32"`; the exact count is 500,000,000 trainable parameters. Training replaces the configured vocabulary with the prepared tokenizer's actual vocabulary and validates the result against its configurable model-size policy. These settings are configuration, not evidence of a trained model's quality or suitability. |
 | Tokenizers | `src/pamha_core/tokenizer/tokenizer.py` supports byte and SentencePiece tokenizers. Corpus preparation requires SentencePiece and trains it from the training split only. Metadata records tokenizer type, vocabulary and special-token IDs; prepared-dataset verification checks the tokenizer corpus digest against the train split. |
 | Dataset provenance | The prepared dataset manifest schema is version 2 (`configs/prepared-dataset.schema.json`). Training calls `verify_prepared_dataset`, checks the validation split setting, and records dataset and tokenizer identities in the run/checkpoint metadata. Dataset manifest hashes provide integrity checks, not signed provenance against an editor able to rewrite files and recompute hashes. |
 | Training | `train.py` calls `TrainingConfig.from_json` and `pamha_core.training.train`. The trainer seeds Python/PyTorch, selects CUDA when available unless `--cpu` is set, uses AdamW and supports configured fp32/fp16/bf16 precision. The default configuration import mismatch currently prevents loading the checked-in config. |

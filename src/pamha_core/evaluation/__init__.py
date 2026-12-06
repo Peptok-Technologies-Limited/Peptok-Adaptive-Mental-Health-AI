@@ -1,4 +1,4 @@
-from .evaluate import get_batch, evaluate
+from .evaluate import evaluate, get_batch
 from .unseen import (
 	UnseenEvaluationConfig,
 	analyze_split_leakage,

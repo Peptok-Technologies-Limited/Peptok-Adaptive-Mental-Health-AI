@@ -4,11 +4,10 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from ..api import Authenticator
-from ..platform_api import WSGIApplication
-from ..platform_api import create_platform_wsgi_app
+from ..idempotency import IdempotencyStore
+from ..platform_api import WSGIApplication, create_platform_wsgi_app
 from ..platform_runtime import PlatformSettings
 from ..rate_limit import TenantRateLimiter
-from ..idempotency import IdempotencyStore
 from ..security_audit import SecurityAuditSink
 from .api import EngineOperation, create_engine_wsgi_app
 from .orchestration import IntelligenceRequestOrchestrator

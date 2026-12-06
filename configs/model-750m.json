@@ -1,0 +1,9 @@
+{
+  "vocab_size": 31252,
+  "context_length": 512,
+  "width": 1500,
+  "layers": 26,
+  "heads": 30,
+  "dropout": 0.1,
+  "feed_forward_dim": 6000
+}

@@ -10,32 +10,32 @@ from .cleaning import (
 )
 from .preparation import load_prepared_split, prepare_corpus, verify_prepared_dataset
 from .registry import (
-	APPROVAL_STATUSES,
-	AUTHORITY_DECISIONS,
-	AUTHORITY_ROLES,
-	CATEGORIES,
-	DATASET_APPROVAL_PURPOSES,
-	DATASET_CLASSES,
-	DATASET_CLASS_PURPOSES,
-	GOVERNANCE_STATUSES,
-	SOURCE_TYPES,
-	SOURCE_QUALITY_DIMENSIONS,
-	TOKENIZER_CATEGORIES,
-	TRAINING_PURPOSES,
-	DatasetRegistry,
-)
-from .synthetic import (
-	SYNTHETIC_DOMAIN_COVERAGE,
-	SYNTHETIC_LANGUAGE_REGISTERS,
-	SYNTHETIC_QUALITY_RATE_LIMITS,
-	SYNTHETIC_TOKENIZER_DATASET_CLASS,
+					   APPROVAL_STATUSES,
+					   AUTHORITY_DECISIONS,
+					   AUTHORITY_ROLES,
+					   CATEGORIES,
+					   DATASET_APPROVAL_PURPOSES,
+					   DATASET_CLASS_PURPOSES,
+					   DATASET_CLASSES,
+					   GOVERNANCE_STATUSES,
+					   SOURCE_QUALITY_DIMENSIONS,
+					   SOURCE_TYPES,
+					   TOKENIZER_CATEGORIES,
+					   TRAINING_PURPOSES,
+					   DatasetRegistry,
 )
 from .specialized import (
-	discover_specialized_datasets,
-	load_approved_specialized_records,
-	prepare_specialized_datasets,
+					   discover_specialized_datasets,
+					   load_approved_specialized_records,
+					   prepare_specialized_datasets,
 )
 from .splitting import split_document_groups
+from .synthetic import (
+					   SYNTHETIC_DOMAIN_COVERAGE,
+					   SYNTHETIC_LANGUAGE_REGISTERS,
+					   SYNTHETIC_QUALITY_RATE_LIMITS,
+					   SYNTHETIC_TOKENIZER_DATASET_CLASS,
+)
 
 __all__ = [
 	"APPROVAL_STATUSES",

@@ -65,7 +65,7 @@ This assessment is based on the public card and paper description, not on downlo
 
 ## Data volume feasibility gate
 
-Use measured tokenizer output, not raw file size, to plan the data budget for the firm minimum **500M-parameter** model. As a rough planning reference, the compute scenarios in [`PAMHA_COMPUTE_AND_COST_ESTIMATES.md`](PAMHA_COMPUTE_AND_COST_ESTIMATES.md) use 30 training tokens per parameter as an illustrative budget: 15B tokens at 500M, 18B at 600M, and 22.5B at 750M. This is not a guarantee of quality or a universal optimum. If PAMHA cannot legally obtain enough quality- and language-appropriate data, the proper response is to pause or defer; do not lower the 500M minimum or present synthetic expansion as an equivalent corpus.
+Use measured tokenizer output, not raw file size, to plan the data budget for the model size selected under the approved policy. As a rough planning reference, the compute scenarios in [`PAMHA_COMPUTE_AND_COST_ESTIMATES.md`](PAMHA_COMPUTE_AND_COST_ESTIMATES.md) use 30 training tokens per parameter as an illustrative budget: 15B tokens at 500M, 18B at 600M, and 22.5B at 750M. This is not a guarantee of quality or a universal optimum. If PAMHA cannot legally obtain enough quality- and language-appropriate data for the selected candidate, the proper response is to pause or defer; do not present synthetic expansion as an equivalent corpus.
 
 ## Governance references
 

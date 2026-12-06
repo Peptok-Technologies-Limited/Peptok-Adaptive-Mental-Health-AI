@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import EvidenceClass, StateObservation
 
 _MINIMUM_TREND_DAYS = 3
-_MINIMUM_ASSOCIATION_DAYS = 5
+_MINIMUM_ASSOCIATION_DAYS = 30
 _MAX_EVIDENCE_REFERENCES = 100
 _MAX_ANALYSIS_GROUPS = 100
 
@@ -208,7 +208,7 @@ class LongitudinalAnalyzer:
 			limitations=(
 				"Results are descriptive summaries, not diagnoses or proof of causation.",
 				"Unscaled categories are not ranked as better or worse.",
-				"Protective-factor associations require configured scales and sufficient paired days.",
+				"Configured correlations are exploratory, not clinically validated or significance-tested.",
 				"Temporal patterns depend on the supplied IANA timezone and may reflect incomplete reporting.",
 			),
 		)
@@ -281,11 +281,11 @@ class LongitudinalAnalyzer:
 					if correlation is None:
 						continue
 					relationship = (
-						"candidate_protective_association"
+						"positive_correlation"
 						if correlation >= self.minimum_protective_correlation else
-						"inverse_association"
+						"negative_correlation"
 						if correlation <= -self.minimum_protective_correlation else
-						"weak_or_mixed_association"
+						"weak_or_mixed_correlation"
 					)
 					evidence = _bounded_refs(
 						item.observation_id
@@ -304,7 +304,8 @@ class LongitudinalAnalyzer:
 						"paired_days": len(common_days),
 						"evidence_refs": list(evidence),
 						"limitations": [
-							"Association is descriptive and does not establish protection, causation, or direction.",
+							"Correlation is exploratory and does not establish protection, causation, or direction.",
+							"No confidence interval, significance test, or multiple-comparison correction is applied.",
 							"Configured score scales must be reviewed so higher values have the intended meaning.",
 						],
 					})

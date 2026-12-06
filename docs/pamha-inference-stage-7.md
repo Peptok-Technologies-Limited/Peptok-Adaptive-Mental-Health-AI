@@ -78,8 +78,11 @@ level explicitly with `configure_structured_logging`. Logs go to the
 deployment-provided stream; rotation and retention belong to that environment.
 
 `trace_span` provides context-local trace, span, parent-span, and request IDs for
-nested Python operations. It does not implement W3C Trace Context, OpenTelemetry
-exporters, cross-process propagation, or distributed trace storage.
+nested Python operations. `trace_span` and `InferenceMonitor.run` accept and
+propagate W3C Trace Context version 00; the caller must validate and extract the
+inbound `traceparent` header at ingress and inject the current span's
+`traceparent` on outbound calls. This is context propagation only: OpenTelemetry
+exporters and distributed trace storage are not configured.
 
 Do not pass private prompts, generated content, journals, credentials, or
 untrusted free-form diagnostics to metric labels or log metadata.
@@ -114,6 +117,22 @@ capacity limits:
 
 These are proposed configuration starting points only. Queue and host-resource
 values are not currently collected by this package.
+
+`ServiceLevelObjective` evaluates a caller-supplied count of good and eligible
+events against an explicitly configured target and window, and reports
+attainment plus remaining error budget. The caller must aggregate events over
+the configured rolling window; no target or window is selected by default.
+Availability can count successfully completed eligible inference requests.
+Latency can count eligible requests completed within an owner-approved limit.
+Neither SLO establishes clinical quality or safety. No approved target values,
+rolling evaluator, or application metric exporter is deployed.
+
+The AWS foundation now provides approval-gated RDS CPU, free-storage, and
+connection alarms routed to a separate operations SNS topic. Its thresholds
+must be supplied from a measured baseline, and its email subscription must be
+confirmed. It does not route application SLO alerts. Test it after deployment
+by triggering a controlled alarm transition, verifying both notification and
+recovery delivery, and recording the evidence in the incident exercise log.
 
 ### Evaluation and regression checks
 

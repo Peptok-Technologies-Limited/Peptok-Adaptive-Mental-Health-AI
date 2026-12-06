@@ -15,7 +15,7 @@ from ..data.postgres import PostgresDatabase
 _REASON_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 
 
-class TokenRevocationUnavailable(PermissionError):
+class TokenRevocationUnavailable(RuntimeError):
 	"""Raised when shared revocation state cannot be checked reliably."""
 
 

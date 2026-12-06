@@ -211,6 +211,83 @@ def test_postgres_repositories_enforce_tenant_rls_and_coordinated_erasure(postgr
 		)
 
 
+def test_postgres_deletion_retries_partial_failure_and_replays_restore_tombstones(
+	postgres_repositories,
+):
+	database, recommendations, scores, tenants, *_ = postgres_repositories
+	tenant_a = tenants[0]
+	subject = f"synthetic-recovery-subject-{uuid.uuid4().hex}"
+	recommendations.create(
+		tenant_a, "journal_entry", f"recovery-entry-{uuid.uuid4().hex}", subject,
+		{"subject_ref": subject, "entry": "synthetic restore fixture"},
+		actor_ref="synthetic-actor", retain_history=True,
+	)
+
+	class TransientArchiveTarget:
+		name = "synthetic_archive"
+
+		def __init__(self):
+			self.present = True
+			self.fail_once = True
+
+		def delete_subject(self, _tenant_id, subject_ref, _actor_ref):
+			assert subject_ref == subject
+			if self.fail_once:
+				self.fail_once = False
+				raise ConnectionError("synthetic archive outage")
+			deleted = int(self.present)
+			self.present = False
+			return deleted
+
+		def contains_subject(self, _tenant_id, subject_ref):
+			assert subject_ref == subject
+			return self.present
+
+	archive = TransientArchiveTarget()
+	coordinator = PostgresDeletionCoordinator(
+		database,
+		(
+			RecommendationDeletionTarget(recommendations),
+			ScoreDeletionTarget(scores),
+			archive,
+		),
+		required_targets=frozenset({"recommendations", "scores", "synthetic_archive"}),
+	)
+	request = coordinator.request_erasure(
+		tenant_a, subject, actor_ref="synthetic-actor",
+	)
+	with pytest.raises(ConnectionError, match="synthetic archive outage"):
+		coordinator.process(tenant_a, request.request_id)
+
+	assert not recommendations.contains_subject(tenant_a, subject)
+	with database.connection_for_tenant(tenant_a) as connection:
+		request_row = connection.execute("""
+			SELECT status FROM pamha.deletion_requests
+			WHERE tenant_id = %s AND request_id = %s
+		""", (tenant_a, uuid.UUID(request.request_id))).fetchone()
+		failed_receipt = connection.execute("""
+			SELECT status, last_error_code FROM pamha.deletion_target_receipts
+			WHERE tenant_id = %s AND request_id = %s AND target_name = 'synthetic_archive'
+		""", (tenant_a, uuid.UUID(request.request_id))).fetchone()
+	assert request_row["status"] == "retry_required"
+	assert failed_receipt["status"] == "retry_required"
+	assert failed_receipt["last_error_code"] == "ConnectionError"
+
+	retried = coordinator.process(tenant_a, request.request_id)
+	assert retried.complete
+	assert retried.status == "complete"
+	assert not archive.present
+
+	archive.present = True
+	replayed = coordinator.reapply_tombstones(
+		tenant_a, (subject,), actor_ref="synthetic-recovery-operator",
+	)
+	assert len(replayed) == 1
+	assert replayed[0].complete
+	assert not archive.present
+	assert not recommendations.contains_subject(tenant_a, subject)
+
+
 def test_postgres_token_revocations_are_shared_tenant_scoped_and_expirable(postgres_repositories):
 	(
 		runtime_database,

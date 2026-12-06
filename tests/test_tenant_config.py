@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 import pytest
 
 from pamha_core.integration import AssessmentRequest, AssessmentService, TenantPrincipal
-from pamha_core.tenant_config import TenantDeploymentProfile, TenantDeploymentSettingsProvider
+from pamha_core.tenant_config import (
+	TenantDeploymentProfile,
+	TenantDeploymentSettingsProvider,
+)
 
 
 def test_profiles_are_tenant_scoped_and_limit_capabilities(tmp_path):

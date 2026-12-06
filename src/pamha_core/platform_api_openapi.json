@@ -70,6 +70,11 @@
                     "services": {
                       "type": "array",
                       "items": {"$ref": "#/components/schemas/Capability"}
+                    },
+                    "product_capabilities": {
+                      "type": "array",
+                      "description": "Product-module status, separate from the service API adapters listed above.",
+                      "items": {"$ref": "#/components/schemas/ProductCapability"}
                     }
                   }
                 }
@@ -237,6 +242,28 @@
             "type": "string",
             "enum": ["ready", "not_ready", "unknown"]
           }
+        }
+      },
+      "ProductCapability": {
+        "type": "object",
+        "required": [
+          "capability_id",
+          "name",
+          "status",
+          "description",
+          "reference_surfaces",
+          "required_integrations"
+        ],
+        "properties": {
+          "capability_id": {"type": "string"},
+          "name": {"type": "string"},
+          "status": {
+            "type": "string",
+            "enum": ["not_implemented", "integration_boundary", "reference_available"]
+          },
+          "description": {"type": "string"},
+          "reference_surfaces": {"type": "array", "items": {"type": "string"}},
+          "required_integrations": {"type": "array", "items": {"type": "string"}}
         }
       }
     }

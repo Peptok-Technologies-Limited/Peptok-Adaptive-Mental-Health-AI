@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -7,9 +7,9 @@ import pytest
 from pamha_core.recommendations import (
 	ApprovalActor,
 	ApprovalRole,
-	ContentRecommendation,
 	ContentDifficulty,
 	ContentFormat,
+	ContentRecommendation,
 	CopingToolRecommendation,
 	EligibilityContext,
 	EligibilityRules,
@@ -37,11 +37,10 @@ from pamha_core.recommendations import (
 	SupportGroupRecommendation,
 )
 from pamha_core.recommendations.models import (
-	EngagementStatus,
 	INITIAL_COPING_TOOL_TYPES,
+	EngagementStatus,
 )
 from pamha_core.recommendations.registry import RecommendationRegistry
-
 
 ROOT = Path(__file__).parents[1]
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)

@@ -11,10 +11,11 @@ available; see [corpus acquisition and governance](corpus-acquisition-governance
 The committed default training configuration has exactly **500,000,000
 trainable parameters**. The `model-small.json` initialization profile has
 **601,436,160** parameters and a shorter context; it is not small by parameter
-count. Both profiles obey the 500M minimum. The training path enforces the
-minimum after substituting the tokenizer's actual vocabulary size, and stops
-before model construction if that substitution would put the model below the
-floor.
+count. These are candidate profiles, not a universal model-size minimum.
+`TrainingConfig.model_size_policy` validates configured bounds after
+substituting the tokenizer's actual vocabulary size. The default policy has no
+500M floor; the hardware-qualification profile opts into that minimum
+explicitly.
 
 ## Architecture
 
@@ -94,9 +95,9 @@ the current `model-small.json` configuration. Running the command above
 produces a report with the actual selected profile and seed.
 
 Choose batch size and precision for the available hardware and measure peak
-memory before any run. The 500M floor is not relaxed to fit hardware.
-Parameter counts do not estimate the amount or legality of training data
-required.
+memory before any run. Select parameter bounds only through the approved
+model-size policy. Parameter counts do not estimate the amount or legality of
+training data required.
 
 ## Validation and limitations
 

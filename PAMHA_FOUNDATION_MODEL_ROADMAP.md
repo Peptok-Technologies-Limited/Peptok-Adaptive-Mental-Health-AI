@@ -15,23 +15,22 @@ PAMHA's foundation model—not a chatbot—is the long-term technical objective.
 | Model | Randomly initialized configurable decoder Transformer; test coverage for causal behavior and serialization. | Retain family; improve and version before scaling. |
 | Tokenizer | BPE/Unigram/WordPiece experiment path, bound to approved corpus manifests. No approved production tokenizer exists. | Retain; make language/script evaluation more rigorous and fit/select only from PAMHA training text with the required data approvals. |
 | Data | Approval-gated registry, cleaning, splitting, manifest/hash preparation. No external source approved; no prepared corpus in checkout. | Make a joint, rights-cleared broad-language and mental-health knowledge corpus strategy the first major program gate; measure a deliberate foundation mixture rather than treating domain knowledge as a late add-on. |
-| Training | Causal next-token training, mixed precision options, accumulation, validation logs, checkpoints and resume. Local/single-process. | Retain for an at-least-500M qualification run; build streaming and distributed capacity only if measurements require it. |
+| Training | Causal next-token training, mixed precision options, accumulation, validation logs, checkpoints and resume. Local/single-process. | Retain for the model size selected by the approved policy; build streaming and distributed capacity only if measurements require it. |
 | Evaluation | Held-out document evaluator with loss, perplexity, accuracy, breakdowns, and leakage reporting. | Retain for LM evidence; add independent domain, conversational, safety, privacy, and clinical review. |
 | Registry | Versioned local manifest, artifact verification, lifecycle state, single-host SQLite and local storage. | Retain as development contract; add managed immutable storage, signatures/attestations, and deployment governance. |
 | API | Authenticated synchronous `POST /v1/generations`, authorization, request/token limits, health/metrics routes. | Retain as reference; evolve into secure production inference API with isolation, streaming/cancellation, capacity controls and operational SLOs. |
 | Safety/conversation | PAMHA-Safety, Memory, and Converse documented as unimplemented; inference is not a safety system or conversation service. | Develop independently governed capabilities as needed; conversation is downstream of the model objective, and the base model alone does not establish safety. |
 | Data/model evidence | `data/` and `checkpoints/` contain placeholders only. No trained PAMHA model, approved corpus, clinical/safety validation, or production deployment. | Make these explicit release blockers. |
 
-**Minimum model constraint:** All future proposed PAMHA pretraining
-configurations must contain at least **500 million trainable parameters**.
-The current `configs/default.json` and `ModelConfig()` default are exactly
-500,000,000 parameters; `configs/model-small.json` is 601,436,160 parameters.
-Training enforces the 500M floor after the actual tokenizer vocabulary is
-known. The prior 13.8M configuration is historical only. The exact
-500M/600M/750M dimensions and estimates are recorded in
+**Model-size policy:** `TrainingConfig.model_size_policy` validates
+configurable bounds against the actual tokenizer vocabulary. The default
+profile remains 500M, but no universal 500M floor is imposed; the 500M
+hardware-qualification configuration declares that bound explicitly. The
+prior 13.8M configuration is historical only. The exact 500M/600M/750M
+dimensions and estimates are recorded in
 [`PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md`](PAMHA_PRETRAINING_IMPLEMENTATION_PLAN.md).
-This floor is not a quality guarantee; if data or compute cannot support it,
-defer rather than proposing a smaller pretraining model.
+No candidate size is a quality guarantee; defer if approved data, measured
+hardware, or evaluation thresholds do not support the selected profile.
 
 Synthetic tokenizer tests validate software and artifact handling only. A
 tokenizer fitted on synthetic text is disposable engineering output, not
@@ -45,7 +44,7 @@ Evidence sources: [`docs/pamha-architecture.md`](docs/pamha-architecture.md), [`
 Proceed in this order:
 
 1. **Governance and corpus design first:** Identify rights-cleared broad-language and mental-health knowledge sources, obtain rights/consent evidence and expert reviewers, and determine whether both have sufficient scale and quality for deliberate inclusion in foundation training. Keep sensitive conversational data separately governed.
-2. **Start at the required floor:** After governance, data and hardware gates pass, profile the configured 500M default from random initialization. Historical sub-500M shapes may be used only as unit-test fixtures, never as training profiles.
+2. **Profile approved candidates:** After governance, data and hardware gates pass, benchmark the selected configurations from random initialization. The 500M, 600M and 750M profiles are comparison candidates; smaller sizes remain possible when allowed by the approved model-size policy.
 3. **Use measured scaling evidence:** Compare the 500M, 600M and 750M PAMHA candidates on the same approved corpus and held-out protocol, at controlled token/compute budgets. The 30-token/parameter figures are planning scenarios, not promises of capability or universal data requirements.
 4. **Use two-stage pretraining:** Stage A develops broad language capability with a carefully selected, experimentally measured proportion of mental-health knowledge. Stage B performs DAPT on a separately approved, higher-concentration corpus. Preserve broad capabilities with replay/mixture controls and report both general and domain outcomes. Keep supervised conversation and behavior alignment in Layer 3.
 5. **Build safety as a system:** Integrate policy, safe routing/escalation, expert review, monitoring, privacy controls, and adverse-event response. Do not make a clinical-safety claim based on instruction tuning alone.
@@ -58,7 +57,7 @@ Proceed in this order:
 - Agree languages, intended users, intended/prohibited uses, safety posture, owners, and research budget.
 - Identify exact Kaggle dataset URL/version; the current prompt's “Kaggle Mental Health dataset” is not specific enough to assess.
 - Conduct legal/privacy/clinical review of all data leads before acquisition.
-- Decide whether there is a feasible, rights-cleared broad-language corpus and mental-health knowledge collection for a 500M+ qualification run, and a credible path toward the selected multi-billion-token budget without relying on dialogue data as a substitute.
+- Decide whether there is a feasible, rights-cleared broad-language corpus and mental-health knowledge collection for the candidate size selected by the approved policy, and a credible path toward its token budget without relying on dialogue data as a substitute.
 
 **No-go:** no legally usable, diverse broad-language corpus, no viable rights-cleared mental-health knowledge corpus, or no accountable safety/clinical governance.
 
@@ -71,10 +70,10 @@ Proceed in this order:
 
 **No-go:** any unapproved data, irreproducible state, leakage, broken resume, or resource projection without measured throughput.
 
-### Gate 2 — 500M+ qualification and scaling experiment
+### Gate 2 — Approved-size qualification and scaling experiment
 
-- After all data and hardware gates pass, run the 500M candidate from random initialization on an approved representative token slice; do not substitute a sub-500M model to accommodate hardware.
-- Compare 500M, 600M, and 750M dimensions/budgets, pre-registered simple baselines, and held-out categories.
+- After all data and hardware gates pass, run the policy-selected candidate from random initialization on an approved representative token slice.
+- Compare model sizes permitted by the approved policy, pre-registered simple baselines, and held-out categories.
 - Record throughput, memory, stability, validation curves, tokenizer quality, and full cost.
 - Decide whether the result justifies additional corpus acquisition and compute.
 

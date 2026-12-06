@@ -10,14 +10,17 @@ planning proposal only. No existing records are deleted and no lifecycle or
 backup policy is activated by this change.
 
 The sensitive SQLite repositories are restricted to local development and test
-environments by `require_local_sqlite`. Code now includes PostgreSQL adapters
-for recommendation records and wellbeing scores, a tenant-role RLS/tombstone
-migration, and a durable deletion ledger/coordinator with those two targets.
-Terraform defines a private, encrypted RDS instance and a database KMS key, but
-has not been applied. No live RDS integration, backup/restore reconciliation,
-Knowledge or external-processor targets, or production workload wiring has
-been verified. Therefore real-user data remains blocked from the included
-storage implementations.
+environments by `require_local_sqlite`. Code includes PostgreSQL adapters for
+recommendation records and wellbeing scores, a tenant-role RLS/tombstone
+migration, and a durable deletion ledger/coordinator with target receipts. A
+recovery operation can replay a verified tombstone manifest against the
+configured deletion targets before restored services accept traffic. CI
+exercises a disposable PostgreSQL dump/restore and checks deletion requests,
+tombstones, receipts, and RLS state. Terraform defines a private, encrypted
+RDS instance but has not been applied; Knowledge and external-processor
+targets, live RDS reconciliation, and production workload wiring remain
+unverified. Therefore real-user data remains blocked from the included storage
+implementations.
 
 ## Repository data inventory
 
@@ -85,12 +88,18 @@ documented, approved legal exception:
    a documented legal/technical assessment of exclusion, retraining, or other
    mitigation; do not promise model unlearning unless it is validated.
 
-The PostgreSQL coordinator now persists tombstones, request status, and
+The PostgreSQL coordinator persists tombstones, request status, and
 target-by-target receipts, and can invoke recommendation and score adapters.
-Its completion status means only those registered targets verified absence; it
-does not establish cross-store or whole-account erasure. Knowledge data
-currently lacks subject ownership, so it cannot safely satisfy account
-erasure without a schema/ingestion change.
+`reapply_tombstones` accepts a recovery manifest only after the deployment
+independently verifies its provenance and completeness, reopens each deletion
+request, and requires every configured target to verify absence. Run it in an
+isolated restore environment with service traffic disabled; failure must block
+readiness. Its completion status means only those registered targets verified
+absence; it does not establish cross-store or whole-account erasure. Knowledge
+data currently lacks subject ownership, so it cannot safely satisfy account
+erasure without a schema/ingestion change. A manifest stored only in the same
+stale backup cannot prove that it contains tombstones created after that
+backup.
 
 ## Retention configuration
 
@@ -167,16 +176,18 @@ and verify the tombstone blocks reappearance. Tests must use synthetic data
 and must never issue destructive commands against production resources.
 
 The `verify_subject_deletion` utility produces a metadata-only verification
-report with an HMAC-protected subject fingerprint. Separately, the PostgreSQL
-coordinator persists tombstones and receipts and registers recommendation and
-score targets. Integration tests exercise RLS and deletion when run against a
-disposable PostgreSQL database; the configured CI service provides that
-database, but it has not been exercised in this local run. There is no restore
-gate or external processor receipt protocol. Tombstones and the deletion ledger
-retain tenant-scoped subject references to prevent recreation and support
-retries; their retention/minimization period requires explicit approval.
-Accordingly, this is a partial implementation, not evidence of complete
-deletion propagation.
+report with an HMAC-protected subject fingerprint. PostgreSQL integration tests
+exercise tenant isolation, coordinated deletion, target failure/retry, and
+replay of a completed deletion tombstone against a synthetic restored target.
+The CI job performs an isolated `pg_dump`/`pg_restore`, checks migration,
+deletion request, tombstone, receipt, RLS, and probe counts, and emits backup
+and restore-test durations. These are test-environment smoke measurements, not
+production RPO/RTO evidence. No external processor receipt protocol or live
+restore gate is deployed. Tombstones and the deletion ledger retain
+tenant-scoped subject references to prevent recreation and support retries;
+their retention/minimization period requires explicit approval. Accordingly,
+this remains partial evidence, not proof of complete deletion propagation or
+operational recovery.
 
 ## Legal and operational decisions still open
 

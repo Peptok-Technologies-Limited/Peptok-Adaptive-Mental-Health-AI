@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -74,8 +75,11 @@ class TenantAggregate:
 
 
 class EnterpriseAggregateProvider(Protocol):
+	privacy_protected: bool
+	durable_budget: bool
+
 	def aggregate(
-		self, tenant_id: str, request: EnterpriseAggregateRequest,
+		self, tenant_id: str, request: EnterpriseAggregateRequest, *, release_id: str,
 	) -> TenantAggregate: ...
 
 
@@ -109,11 +113,34 @@ class EnterpriseContributionSource(Protocol):
 	) -> tuple[EnterpriseContribution, ...]: ...
 
 
-class PrivacyPreservingEnterpriseAggregateProvider:
-	"""Calculate fixed-cohort aggregates without returning or persisting subjects.
+class EnterprisePrivacyBudgetStore(Protocol):
+	"""Atomic durable ledger for cumulative tenant epsilon reservations.
 
-	The injected source remains host-owned. Cohorts cannot be sliced by this
-	provider, and every released metric must include the complete same cohort.
+	Implementations must reject duplicate release IDs and atomically reject
+	reservations that would exceed the tenant's configured lifetime budget.
+	"""
+
+	durable: bool
+
+	def reserve(
+		self,
+		tenant_id: str,
+		release_id: str,
+		epsilon: float,
+		maximum_epsilon: float,
+	) -> bool: ...
+
+
+class EnterprisePrivacyBudgetExhausted(RuntimeError):
+	"""No privacy budget remains for this tenant's aggregate release."""
+
+
+class PrivacyPreservingEnterpriseAggregateProvider:
+	"""Release fixed-cohort mean metrics with Laplace noise and a durable budget.
+
+	The source and budget ledger remain host-owned. The ledger must atomically
+	reserve epsilon and reject duplicate release IDs. Subject references are
+	never included in a release.
 	"""
 
 	def __init__(
@@ -121,25 +148,37 @@ class PrivacyPreservingEnterpriseAggregateProvider:
 		source: EnterpriseContributionSource,
 		metric_ranges: Mapping[str, tuple[float, float]],
 		*,
-		minimum_cohort_size: int = 10,
+		budget_store: EnterprisePrivacyBudgetStore,
+		epsilon_per_metric: float,
+		maximum_epsilon_per_tenant: float,
 		maximum_cohort_size: int = 100_000,
 	) -> None:
 		if not callable(getattr(source, "contributions_for_tenant", None)):
 			raise TypeError("source must implement contributions_for_tenant")
+		if (
+			not callable(getattr(budget_store, "reserve", None))
+			or getattr(budget_store, "durable", False) is not True
+		):
+			raise ValueError("A durable privacy budget store is required")
 		if not isinstance(metric_ranges, Mapping) or not metric_ranges:
 			raise ValueError("metric_ranges must define at least one approved metric")
 		if (
-			isinstance(minimum_cohort_size, bool)
-			or not isinstance(minimum_cohort_size, int)
-			or minimum_cohort_size < 2
-		):
-			raise ValueError("minimum_cohort_size must be at least 2")
-		if (
 			isinstance(maximum_cohort_size, bool)
 			or not isinstance(maximum_cohort_size, int)
-			or maximum_cohort_size < minimum_cohort_size
+			or maximum_cohort_size < 1
 		):
-			raise ValueError("maximum_cohort_size must be at least minimum_cohort_size")
+			raise ValueError("maximum_cohort_size must be positive")
+		for name, value in (
+			("epsilon_per_metric", epsilon_per_metric),
+			("maximum_epsilon_per_tenant", maximum_epsilon_per_tenant),
+		):
+			if (
+				isinstance(value, bool)
+				or not isinstance(value, (int, float))
+				or not math.isfinite(value)
+				or value <= 0
+			):
+				raise ValueError(f"{name} must be a positive finite number")
 		validated_ranges: dict[str, tuple[float, float]] = {}
 		for code, bounds in metric_ranges.items():
 			if not isinstance(code, str) or not _CODE.fullmatch(code):
@@ -158,15 +197,25 @@ class PrivacyPreservingEnterpriseAggregateProvider:
 				raise ValueError(f"{code} must have finite, increasing numeric bounds")
 			validated_ranges[code] = (float(bounds[0]), float(bounds[1]))
 		self.source = source
+		self.budget_store = budget_store
+		self.epsilon_per_metric = float(epsilon_per_metric)
+		self.maximum_epsilon_per_tenant = float(maximum_epsilon_per_tenant)
 		self.metric_ranges = validated_ranges
-		self.minimum_cohort_size = minimum_cohort_size
 		self.maximum_cohort_size = maximum_cohort_size
+		self.privacy_protected = True
+		self.durable_budget = True
 
 	def aggregate(
-		self, tenant_id: str, request: EnterpriseAggregateRequest,
+		self,
+		tenant_id: str,
+		request: EnterpriseAggregateRequest,
+		*,
+		release_id: str,
 	) -> TenantAggregate:
 		if not isinstance(tenant_id, str) or not _OPAQUE_REFERENCE.fullmatch(tenant_id):
 			raise ValueError("tenant_id must be an opaque reference")
+		if not isinstance(release_id, str) or not _OPAQUE_REFERENCE.fullmatch(release_id):
+			raise ValueError("release_id must be an opaque reference")
 		if not isinstance(request, EnterpriseAggregateRequest):
 			raise TypeError("request must be an EnterpriseAggregateRequest")
 		if not set(request.metric_codes).issubset(self.metric_ranges):
@@ -186,9 +235,6 @@ class PrivacyPreservingEnterpriseAggregateProvider:
 		subject_refs = [item.subject_ref for item in contributions]
 		if len(subject_refs) != len(set(subject_refs)):
 			raise ValueError("Contribution source returned duplicate subjects")
-		if len(contributions) < self.minimum_cohort_size:
-			return TenantAggregate(tenant_id, 0, {})
-
 		metric_values: dict[str, list[float]] = {
 			code: [] for code in request.metric_codes
 		}
@@ -203,10 +249,36 @@ class PrivacyPreservingEnterpriseAggregateProvider:
 				if not minimum <= value <= maximum:
 					raise ValueError(f"{code} contribution is outside its approved bounds")
 				metric_values[code].append(float(value))
-		aggregates = {
-			code: round(math.fsum(values) / len(contributions), 2)
-			for code, values in metric_values.items()
-		}
+		epsilon = self.epsilon_per_metric * len(request.metric_codes)
+		if not math.isfinite(epsilon) or epsilon > self.maximum_epsilon_per_tenant:
+			raise EnterprisePrivacyBudgetExhausted
+		reserved = self.budget_store.reserve(
+			tenant_id,
+			release_id,
+			epsilon,
+			self.maximum_epsilon_per_tenant,
+		)
+		if type(reserved) is not bool:
+			raise TypeError("Privacy budget store returned an invalid reservation result")
+		if not reserved:
+			raise EnterprisePrivacyBudgetExhausted
+
+		aggregates = {}
+		for code, values in metric_values.items():
+			minimum, maximum = self.metric_ranges[code]
+			scale = (maximum - minimum) / self.epsilon_per_metric
+			if not math.isfinite(scale):
+				raise ValueError("epsilon_per_metric is too small for a finite release")
+			centered = random.SystemRandom().random() - 0.5
+			noise = (
+				-scale * math.copysign(1.0, centered)
+				* math.log1p(-2 * abs(centered))
+			)
+			mean = (
+				math.fsum(values) / len(values)
+				if values else (minimum + maximum) / 2
+			)
+			aggregates[code] = round(min(maximum, max(minimum, mean + noise)), 2)
 		return TenantAggregate(tenant_id, len(contributions), aggregates)
 
 
@@ -216,17 +288,8 @@ class EnterpriseEngine:
 	def __init__(
 		self,
 		provider: EnterpriseAggregateProvider | None,
-		*,
-		minimum_cohort_size: int = 10,
 	) -> None:
-		if (
-			not isinstance(minimum_cohort_size, int)
-			or isinstance(minimum_cohort_size, bool)
-			or minimum_cohort_size < 2
-		):
-			raise ValueError("minimum_cohort_size must be an integer of at least 2")
 		self.provider = provider
-		self.minimum_cohort_size = minimum_cohort_size
 
 	def aggregate(
 		self, context: EngineRequestContext, request: EnterpriseAggregateRequest,
@@ -247,27 +310,39 @@ class EnterpriseEngine:
 			return self._withheld(context, "Enterprise aggregate authorization was not satisfied.")
 		if self.provider is None:
 			return self._unavailable(context, "No enterprise aggregation provider is configured.")
+		if (
+			getattr(self.provider, "privacy_protected", False) is not True
+			or getattr(self.provider, "durable_budget", False) is not True
+		):
+			return self._unavailable(
+				context,
+				"A differential-privacy provider with a durable release budget is required.",
+			)
 		try:
-			aggregate = self.provider.aggregate(context.tenant_id, request)
+			aggregate = self.provider.aggregate(
+				context.tenant_id, request, release_id=context.request_id,
+			)
 			if not isinstance(aggregate, TenantAggregate):
 				raise TypeError("Provider returned an unsupported aggregate")
 			if aggregate.tenant_id != context.tenant_id:
 				raise ValueError("Provider returned data for a different tenant")
 			if not set(aggregate.metrics).issubset(request.metric_codes):
 				raise ValueError("Provider returned unrequested metrics")
+		except EnterprisePrivacyBudgetExhausted:
+			return self._withheld(context, "The tenant's privacy release budget is exhausted.")
 		except (EngineUnavailableError, ConnectionError, OSError, TimeoutError, TypeError, ValueError):
 			return self._unavailable(context, "Tenant-scoped aggregate data could not be verified.")
-		if aggregate.cohort_size < self.minimum_cohort_size:
-			return self._withheld(context, "The cohort is below the configured release threshold.")
 		return EngineResponse(
 			engine_id=ENTERPRISE_ENGINE_ID,
 			request_id=context.request_id,
 			status=EngineResponseStatus.COMPLETED,
 			result={
-				"cohort_size": aggregate.cohort_size,
 				"metrics": dict(aggregate.metrics),
 			},
-			limitations=("Only tenant-scoped aggregate metrics are returned; individual records are excluded.",),
+			limitations=(
+				"Metrics use Laplace noise under the configured cumulative tenant privacy budget.",
+				"Exact cohort size and individual records are not returned; small or empty cohorts may produce uninformative estimates.",
+			),
 		)
 
 	def operations(self) -> tuple[EngineOperation, ...]:

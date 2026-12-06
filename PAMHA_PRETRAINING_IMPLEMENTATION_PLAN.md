@@ -1,25 +1,29 @@
-# PAMHA 500M-Minimum Foundation Pretraining Implementation Plan
+# PAMHA Model-Size Foundation Pretraining Implementation Plan
 
 **Status:** The default and small-profile model configurations now implement
-the requested 500M and 601,436,160 trainable-parameter targets. The exact
-count is exposed by `ModelConfig`, and default training enforces a 500M
-minimum after tokenizer vocabulary handoff. No full-size training was
-initiated, and no full-size model weights or checkpoints were created.
+the 500M and 601,436,160 trainable-parameter profiles. The exact count is
+exposed by `ModelConfig`; `TrainingConfig.model_size_policy` now provides
+configurable inclusive parameter bounds, with no unconditional 500M floor.
+The 500M hardware-qualification profile retains its own explicit lower bound.
+No full-size training was initiated, and no full-size model weights or
+checkpoints were created.
 
-## 1. Non-negotiable requirement and decision
+## 1. Configurable model-size policy and decision
 
-Every proposed PAMHA pretraining configuration must have **at least
-500,000,000 trainable parameters**. The committed `configs/default.json`
-configures exactly 500,000,000; `configs/model-small.json` configures exactly
-601,436,160. The previous 13,808,640-parameter default is historical only.
-Do not reduce the minimum to fit current hardware, dataset size, or budget.
-If data, governance, or compute cannot support a 500M+ run, defer training
-rather than shrinking the model.
+The default model profile remains exactly 500,000,000 parameters, but this is
+a candidate profile rather than a universal minimum. The default training
+policy permits any positive parameter count unless a config supplies a
+different minimum and/or maximum. `configs/training/hardware-qualification-500m.json`
+is an explicit 500M profile; `configs/model-600m.json` and
+`configs/model-750m.json` provide additional exact-count comparison
+configurations. These are configuration examples, not model-size approvals.
 
-This requirement is an architectural constraint, not evidence that a
-500M-parameter model will learn broad language capabilities, outperform a
-smaller model, or provide mental-health quality. Corpus quality and diversity,
-token budget, optimization, evaluation, and governance remain essential.
+Parameter count is not evidence that a model will learn broad language
+capabilities, outperform another size, or provide mental-health quality.
+Select a model size only through an explicitly approved policy based on
+measured hardware fit, cost, and task-specific evaluation. Corpus quality and
+diversity, token budget, optimization, evaluation, and governance remain
+essential.
 
 The configured 500M default and proposed 600M and 750M comparison candidates
 retain the existing PAMHA decoder-only Transformer implementation and
@@ -51,7 +55,7 @@ not quality-optimality claims. The tokenizer trainer accepts requested
 vocabularies, but actual trained vocabulary size can differ from requested
 size. A real tokenizer must be trained and its actual size verified. If it
 does not match the listed size, recalculate the model count and adjust model
-dimensions **upward or otherwise retain at least 500M** before run approval.
+dimensions to satisfy the approved model-size policy before run approval.
 
 The model configuration uses `layers`, `width`, `heads`,
 `feed_forward_dim`, `vocab_size`, and `context_length`; `head_dim` is
@@ -108,8 +112,8 @@ parameter count. Under the illustrative 30-token/parameter scenario, this is
 15B, 18B, and 22.5B training tokens, respectively. That ratio is not a
 universal optimum or required target. Select a token budget from the usable
 corpus inventory and pilot validation-loss/compute curves. If the project
-cannot justify the corpus and budget for 500M, halt rather than use a
-sub-500M substitute.
+cannot justify a candidate's corpus and budget, defer the run rather than
+infer a model-size decision from the illustrative scenario.
 
 The 600M candidate increases depth while keeping width constant relative to
 the 500M candidate. The 750M candidate changes both width and depth relative
@@ -174,7 +178,8 @@ length; precision; SDPA backend; tokens/sec; utilization; validation memory;
 checkpoint duration/size; and data pipeline wait. If measurements do not fit,
 scope a separate implementation task for memory optimizations that preserve
 the architecture, such as activation checkpointing, or a separately tested
-distributed training path. Do not lower the 500M floor.
+distributed training path. Reassess model size only through the approved
+parameter policy and measured candidate evidence.
 
 ### Compute and illustrative direct accelerator cost
 
@@ -238,10 +243,10 @@ candidate:
    selection; bind the tokenizer hash to the dataset identity and training
    split.
 5. Feed the actual resulting vocabulary into `ModelConfig`, recalculate
-   exact parameter count, and ensure the result is at least 500M. If exact
-   target counts are not needed operationally, prefer a tokenizer vocabulary
-   selected on evidence and report the resulting exact count rather than
-   distorting vocabulary quality to hit round-number model counts.
+   exact parameter count, and validate it against the approved policy. If
+   exact target counts are not needed operationally, prefer a tokenizer
+   vocabulary selected on evidence and report the resulting exact count
+   rather than distorting vocabulary quality to hit round-number model counts.
 
 Do not treat token counts or a small probe list as evidence of broad
 multilingual or African-language coverage.
@@ -299,8 +304,8 @@ cross-source duplicate handling, and source withdrawals/retention.
 |---|---|---|
 | Input pipeline | Whole train/validation splits read and tokenized in memory; windows sampled with replacement; no sequence packing | Measure RAM and throughput on representative approved data; if it is limiting, implement/test sharding or streaming and boundary-safe packing. |
 | GPU training | Local assessment environment CPU-only; CUDA path untested here | Provision supported NVIDIA CUDA GPU; test SDPA kernel, FP16/BF16 stability and checkpoint restoration on target hardware. |
-| VRAM | No 500M+ profile; model lacks activation-checkpoint control | Profile exact context/batch/precision; add activation checkpointing only if measured need justifies it, without changing architecture. |
-| Distributed scale | Single-process trainer; no distributed job orchestration | 500M candidate should first be tested on one qualified GPU. If 600M/750M cannot meet budget/fit, plan and test DDP/FSDP separately; do not assume support exists. |
+| VRAM | Candidate profiles exist, but no target-GPU fit or peak-memory result is available; activation checkpointing has not been scale-profiled | Profile exact context/batch/precision on target hardware; tune memory settings only from measured evidence without changing architecture. |
+| Distributed scale | Single-process trainer; no distributed job orchestration | Test the policy-selected candidate on one qualified GPU first. If another candidate cannot meet approved budget/fit, plan and test DDP/FSDP separately; do not assume support exists. |
 | Numerical stability | Synthetic forward/backward coverage; no long-run or large-scale loss curve | Define warmup/LR/weight decay/clip from pilot evidence; log finite loss, gradient norms, scaler events, and per-layer activation/gradient health as appropriate. |
 | Resume/reproducibility | Checkpoint state and synthetic restore tests exist; target storage/GPU/cross-hardware determinism unverified | Run interruption/resume acceptance on actual hardware and filesystem; capture source revision, hardware/software/kernel, RNG, data, tokenizer and config identity. |
 | Evaluation | Validation/perplexity and test evaluator exist; no real results or baseline comparison | Lock held-out source groups and compare against a pre-registered simple baseline; report confidence intervals and breakdowns. No clinical or safety claims from LM loss. |
@@ -346,12 +351,13 @@ successful tiny synthetic training tests.
 
 Agree supported languages/scripts, target users, intended/prohibited use,
 security/privacy/clinical boundaries, accountable data reviewers, engineering
-owner and spend authority. Freeze this hard constraint: every proposed
-pretraining model is at least 500M trainable parameters. Keep any earlier
-sub-500M shapes restricted to unit-test fixtures, never training profiles.
+owner and spend authority. Approve a configurable parameter policy and
+acceptance thresholds before selecting a training profile. Candidate profiles
+below 500M are permitted only when the policy allows them; no size is
+automatically qualified by its parameter count.
 
-**Exit:** written scope, owners, acceptance metrics, 500M minimum and no
-pretrained weights/tokenizer policy.
+**Exit:** written scope, owners, acceptance metrics, approved model-size
+policy and no pretrained weights/tokenizer policy.
 
 **Stop:** no accountable data/clinical/privacy governance or unclear intended
 language/use scope.
@@ -372,8 +378,8 @@ language/category/source breakdown; evidence that a broad-language and
 mental-health knowledge mixture can support the chosen budget and evaluation.
 
 **Stop:** unresolved rights/privacy/provenance or data too limited for an
-evidence-based 500M run that develops both broad language capability and
-mental-health understanding. Do not lower the parameter minimum.
+evidence-based run that develops both broad language capability and
+mental-health understanding at any approved candidate size.
 
 ### Gate 2 — Dataset preparation and versioning qualification
 
@@ -397,10 +403,12 @@ only. Assess measured tokenization by each target language and source;
 review exact actual vocabulary size, normalization, byte/UNK behavior,
 special-token handling and round-trip fidelity. Bind selected tokenizer
 artifact/hash to the corpus version. Recalculate model parameters using the
-actual vocabulary. Adjust dimensions if necessary, never below 500M.
+actual vocabulary. Adjust dimensions if necessary, then validate against the
+approved model-size policy.
 
 **Exit:** selected independently trained tokenizer, verified hashes and
-special-token map, reviewed corpus metrics, exact model count ≥500M.
+special-token map, reviewed corpus metrics, exact model count within the
+approved policy.
 
 **Stop:** inadequate language/script coverage, silent text corruption,
 leaked evaluation text or unbound tokenizer provenance.
@@ -425,8 +433,8 @@ it for a long run.
 finite losses, complete run identity and proven interruption/resume on the
 target storage system.
 
-**Stop:** unsupported CUDA/precision, inability to fit a 500M+ model within
-approved resources, unstable loss, corrupted resume, or test data access.
+**Stop:** unsupported CUDA/precision, inability to fit the selected model
+within approved resources, unstable loss, corrupted resume, or test data access.
 
 ### Gate 5 — Controlled scale and budget decision
 
@@ -451,12 +459,13 @@ calendar time are unknown. Request current provider quotes after the pilot;
 exclude unpriced storage, egress, engineering, data review and retry costs
 from the table. Larger parameter count alone is not a pass criterion.
 
-**Exit:** written decision selecting 500M or larger based on measured
+**Exit:** written decision selecting a candidate size based on measured
 validation/scaling evidence and approved data/compute budgets.
 
 **Stop:** no held-out improvement over baseline, no justified data volume,
 unacceptable subgroup/language behavior, failed integrity or spend beyond
-approval. The response is defer/no-go, not sub-500M.
+approval. The response is defer/no-go; parameter count alone does not override
+these gates.
 
 ### Gate 6 — Stage A broad foundation pretraining authorization
 

@@ -5,11 +5,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from ...consent import ConsentVerificationUnavailable
 from ...integration import TenantPrincipal
 from ...recommendations.services import GROUP_READ_SCOPE, SupportGroupsService
 from ..api import EngineOperation, EngineUnavailableError
 from ..contracts import (
-	ConsentVerificationUnavailable,
 	EngineConsentVerifier,
 	EngineRequestContext,
 	EngineResponse,
