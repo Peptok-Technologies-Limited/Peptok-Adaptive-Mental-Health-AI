@@ -36,4 +36,4 @@ Content starts as draft. Rights, source verification, editorial review, age/loca
 
 Before any real-user deployment, obtain security/privacy review for the threat model, storage encryption, authentication and authorization, consent and deletion, retention, logging, external processors, age/safeguarding policy, provider failure handling, clinical content review, and jurisdictional obligations. Run security and recovery testing against the chosen production backend. These repository tests establish functional behavior only.
 
-See the [Stage 7 audit](../stage-7-audit.md), [production architecture](production-architecture.md), [deployment/release requirements](deployment-and-release.md), [operations runbook](operations-runbook.md), and [readiness assessment](production-readiness.md). No penetration test or security certification is claimed.
+See the [production architecture](production-architecture.md), [deployment/release requirements](deployment-and-release.md), [operations runbook](operations-runbook.md), and [readiness assessment](production-readiness.md). No penetration test or security certification is claimed.

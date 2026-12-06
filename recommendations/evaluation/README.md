@@ -44,4 +44,4 @@ This recorder is bounded, in-memory, process-local, and volatile. Requests rejec
 - No production event pipeline, cross-tenant operator dashboard, analytics encryption, operational alerting, load/stress/fault-injection suite, or durable metrics backend.
 - No clinical effectiveness claim is supported. Engagement, relevance, and user-reported usefulness remain separate from clinical outcomes.
 
-See [evaluation governance and continuous improvement](../docs/evaluation-and-continuous-improvement.md) and the [Stage 6 audit](../stage-6-audit.md).
+See [evaluation governance and continuous improvement](../docs/evaluation-and-continuous-improvement.md).

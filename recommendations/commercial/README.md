@@ -8,7 +8,6 @@ The materials below are commercial planning artifacts, not proof of readiness or
 
 ## Commercial package
 
-- [Stage 1-7 capability audit](stage-8-audit.md)
 - [Product definition and capability statement](product-overview.md)
 - [Enterprise technical overview](technical-overview.md)
 - [Proposed packages and licensing models](packages-and-licensing.md)
