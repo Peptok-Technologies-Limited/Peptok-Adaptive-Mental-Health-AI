@@ -94,7 +94,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build CPU inference container with SBOM and provenance
         run: docker buildx build --platform linux/amd64 --tag pamha-inference:ci --metadata-file build-metadata.json --provenance=mode=max --sbom=true --output=type=oci,dest=pamha-inference.oci.tar --file Dockerfile .
       - name: Validate built image digests
