@@ -15,6 +15,11 @@ from .data.postgres import (
 	TenantDatabaseCredentialProvider,
 )
 from .data.rate_limit import PostgresTenantRateLimiter
+from .commercial_enforcement import (
+	CommercialEnforcementMiddleware,
+	CommercialRoutePolicy,
+)
+from .commercial_store import PostgresCommercialStore
 from .idempotency import IdempotencyStore
 from .intelligence.runtime import (
 	ENGINE_IDS,
@@ -34,7 +39,7 @@ _FACTORY_PATH = re.compile(
 	r"[A-Za-z_][A-Za-z0-9_]*$",
 )
 _MOUNTED_SERVICE_IDS = frozenset({
-	"inference", "insights", "knowledge", "recommendations", "scores",
+	"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
 })
 _PLATFORM_SERVICE_IDS = _MOUNTED_SERVICE_IDS | {"engines"}
 _ALLOWED_ENVIRONMENTS = frozenset({"testing", "staging", "production"})
@@ -61,6 +66,7 @@ class ProductionRuntimeContext:
 	rate_limiter: PostgresTenantRateLimiter
 	audit_sink: PostgresSecurityAuditSink
 	knowledge_vector_index: PostgresKnowledgeVectorIndex
+	commercial_store: PostgresCommercialStore
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,8 @@ class ProductionServices:
 	metrics_authorizer: Callable[[dict[str, Any]], bool]
 	closeables: tuple[Closeable, ...] = ()
 	engine_tenant_isolated: bool = True
+	commercial_route_policies: tuple[CommercialRoutePolicy, ...] = ()
+	tenant_pseudonym_secret_provider: Callable[[str], bytes] | None = None
 
 
 @dataclass(frozen=True)
@@ -248,6 +256,7 @@ def create_production_application(
 		rate_limiter = PostgresTenantRateLimiter(database)
 		audit_sink = PostgresSecurityAuditSink(database)
 		knowledge_vector_index = PostgresKnowledgeVectorIndex(database)
+		commercial_store = PostgresCommercialStore(database)
 		context = ProductionRuntimeContext(
 			environment=environment,
 			settings=settings,
@@ -256,6 +265,7 @@ def create_production_application(
 			rate_limiter=rate_limiter,
 			audit_sink=audit_sink,
 			knowledge_vector_index=knowledge_vector_index,
+			commercial_store=commercial_store,
 		)
 		services = providers.build_services(context)
 		if isinstance(services, ProductionServices):
@@ -292,6 +302,15 @@ def create_production_application(
 			idempotency_store=services.idempotency_store,
 			audit_sink=audit_sink,
 			rate_limiter=rate_limiter,
+		)
+		application = CommercialEnforcementMiddleware(
+			application,
+			commercial_store,
+			services.authenticator,
+			services.commercial_route_policies,
+			environment=environment,
+			tenant_secret=services.tenant_pseudonym_secret_provider,
+			max_request_bytes=settings.max_request_bytes,
 		)
 		return ManagedWSGIApplication(application, resources)
 	except Exception as startup_error:
@@ -359,6 +378,18 @@ def _validate_services(services: ProductionServices) -> None:
 		)
 	if not callable(services.metrics_authorizer):
 		raise TypeError("A metrics authorizer is required")
+	if not isinstance(services.commercial_route_policies, tuple) or not services.commercial_route_policies:
+		raise RuntimeError("Production requires explicit commercial policies for billable API routes")
+	if any(
+		not isinstance(policy, CommercialRoutePolicy)
+		for policy in services.commercial_route_policies
+	):
+		raise TypeError("commercial_route_policies must contain CommercialRoutePolicy values")
+	if (
+		any(policy.longitudinal for policy in services.commercial_route_policies)
+		and not callable(services.tenant_pseudonym_secret_provider)
+	):
+		raise RuntimeError("Longitudinal commercial metering requires a tenant pseudonym secret provider")
 	_validate_closeables(services.closeables, "production services")
 
 

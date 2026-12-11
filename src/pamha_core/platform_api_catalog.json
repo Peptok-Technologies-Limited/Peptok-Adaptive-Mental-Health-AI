@@ -14,6 +14,16 @@
       "limitations": ["Versioned scoring is unavailable unless clinical and psychometric approval is verified for the tenant.", "The reference implementation ships with no approved instruments and generates no clinical interpretation."]
     },
     {
+      "service_id": "commercial",
+      "name": "PAMHA Commercial API",
+      "status": "reference_available",
+      "required_services": ["commercial"],
+      "route_prefixes": ["/v1/commercial", "/v1/admin/commercial"],
+      "scopes": ["commercial:read", "commercial:manage", "pamha_commercial_admin"],
+      "description": "Tenant-scoped API customer, subscription, pricing approval, usage, invoicing, and payment-event interfaces.",
+      "limitations": ["Pricing remains unpublished until separate administrative approval and publication.", "A verified payment-provider adapter and the deployment's tenant/key directory are required for live payments and API-key authentication.", "The repository has no browser-based developer console."]
+    },
+    {
       "service_id": "engines",
       "name": "PAMHA Intelligence Engine APIs",
       "status": "reference_available",

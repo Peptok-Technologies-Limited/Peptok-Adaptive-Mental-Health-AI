@@ -51,7 +51,8 @@ def test_capability_catalog_reflects_mounted_service_apps():
 	services = {item["service_id"]: item for item in catalog["services"]}
 
 	assert response["status"].startswith("200")
-	assert len(services) == 12
+	assert len(services) == 13
+	assert services["commercial"]["mounted"] is False
 	assert services["conversation"]["mounted"] is True
 	assert services["conversation"]["status"] == "integration_boundary"
 	assert services["recommendations"]["mounted"] is True

@@ -39,6 +39,8 @@ The versioned [tenant deployment settings schema](configs/tenant-deployments.sch
 
 The initial [developer API foundation](docs/PAMHA_DEVELOPER_API.md) provides an optional WSGI composition gateway, runtime capability and [ten-system catalogs](docs/PAMHA_INTELLIGENCE_SYSTEMS.md), and discovery OpenAPI document. It preserves per-service authentication and contracts; it is not a production API gateway, and some listed capabilities remain unimplemented or require host-provided safety and generation services.
 
+The [commercial enforcement layer](docs/PAMHA_COMMERCIAL_ENFORCEMENT.md) adds draft/approved/published pricing, PIC reservations and usage, tenant-scoped API customers and keys, longitudinal MAU metering, invoices, and verified payment-event interfaces. It is not a live billing service until an operator configures tenant provisioning, a payment provider, and approved pricing publication.
+
 ## Install
 
 Use a stable Python release supported by the installed PyTorch and Hugging Face Datasets versions. Install a PyTorch build suitable for the machine, then install the project extras:
