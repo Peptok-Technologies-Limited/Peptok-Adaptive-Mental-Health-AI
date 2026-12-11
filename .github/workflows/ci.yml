@@ -131,7 +131,7 @@ jobs:
           ignore-unfixed: "false"
       - name: Retain OCI image and build metadata on trusted runs
         if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pamha-container-build-artifact
           path: |
@@ -152,7 +152,7 @@ jobs:
       artifact-metadata: write
     steps:
       - name: Download container build digest
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: pamha-container-build-artifact
           path: build-metadata
@@ -204,7 +204,7 @@ jobs:
           subject-path: dist/*.whl,dist/*.tar.gz
           sbom-path: dist/pamha-core.cdx.json
       - name: Upload distributions and SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pamha-core-supply-chain-evidence
           path: |
