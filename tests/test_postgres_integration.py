@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import json
 import os
 import time
 import tracemalloc
@@ -30,6 +31,7 @@ from pamha_core.data.enterprise_budget import PostgresEnterprisePrivacyBudgetSto
 from pamha_core.data.migrate_postgres import apply_postgres_migrations
 from pamha_core.data.postgres import PostgresDatabase
 from pamha_core.data.rate_limit import PostgresTenantRateLimiter
+from pamha_core.commercial_enforcement import CommercialRoutePolicy
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineResponse, EngineResponseStatus
@@ -379,7 +381,7 @@ def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
 				uses_shared_knowledge_vector_index=service_id == "knowledge",
 			)
 			for service_id in (
-				"inference", "insights", "knowledge", "recommendations", "scores",
+				"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
 			)
 		}
 
@@ -401,6 +403,11 @@ def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
 			idempotency_store=IdempotencyStore(),
 			metrics_authorizer=lambda _environ: True,
 			closeables=(CloseFlag(),),
+			commercial_route_policies=(
+				CommercialRoutePolicy(
+					"/v1/engines", "engines", "wellbeing_indicator",
+				),
+			),
 		)
 
 	def read_migration_checksums(environment):
@@ -423,10 +430,59 @@ def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
 		environment="testing",
 		providers=providers,
 	)
-	assert len(built_contexts) == 5
+	assert len(built_contexts) == 6
 	assert all(context is built_contexts[0] for context in built_contexts)
 	assert built_contexts[0].database.environment == "testing"
 	assert built_contexts[0].rate_limiter.distributed is True
+	with psycopg.connect(admin_dsn) as connection:
+		now = datetime.now(timezone.utc)
+		connection.execute(
+			"""
+			INSERT INTO pamha.commercial_pricing_versions (
+				tenant_id, version, catalogue, status, created_by, approved_by,
+				approved_at, published_by, published_at
+			)
+			VALUES (%s, 1, %s, 'published', 'admin-a', 'admin-b', %s, 'admin-c', %s)
+			""",
+			(
+				tenant_a,
+				json.dumps({
+					"plans": [{
+						"plan_id": "startup",
+						"monthly_price_usd": "99",
+						"annual_price_usd": "990",
+						"monthly_credits": 10_000,
+						"overage_per_1000_usd": "12",
+						"production_access": True,
+					}],
+					"operation_credit_weights": {"wellbeing_indicator": 1},
+					"token_credit_rates": {
+						"input_pic_per_1000_tokens": "1",
+						"output_pic_per_1000_tokens": "4",
+					},
+				}),
+				now,
+				now,
+			),
+		)
+		connection.execute(
+			"""
+			INSERT INTO pamha.commercial_subscriptions (
+				tenant_id, subscription_id, plan_id, pricing_version,
+				billing_interval, status, period_start, period_end,
+				monthly_credit_allowance, endpoint_entitlements,
+				overage_enabled, approved_by
+			)
+			VALUES (%s, %s, 'startup', 1, 'monthly', 'active', %s, %s, 10000, %s, FALSE, 'payment:verified')
+			""",
+			(
+				tenant_a,
+				uuid.uuid4(),
+				now - timedelta(days=1),
+				now + timedelta(days=29),
+				json.dumps(["engines"]),
+			),
+		)
 
 	def request(path, *, token=None, body=b""):
 		response = {}
@@ -441,6 +497,8 @@ def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
 			"CONTENT_LENGTH": str(len(body)),
 			"wsgi.input": BytesIO(body),
 		}
+		if body:
+			environ["HTTP_IDEMPOTENCY_KEY"] = f"request-{uuid.uuid4().hex}"
 		if token is not None:
 			environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
 		response["body"] = b"".join(application(environ, start_response))

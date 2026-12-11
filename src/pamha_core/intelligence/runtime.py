@@ -78,10 +78,11 @@ def create_intelligence_wsgi_app(
 
 
 _REQUIRED_PLATFORM_SERVICES = frozenset({
-	"inference", "engines", "insights", "knowledge", "recommendations", "scores",
+	"commercial", "inference", "engines", "insights", "knowledge",
+	"recommendations", "scores",
 })
 _PLATFORM_SERVICE_IDS = frozenset({
-	"assessments", "engines", "inference", "insights", "knowledge",
+	"assessments", "commercial", "engines", "inference", "insights", "knowledge",
 	"recommendations", "scores", "verification",
 })
 _REQUIRED_MOUNTED_SERVICES = _REQUIRED_PLATFORM_SERVICES - {"engines"}

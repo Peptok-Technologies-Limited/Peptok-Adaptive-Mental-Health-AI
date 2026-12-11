@@ -336,6 +336,7 @@ def test_platform_runtime_requires_all_core_service_mounts():
 		create_pamha_platform_wsgi_app(
 			engines,
 			{
+				"commercial": service_app,
 				"inference": service_app,
 				"engines": service_app,
 				"insights": service_app,
@@ -374,6 +375,7 @@ def test_platform_runtime_routes_scores_through_the_required_service_mount():
 	app = create_pamha_platform_wsgi_app(
 		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
 		{
+			"commercial": service_app,
 			"inference": service_app,
 			"engines": service_app,
 			"insights": service_app,
@@ -429,6 +431,7 @@ def test_platform_runtime_shares_limiter_with_intelligence_routes():
 	app = create_pamha_platform_wsgi_app(
 		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
 		{
+			"commercial": service_app,
 			"inference": service_app,
 			"engines": service_app,
 			"insights": service_app,
@@ -496,7 +499,7 @@ def test_platform_runtime_builds_mounted_apis_with_the_same_limiter(monkeypatch)
 
 	limiter = SharedLimiter()
 	service_ids = (
-		"assessments", "inference", "insights", "knowledge", "recommendations",
+		"assessments", "commercial", "inference", "insights", "knowledge", "recommendations",
 		"scores", "verification",
 	)
 	factories = {
@@ -525,7 +528,7 @@ def test_platform_runtime_requires_shared_limiter_factories_in_hosted_env(monkey
 		for engine_id in ENGINE_IDS
 	}
 	service_ids = (
-		"assessments", "inference", "insights", "knowledge", "recommendations",
+		"assessments", "commercial", "inference", "insights", "knowledge", "recommendations",
 		"scores", "verification",
 	)
 	factories = {

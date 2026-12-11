@@ -19,6 +19,7 @@ WSGIApplication = Callable[[dict[str, Any], StartResponse], Iterable[bytes]]
 _LOGGER = logging.getLogger("pamha.platform")
 _SERVICE_PREFIXES = {
 	"assessments": ("/v1/assessments",),
+	"commercial": ("/v1/commercial", "/v1/admin/commercial"),
 	"engines": ("/v1/engines", "/v1/engine-openapi.json"),
 	"inference": ("/v1/generations",),
 	"insights": ("/v1/insights",),

@@ -8,6 +8,7 @@ import pytest
 
 from pamha_core.data.migrate_postgres import postgres_migration_checksums
 from pamha_core.data.postgres import PostgresDatabase
+from pamha_core.commercial_enforcement import CommercialRoutePolicy
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineResponse, EngineResponseStatus
@@ -25,7 +26,7 @@ from pamha_core.production import (
 )
 
 _REQUIRED_SERVICES = {
-	"inference", "insights", "knowledge", "recommendations", "scores",
+	"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
 }
 
 
@@ -117,6 +118,11 @@ def _services(
 		idempotency_store=IdempotencyStore(),
 		metrics_authorizer=lambda _environ: True,
 		closeables=closeables,
+		commercial_route_policies=(
+			CommercialRoutePolicy(
+				"/v1/knowledge", "knowledge", "topic_or_emotion_classification",
+			),
+		),
 	)
 
 
