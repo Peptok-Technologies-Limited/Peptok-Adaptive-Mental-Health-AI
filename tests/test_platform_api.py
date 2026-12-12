@@ -51,7 +51,7 @@ def test_capability_catalog_reflects_mounted_service_apps():
 	services = {item["service_id"]: item for item in catalog["services"]}
 
 	assert response["status"].startswith("200")
-	assert len(services) == 13
+	assert len(services) == 17
 	assert services["commercial"]["mounted"] is False
 	assert services["conversation"]["mounted"] is True
 	assert services["conversation"]["status"] == "integration_boundary"
@@ -65,6 +65,8 @@ def test_capability_catalog_reflects_mounted_service_apps():
 	assert services["enterprise"]["route_prefixes"] == [
 		"/v1/engines/enterprise_intelligence/insights",
 	]
+	assert services["employer_insights"]["mounted"] is False
+	assert services["employer_insights"]["status"] == "reference_available"
 	assert services["therapist"]["mounted"] is False
 	assert services["safety"]["mounted"] is False
 	assert services["screening"]["status"] == "not_implemented"
@@ -74,17 +76,32 @@ def test_capability_catalog_reflects_mounted_service_apps():
 	}
 	assert set(product_capabilities) == {
 		"pamha-memory", "pamha-safety", "pamha-adapt", "pamha-converse",
+		"pamha-employer-insights",
 	}
-	assert all(
-		item["status"] == "not_implemented"
-		for item in product_capabilities.values()
-	)
+	assert product_capabilities["pamha-memory"]["status"] == "reference_available"
+	assert product_capabilities["pamha-safety"]["status"] == "integration_boundary"
+	assert product_capabilities["pamha-adapt"]["status"] == "reference_available"
+	assert product_capabilities["pamha-converse"]["status"] == "integration_boundary"
 	assert product_capabilities["pamha-converse"]["reference_surfaces"] == [
+		"/v1/converse/conversations",
 		"/v1/knowledge/conversations",
 	]
-	assert "trusted safety assessor" in product_capabilities[
+	assert product_capabilities["pamha-converse"]["required_integrations"] == [
+		"external grounded response generator",
+		"trusted external safety assessor",
+		"host-authoritative conversation-consent verifier",
+		"independent answer safety and grounding validator",
+		"host-owned escalation router",
+		"voice transcription provider for audio input",
+		"optional voice synthesis provider for audio output",
+	]
+	assert product_capabilities["pamha-employer-insights"]["status"] == "reference_available"
+	assert "not clinically validated" in product_capabilities[
+		"pamha-employer-insights"
+	]["description"]
+	assert "compatibility reference surface" in product_capabilities[
 		"pamha-converse"
-	]["required_integrations"]
+	]["description"]
 	openapi = json.loads(_call(app, "/openapi.json")["body"])
 	product_schema = openapi["components"]["schemas"]["ProductCapability"]
 	Draft202012Validator.check_schema(product_schema)
@@ -116,6 +133,36 @@ def test_platform_gateway_forwards_routes_with_correlation_and_version_headers()
 	assert response["headers"]["X-Correlation-ID"] == "trace-abc"
 	assert response["headers"]["X-PAMHA-API-Version"] == "v1"
 	assert response["headers"]["Cache-Control"] == "no-store"
+
+
+def test_platform_product_aliases_forward_to_guarded_reference_services():
+	received = {}
+
+	def app_for(service_id):
+		def service_app(environ, start_response):
+			received[service_id] = environ["PATH_INFO"]
+			start_response("200 OK", [("Content-Type", "application/json")])
+			return [json.dumps({"service": service_id}).encode()]
+		return service_app
+
+	app = create_platform_wsgi_app({
+		"engines": app_for("engines"),
+		"knowledge": app_for("knowledge"),
+		"recommendations": app_for("recommendations"),
+		"memory": app_for("memory"),
+		"employer_insights": app_for("employer_insights"),
+	})
+
+	assert _call(app, "/v1/memory/snapshots", method="POST")["status"].startswith("200")
+	assert received["memory"] == "/v1/memory/snapshots"
+	assert _call(app, "/v1/safety/assessments", method="POST")["status"].startswith("200")
+	assert received["engines"] == "/v1/engines/risk_intelligence/assessments"
+	assert _call(app, "/v1/converse/conversations", method="POST")["status"].startswith("200")
+	assert received["knowledge"] == "/v1/knowledge/conversations"
+	assert _call(app, "/v1/adapt/generate", method="POST")["status"].startswith("200")
+	assert received["recommendations"] == "/v1/recommendations/generate"
+	assert _call(app, "/v1/enterprise-insights")["status"].startswith("200")
+	assert received["employer_insights"] == "/v1/enterprise-insights"
 
 
 def test_platform_gateway_routes_nested_engine_api_paths_after_discovery_routes():
@@ -174,11 +221,13 @@ def test_engine_catalog_reports_related_services_without_claiming_engine_readine
 		return [b""]
 
 	app = create_platform_wsgi_app({
+		"engines": service_app,
 		"knowledge": service_app,
 		"assessments": service_app,
 		"scores": service_app,
 		"insights": service_app,
 		"recommendations": service_app,
+		"employer_insights": service_app,
 	})
 	response = _call(app, "/v1/engines")
 	systems = {
@@ -186,11 +235,22 @@ def test_engine_catalog_reports_related_services_without_claiming_engine_readine
 		for system in json.loads(response["body"])["systems"]
 	}
 
-	assert systems["mental_health_knowledge"]["mounted_services"] == ["knowledge"]
-	assert set(systems["assessment"]["mounted_services"]) == {"assessments", "scores"}
-	assert systems["longitudinal_intelligence"]["mounted_services"] == ["insights"]
-	assert systems["social_support"]["mounted_services"] == ["recommendations"]
-	assert systems["risk_intelligence"]["mounted_services"] == []
+	assert set(systems["mental_health_knowledge"]["mounted_services"]) == {
+		"knowledge", "engines",
+	}
+	assert set(systems["assessment"]["mounted_services"]) == {
+		"assessments", "scores", "engines",
+	}
+	assert set(systems["longitudinal_intelligence"]["mounted_services"]) == {
+		"insights", "engines",
+	}
+	assert systems["enterprise_intelligence"]["mounted_services"] == [
+		"engines", "employer_insights",
+	]
+	assert set(systems["social_support"]["mounted_services"]) == {
+		"recommendations", "engines",
+	}
+	assert systems["risk_intelligence"]["mounted_services"] == ["engines"]
 	assert systems["risk_intelligence"]["maturity"] == "integration_boundary"
 	assert systems["mental_health_reasoning"]["maturity"] == "integration_boundary"
 

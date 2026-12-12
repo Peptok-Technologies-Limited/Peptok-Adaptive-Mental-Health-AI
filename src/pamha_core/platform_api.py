@@ -23,10 +23,15 @@ _SERVICE_PREFIXES = {
 	"engines": ("/v1/engines", "/v1/engine-openapi.json"),
 	"inference": ("/v1/generations",),
 	"insights": ("/v1/insights",),
+	"employer_insights": ("/v1/enterprise-insights",),
 	"knowledge": ("/v1/knowledge", "/v1/admin/knowledge"),
 	"recommendations": ("/v1/recommendations",),
 	"scores": ("/v1/scores",),
 	"verification": ("/v1/verifications",),
+	"memory": ("/v1/memory",),
+	"safety": ("/v1/safety",),
+	"adapt": ("/v1/adapt",),
+	"converse": ("/v1/converse",),
 }
 _ENGINE_IDS = (
 	"mental_health_knowledge",
@@ -286,14 +291,30 @@ def create_platform_wsgi_app(
 					)
 
 		service_id = _service_for_path(path, prefixes)
-		if service_id is None or service_id not in apps:
+		if service_id is None:
 			return _platform_error(
 				start_response, HTTPStatus.NOT_FOUND, "not_found",
 				"Resource not found", request_id,
 			)
 
+		target_service_id = service_id
+		if target_service_id == "safety":
+			target_service_id = "engines"
+		elif target_service_id == "adapt":
+			target_service_id = "recommendations"
+		elif target_service_id == "converse":
+			target_service_id = "knowledge"
+		if target_service_id not in apps:
+			return _platform_error(
+				start_response, HTTPStatus.NOT_FOUND, "not_found",
+				"Resource not found", request_id,
+			)
+
+		forward_environ = dict(environ)
+		forward_environ["PATH_INFO"] = _forward_path(service_id, path)
 		return request_orchestrator.invoke(
-			service_id, apps[service_id], environ, start_response, request_id,
+			target_service_id, apps[target_service_id],
+			forward_environ, start_response, request_id,
 		)
 
 	return app
@@ -337,6 +358,23 @@ def _service_for_path(
 		if path == prefix or path.startswith(prefix + "/")
 	]
 	return max(matches, key=lambda match: len(match[1]))[0] if matches else None
+
+
+def _forward_path(service_id: str, path: str) -> str:
+	"""Translate product aliases to their existing guarded reference routes."""
+	if service_id == "safety":
+		suffix = path.removeprefix("/v1/safety/")
+		if suffix == "assessments":
+			return "/v1/engines/risk_intelligence/assessments"
+	if service_id == "converse":
+		if path == "/v1/converse/conversations":
+			return "/v1/knowledge/conversations"
+	if service_id == "adapt":
+		suffix = path.removeprefix("/v1/adapt/")
+		if suffix:
+			return f"/v1/recommendations/{suffix}"
+		return "/v1/recommendations"
+	return path
 
 
 def _validated_service_prefixes(

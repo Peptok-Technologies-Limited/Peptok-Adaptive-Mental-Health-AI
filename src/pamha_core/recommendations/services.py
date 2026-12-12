@@ -68,6 +68,10 @@ _GROUP_CATEGORIES = frozenset({
 	"trauma_recovery", "addiction_recovery", "relationships", "family_parenting",
 	"caregiver_support", "youth_wellbeing", "life_transitions", "general_mental_wellbeing",
 })
+_GROUP_SUPPORT_TYPES = frozenset({
+	"emotional", "instrumental", "informational", "appraisal",
+})
+_GROUP_SUPPORT_PREFERENCES = frozenset({"listening_without_advice"})
 _MEMBERSHIP_STATUSES = frozenset({"pending", "approved", "joined", "left", "rejected"})
 _REFERRAL_STATUSES = frozenset({
 	"requested", "destination_acknowledged", "appointment_confirmed",
@@ -1463,8 +1467,15 @@ class SupportGroupsService:
 			"moderation_status", "availability_status", "accessibility", "safeguarding",
 			"leadership_type",
 		}
-		data = _object(record, required | {"facilitator_ref", "capacity", "community_rules"},
-			required, "support group")
+		data = _object(
+			record,
+			required | {
+				"facilitator_ref", "capacity", "community_rules",
+				"support_types", "support_preferences",
+			},
+			required,
+			"support group",
+		)
 		_record_id(data["group_id"], "group_id")
 		for field in ("name", "description", "topic", "category", "language"):
 			_non_empty(data[field], field, maximum=4000 if field == "description" else 256)
@@ -1477,9 +1488,16 @@ class SupportGroupsService:
 		minimum = _bounded_int(data["minimum_age"], "minimum_age", 0, 120)
 		maximum = _bounded_int(data["maximum_age"], "maximum_age", minimum, 120)
 		data["minimum_age"], data["maximum_age"] = minimum, maximum
-		for field in ("geographic_coverage", "membership_requirements", "community_rules"):
+		for field in (
+			"geographic_coverage", "membership_requirements", "community_rules",
+			"support_types", "support_preferences",
+		):
 			data.setdefault(field, [])
 			_string_list(data[field], field)
+		if not set(data["support_types"]).issubset(_GROUP_SUPPORT_TYPES):
+			raise ValueError("Unsupported support type")
+		if not set(data["support_preferences"]).issubset(_GROUP_SUPPORT_PREFERENCES):
+			raise ValueError("Unsupported support preference")
 		for field in ("accessibility", "safeguarding"):
 			if not isinstance(data[field], dict) or not data[field]:
 				raise ValueError(f"{field} metadata is required")

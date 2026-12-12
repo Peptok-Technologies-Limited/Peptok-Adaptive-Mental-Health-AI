@@ -34,7 +34,11 @@ from pamha_core.recommendations import (
 	SupportGroupsService,
 	create_wsgi_app,
 )
-from pamha_core.recommendations.intelligence import CandidateGenerator, ContextFact
+from pamha_core.recommendations.intelligence import (
+	CandidateGenerator,
+	ContextFact,
+	select_diverse,
+)
 from pamha_core.recommendations.intelligence.policy import (
 	JsonRecommendationPolicyProvider,
 )
@@ -342,9 +346,59 @@ def test_orchestrator_generates_four_pillar_candidates_and_explanations(tmp_path
 		assert item["recommendation"]["relevance_score"] is None
 		assert 0 <= item["ranking"]["factor_match_score"] <= 1
 		assert item["ranking"]["method"] == "unweighted_factor_match_ratio_v1"
+		assert item["ranking"]["ordering_method"] == "reported_need_goal_match_then_factor_match_v1"
+		assert 0 <= item["ranking"]["reported_support_match_score"] <= 1
 		assert item["ranking"]["calibrated"] is False
 		assert item["ranking"]["configuration_version"] == service.ranking_configuration.version
 	assert result["safety_directive"]["action"] == SafetyAction.ALLOW
+
+
+def test_ranking_prioritizes_directly_reported_support_and_keeps_that_order_across_pillars(tmp_path):
+	service, _repository, principal, content, _professionals, _groups = build_system(tmp_path)
+	add_content(content, principal)
+	recommendation_request = request(focus=("REC-001",))
+	policy = service._policy(TENANT)
+	preferences = service._preferences_data(TENANT, SUBJECT)
+	context = service.context_aggregator.aggregate(
+		principal, recommendation_request, preferences, policy,
+	)
+	candidate = service.candidate_generator.generate(
+		principal, context, preferences, policy,
+	).candidates[0]
+	reported_need_match = replace(
+		candidate, resource_ref="resource:reported-need",
+	)
+	generic_match = replace(
+		candidate,
+		recommendation=replace(candidate.recommendation, pillar_id="REC-004"),
+		resource_ref="resource:generic",
+		match_terms=frozenset({"unrelated"}),
+	)
+
+	ranked = service.ranker.rank(
+		(generic_match, reported_need_match), context,
+		recommendation_request.focus_pillars,
+	)
+	selected = select_diverse(ranked, limit=2, max_per_pillar=1)
+
+	assert ranked[0].candidate.resource_ref == "resource:reported-need"
+	assert ranked[0].reported_support_match_score == 1.0
+	assert ranked[0].matched_reported_support_factors == ("need",)
+	assert ranked[1].reported_support_match_score == 0.0
+	assert [item.candidate.resource_ref for item in selected] == [
+		"resource:reported-need", "resource:generic",
+	]
+	assert selected[1].candidate.recommendation.pillar_id == "REC-004"
+
+	context_without_reported_support = replace(
+		context,
+		facts=tuple(fact for fact in context.facts if fact.key not in {"need", "goal"}),
+	)
+	unscored = service.ranker.rank(
+		(candidate,), context_without_reported_support,
+		recommendation_request.focus_pillars,
+	)
+	assert unscored[0].reported_support_match_score is None
 
 
 def test_offline_evaluation_can_run_against_real_engine_pipeline(tmp_path):

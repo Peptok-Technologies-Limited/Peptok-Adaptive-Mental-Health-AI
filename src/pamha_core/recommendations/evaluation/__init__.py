@@ -19,6 +19,19 @@ from .offline import (
 	run_offline_evaluation,
 	save_evaluation_result,
 )
+from .outcomes import (
+	DATA_PURPOSE_USER_WELLBEING_GOALS,
+	DATA_PURPOSE_WELLBEING_OUTCOMES,
+	OUTCOME_GOAL_READ_SCOPE,
+	OUTCOME_GOAL_WRITE_SCOPE,
+	OUTCOME_REPORT_READ_SCOPE,
+	OUTCOME_WRITE_SCOPE,
+	OutcomeMeasureDefinition,
+	OutcomeStudyProtocol,
+	RecommendationOutcomeAnalytics,
+	StudyAssignment,
+	StudyAssignmentProvider,
+)
 
 __all__ = [
 	"DATA_PURPOSE_EVALUATION_ANALYTICS",
@@ -30,7 +43,18 @@ __all__ = [
 	"EvaluationDataset",
 	"EvaluationResult",
 	"RecommendationEvaluationAnalytics",
+	"RecommendationOutcomeAnalytics",
 	"RequestMetrics",
+	"DATA_PURPOSE_WELLBEING_OUTCOMES",
+	"DATA_PURPOSE_USER_WELLBEING_GOALS",
+	"OUTCOME_GOAL_READ_SCOPE",
+	"OUTCOME_GOAL_WRITE_SCOPE",
+	"OUTCOME_REPORT_READ_SCOPE",
+	"OUTCOME_WRITE_SCOPE",
+	"OutcomeMeasureDefinition",
+	"OutcomeStudyProtocol",
+	"StudyAssignment",
+	"StudyAssignmentProvider",
 	"load_evaluation_dataset",
 	"evaluate_acceptance",
 	"ranking_metrics",

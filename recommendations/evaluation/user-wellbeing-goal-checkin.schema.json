@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pamha.example/schemas/user-wellbeing-goal-checkin-v1.json",
+  "title": "Self-reported wellbeing-goal check-in",
+  "type": "object",
+  "required": [
+    "checkin_ref",
+    "subject_ref",
+    "consent_ref",
+    "value"
+  ],
+  "properties": {
+    "checkin_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "subject_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "consent_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "value": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000000
+    }
+  },
+  "additionalProperties": false
+}

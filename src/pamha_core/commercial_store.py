@@ -5,25 +5,27 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from .data.postgres import PostgresDatabase
 from .commercial import (
-	CommercialError,
-	Plan,
-	generate_api_key,
+	EMPLOYER_INSIGHTS_ENTITLEMENT,
+	EMPLOYER_INSIGHTS_OPERATION_WEIGHTS,
 	INITIAL_INPUT_PIC_PER_1000_TOKENS,
 	INITIAL_OPERATION_WEIGHTS,
 	INITIAL_OUTPUT_PIC_PER_1000_TOKENS,
-	invoice_total,
+	CommercialError,
+	Plan,
+	generate_api_key,
 	initial_pricing_catalogue,
+	invoice_total,
 	new_event_id,
 	pseudonymous_subject_digest,
 	verify_api_key,
 )
+from .data.postgres import PostgresDatabase
 
 
 @dataclass(frozen=True)
@@ -334,9 +336,19 @@ class PostgresCommercialStore:
 						"Credit rollover requires explicit enterprise-agreement configuration",
 					)
 				published_entitlements = plan.get("endpoint_entitlements")
-				if not isinstance(published_entitlements, list) or not set(
-					endpoint_entitlements
-				).issubset(published_entitlements):
+				if not isinstance(published_entitlements, list):
+					raise CommercialError("Published plan endpoint entitlements are invalid")
+				if (
+					EMPLOYER_INSIGHTS_ENTITLEMENT in endpoint_entitlements
+					and plan_id != "enterprise"
+				):
+					raise CommercialError(
+						"Employer Insights entitlement is available only to Enterprise subscriptions",
+					)
+				unlisted_entitlements = (
+					set(endpoint_entitlements) - set(published_entitlements)
+				)
+				if unlisted_entitlements - {EMPLOYER_INSIGHTS_ENTITLEMENT}:
 					raise CommercialError("Requested endpoint entitlements are not included in the plan")
 				connection.execute(
 					"""
@@ -798,13 +810,18 @@ class PostgresCommercialStore:
 			production=bool(plan_data.get("production_access")),
 			starting_monthly_price=_optional_decimal(plan_data.get("starting_monthly_price_usd")),
 		)
-		weights = catalogue.get("operation_credit_weights", INITIAL_OPERATION_WEIGHTS)
-		if not isinstance(weights, dict) or any(
+		catalogue_weights = catalogue.get("operation_credit_weights", {})
+		if not isinstance(catalogue_weights, dict) or any(
 			not isinstance(name, str) or isinstance(value, bool)
 			or not isinstance(value, int) or value < 0
-			for name, value in weights.items()
+			for name, value in catalogue_weights.items()
 		):
 			raise RuntimeError("Published operation credit weights are invalid")
+		weights = {
+			**INITIAL_OPERATION_WEIGHTS,
+			**catalogue_weights,
+			**EMPLOYER_INSIGHTS_OPERATION_WEIGHTS,
+		}
 		token_rates = catalogue.get("token_credit_rates", {})
 		input_rate = _optional_decimal(
 			token_rates.get("input_pic_per_1000_tokens", INITIAL_INPUT_PIC_PER_1000_TOKENS),

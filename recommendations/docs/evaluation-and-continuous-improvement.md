@@ -10,10 +10,10 @@ Report these evidence classes separately:
 2. **Recommendation contract quality** — eligible/pillar-specific output conditions, withhold/escalate output restrictions, and explicitly judged ranking metrics.
 3. **Engagement** — delivered/displayed/viewed/saved/dismissed/started/completed events.
 4. **User-reported usefulness** — an explicit optional boolean, aggregated separately from relevance feedback and engagement.
-5. **Self-reported wellbeing** — not currently collected or measured by this evaluation service.
-6. **Clinical outcomes** — not measured; require a separately approved research protocol and validated instruments.
+5. **Self-reported wellbeing** — optional, protocol-configured total scores with paired descriptive change; not a clinical outcome by themselves.
+6. **Clinical outcomes** — not established; require a separately approved research protocol, validated instruments, and appropriate analysis.
 
-No evidence class is a substitute for another. Engagement and relevance are not clinical effectiveness, treatment, prevention, diagnosis, or proof of safety.
+No evidence class is a substitute for another. Engagement and relevance are not clinical effectiveness, treatment, prevention, diagnosis, or proof of safety. Descriptive self-reported change does not establish causality or clinical importance.
 
 ## Current evaluation capabilities
 
@@ -62,6 +62,14 @@ The event API validates a closed, metadata-only schema, requires an event-write 
 The service is a reference implementation backed by the existing SQLite repository. Production must provide encrypted durable storage, key management, backup/retention/deletion operations, access monitoring, consent lifecycle, and a reviewed legal basis. Tenant reports cannot cross tenant boundaries; a privileged cross-tenant PAMHA operator reporting system is not implemented. Reference report queries are capped and flag truncation.
 
 Core does not automatically observe generated or delivered events: the authorized host/integrator must submit them. Caller-reported events are analytics inputs, not tamper-proof audit records. Journal entries, private conversations, therapist communications, and minors' personal data must not be sent as general evaluation/training data without appropriate lawful basis and safeguards. No event text or narrative field is accepted.
+
+## Optional self-reported outcome measurement
+
+`RecommendationOutcomeAnalytics` is an opt-in measurement foundation, separate from the metadata event stream. Deployments must inject an `OutcomeStudyProtocol` selected and reviewed by their clinical/research partners; PAMHA does not select or bundle a clinical instrument. A protocol pins the measure ID/version, numeric total-score range and direction, baseline/follow-up codes, study design, review reference, ethics approval reference, and its open/closed state. Only total scores are stored; item-level responses and free text are rejected. Collection requires current consent for `pamha.recommendations.wellbeing_outcomes`, the outcome-write scope, and subject-specific deletion/retention controls.
+
+An open controlled protocol requires an injected trusted `StudyAssignmentProvider`; the participant/integrator request cannot select an arm. Close the protocol before requesting its report. Reports use only paired baseline/follow-up scores and suppress all arm results if any configured arm is below the minimum cohort. A controlled report may include a descriptive between-arm difference in oriented mean change; no p-values, confidence intervals, minimum clinically important differences, or causal estimates are computed. Changes can reflect confounding, regression to the mean, missing follow-up, measurement error, or other care and life events. Use an appropriately powered and independently reviewed study before claiming benefit.
+
+Relevance/usefulness feedback remains separate from engagement and outcomes. `/evaluation/feedback-report` releases latest-per-subject/recommendation relevance and usefulness rates for a closed month, with small-cohort suppression. These are exploratory product-feedback summaries; they do not train or automatically change ranking. Monthly feedback releases are immutable and may remain after deletion of source events, as described in the online analytics retention policy.
 
 ## Safety and professional review
 

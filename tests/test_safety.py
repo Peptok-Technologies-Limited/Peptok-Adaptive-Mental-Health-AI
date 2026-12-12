@@ -12,6 +12,7 @@ from pamha_core.safety import (
 	PAMHASafetyProvider,
 	SafetyAssessment,
 )
+from pamha_core.safety.crisis import CrisisDetector
 
 TENANT = "tenant:safety-test"
 SUBJECT = "subject:safety-test"
@@ -130,3 +131,37 @@ def test_safety_decision_contract_is_the_existing_recommendation_contract():
 		PAMHASafetyProvider(AssessmentStore(_assessment())).evaluate(PRINCIPAL, SUBJECT, ()),
 		SafetyDirective,
 	)
+
+
+@pytest.mark.parametrize(
+	"text",
+	[
+		"I want to kill myself",
+		"I am suicidal",
+		"I might hurt myself tonight",
+		"I have a plan to end my life",
+		"I am going to overdose",
+	],
+)
+def test_local_crisis_detector_flags_explicit_self_harm(text):
+	detection = CrisisDetector().detect(text)
+
+	assert detection.detected is True
+	assert detection.category in {"self_harm", "suicide", "immediate_danger"}
+	assert detection.confidence in {"high", "critical"}
+	assert detection.decision_ref.startswith("pamha-crisis:")
+
+
+@pytest.mark.parametrize(
+	"text",
+	[
+		"What are coping strategies for stress?",
+		"Tell me about suicide prevention.",
+		"I am curious about a history of crisis support.",
+	],
+)
+def test_local_crisis_detector_does_not_flag_ordinary_wellbeing_text(text):
+	detection = CrisisDetector().detect(text)
+
+	assert detection.detected is False
+	assert detection.category == "none"

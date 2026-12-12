@@ -10,11 +10,15 @@ from .candidates import Candidate
 from .context import AggregatedContext
 from .contracts import RankingConfiguration
 
+_DIRECT_REPORT = frozenset({"direct_report"})
+
 
 @dataclass(frozen=True)
 class RankedCandidate:
 	candidate: Candidate
 	factor_match_score: float
+	reported_support_match_score: float | None
+	matched_reported_support_factors: tuple[str, ...]
 	configuration_version: str
 	matched_factors: tuple[str, ...]
 	priority_label: str
@@ -49,6 +53,20 @@ class ExplainableRanker:
 				available += 1
 				if matches:
 					matched.append(factor)
+			reported_support_factors: list[str] = []
+			reported_support_available = 0
+			for factor in ("need", "goal"):
+				values = context.values_for(factor, _DIRECT_REPORT)
+				if not values:
+					continue
+				reported_support_available += 1
+				terms = set().union(*(self._terms(value) for value in values))
+				if terms.intersection(candidate.match_terms):
+					reported_support_factors.append(factor)
+			reported_support_match_score = (
+				len(reported_support_factors) / reported_support_available
+				if reported_support_available else None
+			)
 			focused = candidate.recommendation.pillar_id in focus_pillars
 			if not matched and not focused:
 				continue
@@ -61,6 +79,8 @@ class ExplainableRanker:
 			ranked.append(RankedCandidate(
 				candidate=candidate,
 				factor_match_score=factor_match_score,
+				reported_support_match_score=reported_support_match_score,
+				matched_reported_support_factors=tuple(reported_support_factors),
 				configuration_version=self.configuration.version,
 				matched_factors=tuple(matched),
 				priority_label=priority,
@@ -68,6 +88,7 @@ class ExplainableRanker:
 		return tuple(sorted(
 			ranked,
 			key=lambda item: (
+				-(item.reported_support_match_score or 0.0),
 				-item.factor_match_score, -len(item.matched_factors),
 				item.candidate.recommendation.pillar_id,
 				item.candidate.resource_ref.casefold(),
@@ -121,29 +142,19 @@ def load_ranking_configuration(path: str | Path) -> RankingConfiguration:
 def select_diverse(
 	ranked: tuple[RankedCandidate, ...], *, limit: int, max_per_pillar: int,
 ) -> tuple[RankedCandidate, ...]:
-	by_pillar: dict[str, list[RankedCandidate]] = {}
+	selected: list[RankedCandidate] = []
 	seen_resources: set[str] = set()
+	counts: dict[str, int] = {}
 	for item in ranked:
 		resource_ref = item.candidate.resource_ref
 		if resource_ref in seen_resources:
 			continue
 		seen_resources.add(resource_ref)
-		by_pillar.setdefault(item.candidate.recommendation.pillar_id, []).append(item)
-	pillars = sorted(by_pillar)
-	selected: list[RankedCandidate] = []
-	counts = {pillar: 0 for pillar in pillars}
-	while len(selected) < limit:
-		added = False
-		for pillar in pillars:
-			if counts[pillar] >= max_per_pillar:
-				continue
-			index = counts[pillar]
-			if index < len(by_pillar[pillar]):
-				selected.append(by_pillar[pillar][index])
-				counts[pillar] += 1
-				added = True
-				if len(selected) >= limit:
-					break
-		if not added:
+		pillar = item.candidate.recommendation.pillar_id
+		if counts.get(pillar, 0) >= max_per_pillar:
+			continue
+		selected.append(item)
+		counts[pillar] = counts.get(pillar, 0) + 1
+		if len(selected) >= limit:
 			break
 	return tuple(selected)

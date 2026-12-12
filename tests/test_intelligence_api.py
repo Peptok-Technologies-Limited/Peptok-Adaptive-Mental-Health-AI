@@ -332,22 +332,24 @@ def test_platform_runtime_requires_all_core_service_mounts():
 		return [b"{}"]
 
 	engines = {engine_id: SimpleNamespace(operations=lambda: ()) for engine_id in ENGINE_IDS}
-	with pytest.raises(ValueError, match="scores"):
+	with pytest.raises(ValueError, match="memory"):
 		create_pamha_platform_wsgi_app(
 			engines,
 			{
 				"commercial": service_app,
+				"employer_insights": service_app,
 				"inference": service_app,
 				"engines": service_app,
 				"insights": service_app,
 				"knowledge": service_app,
 				"recommendations": service_app,
+				"scores": service_app,
 			},
 			lambda token: _principal("engine:invoke"),
 		)
 
 
-def test_platform_runtime_routes_scores_through_the_required_service_mount():
+def test_platform_runtime_routes_required_services_through_their_mounts():
 	received_paths = []
 
 	def service_app(environ, start_response):
@@ -376,10 +378,12 @@ def test_platform_runtime_routes_scores_through_the_required_service_mount():
 		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
 		{
 			"commercial": service_app,
+			"employer_insights": service_app,
 			"inference": service_app,
 			"engines": service_app,
 			"insights": service_app,
 			"knowledge": service_app,
+			"memory": service_app,
 			"recommendations": service_app,
 			"scores": service_app,
 		},
@@ -391,7 +395,17 @@ def test_platform_runtime_routes_scores_through_the_required_service_mount():
 
 	assert response["status"].startswith("200 ")
 	assert response["body"] == {"ok": True}
-	assert received_paths == ["/v1/scores/calculate"]
+	memory_response = _request(app, {}, path="/v1/memory/snapshots")
+	assert memory_response["status"].startswith("200 ")
+	assert memory_response["body"] == {"ok": True}
+	insights_response = _request(app, {}, path="/v1/enterprise-insights")
+	assert insights_response["status"].startswith("200 ")
+	assert insights_response["body"] == {"ok": True}
+	assert received_paths == [
+		"/v1/scores/calculate",
+		"/v1/memory/snapshots",
+		"/v1/enterprise-insights",
+	]
 
 
 def test_platform_runtime_shares_limiter_with_intelligence_routes():
@@ -432,10 +446,12 @@ def test_platform_runtime_shares_limiter_with_intelligence_routes():
 		{engine_id: Engine(engine_id) for engine_id in ENGINE_IDS},
 		{
 			"commercial": service_app,
+			"employer_insights": service_app,
 			"inference": service_app,
 			"engines": service_app,
 			"insights": service_app,
 			"knowledge": service_app,
+			"memory": service_app,
 			"recommendations": service_app,
 			"scores": service_app,
 		},
@@ -499,8 +515,8 @@ def test_platform_runtime_builds_mounted_apis_with_the_same_limiter(monkeypatch)
 
 	limiter = SharedLimiter()
 	service_ids = (
-		"assessments", "commercial", "inference", "insights", "knowledge", "recommendations",
-		"scores", "verification",
+		"assessments", "commercial", "employer_insights", "inference", "insights",
+		"knowledge", "recommendations", "memory", "scores", "verification",
 	)
 	factories = {
 		service_id: app_factory(service_id)
@@ -528,8 +544,8 @@ def test_platform_runtime_requires_shared_limiter_factories_in_hosted_env(monkey
 		for engine_id in ENGINE_IDS
 	}
 	service_ids = (
-		"assessments", "commercial", "inference", "insights", "knowledge", "recommendations",
-		"scores", "verification",
+		"assessments", "commercial", "employer_insights", "inference", "insights",
+		"knowledge", "recommendations", "memory", "scores", "verification",
 	)
 	factories = {
 		service_id: (

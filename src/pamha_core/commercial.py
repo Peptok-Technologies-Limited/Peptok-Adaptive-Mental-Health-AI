@@ -5,7 +5,7 @@ import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from enum import Enum
 from typing import Protocol
 
@@ -54,6 +54,15 @@ INITIAL_OPERATION_WEIGHTS: dict[str, int] = {
 	"assessment_interpretation": 5,
 	"longitudinal_wellbeing_analysis": 10,
 	"complex_intelligence_synthesis": 15,
+	"employer_insights_observation_write": 0,
+	"employer_insights_report_read": 3,
+	"employer_insights_subject_delete": 0,
+}
+EMPLOYER_INSIGHTS_ENTITLEMENT = "employer_insights"
+EMPLOYER_INSIGHTS_OPERATION_WEIGHTS = {
+	"employer_insights_observation_write": 0,
+	"employer_insights_report_read": 3,
+	"employer_insights_subject_delete": 0,
 }
 
 INITIAL_INPUT_PIC_PER_1000_TOKENS = Decimal("1")
@@ -399,6 +408,8 @@ __all__ = [
 	"CommercialError",
 	"INITIAL_INPUT_PIC_PER_1000_TOKENS",
 	"INITIAL_OPERATION_WEIGHTS",
+	"EMPLOYER_INSIGHTS_ENTITLEMENT",
+	"EMPLOYER_INSIGHTS_OPERATION_WEIGHTS",
 	"INITIAL_OUTPUT_PIC_PER_1000_TOKENS",
 	"INITIAL_PLANS",
 	"PaymentEventVerifier",

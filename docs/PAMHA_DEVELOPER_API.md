@@ -18,7 +18,7 @@ PAMHA is designed to be an authenticated backend for Peptok and external mental-
 
 The capability catalog is packaged at `src/pamha_core/platform_api_catalog.json`; the ten-engine registry is `src/pamha_core/engine_catalog.json`. Their discovery schemas are documented in `src/pamha_core/platform_api_openapi.json`. The engine OpenAPI is generated from configured operations and includes each operation's request-data schema. Maturity describes repository implementation, not clinical validation, production readiness, provider health, or entitlement. Mounted-service fields mean only that the corresponding WSGI application was supplied to this gateway instance.
 
-The `product_capabilities` field in `GET /v1/capabilities` is the product-module status catalog, distinct from the service API inventory. PAMHA-Memory, PAMHA-Safety, platform-wide PAMHA-Adapt, and PAMHA-Converse are explicitly `not_implemented`; listed reference routes do not change that status. Missing safety, verification, or consent providers never produce a successful safety/verification/consent decision: affected operations return unavailable, unable-to-verify, or denied outcomes.
+The `product_capabilities` field in `GET /v1/capabilities` is the product-module status catalog, distinct from the service API inventory. PAMHA-Memory, PAMHA-Safety, and platform-wide PAMHA-Adapt have their documented reference or integration boundaries. PAMHA-Converse is a provider-gated integration boundary: `/v1/converse/conversations` is its canonical route, while `/v1/knowledge/conversations` remains a compatibility reference surface. Live conversations require external generation, trusted safety assessment, host-authoritative consent verification, independent answer validation, and host-owned escalation. Missing providers never produce a successful safety or consent decision; affected operations fail closed.
 
 ## Capability inventory
 
@@ -26,7 +26,7 @@ The following inventory describes API adapters and integration boundaries, not t
 
 | Capability | Repository status | Current boundary |
 | --- | --- | --- |
-| Conversation API | Integration boundary | Stateless text/transcript route in Knowledge; requires externally provided generation, trusted safety assessment, escalation routing, and live host consent verification |
+| PAMHA-Converse | Integration boundary | Canonical `/v1/converse/conversations` route (with `/v1/knowledge/conversations` compatibility route); requires external generation and safety, live host consent, independent answer validation, and host escalation |
 | Emotion | Integration boundary | Consent-gated engine route; a trusted emotion provider is required |
 | Assessment | Reference available | Generic structured assessment contract and injected processor |
 | Insight | Reference available | Descriptive structured-observation analysis; not clinical conclusions |
@@ -37,11 +37,11 @@ The following inventory describes API adapters and integration boundaries, not t
 | Enterprise | Integration boundary | Privileged, tenant-scoped aggregate route; aggregate provider and privacy review required |
 | Safety adapter | Integration boundary | Trusted external safety decisions can gate work and trigger a host-provided workflow; no PAMHA-Safety product, crisis detector, or standalone Safety API |
 
-The runtime catalog reports `mounted: true` only when every service listed as required for that capability is mounted. A mounted API can still be unavailable because of its own configuration or external dependencies.
+The runtime catalog reports `mounted: true` only when every service listed as required for that capability is mounted. A mounted API can still be unavailable because of its own configuration or external dependencies. The first-party production composition requires Memory; the deployment must provide its tenant-isolated durable State Model and live consent dependencies.
 
 ## Composition and security
 
-Mount configured service apps using the IDs `assessments`, `engines`, `inference`, `insights`, `knowledge`, `recommendations`, `scores`, and `verification`. The gateway dispatches by the route prefixes in the catalog. It does not authenticate or authorize requests itself; each protected service must authenticate the bearer credential and enforce its own tenant, consent, and scope policy. Do not mount an API service behind a public listener without its required authenticator and deployment controls.
+Mount configured service apps using stable IDs such as `assessments`, `engines`, `inference`, `insights`, `knowledge`, `memory`, `recommendations`, `scores`, and `verification`. The generic gateway supports optional services; the first-party production composition requires `commercial`, `inference`, `insights`, `knowledge`, `memory`, `recommendations`, and `scores` in addition to the ten engines. The gateway dispatches by the route prefixes in the catalog. It does not authenticate or authorize requests itself; each protected service must authenticate the bearer credential and enforce its own tenant, consent, and scope policy. Do not mount an API service behind a public listener without its required authenticator and deployment controls.
 
 ### OIDC bearer authentication
 

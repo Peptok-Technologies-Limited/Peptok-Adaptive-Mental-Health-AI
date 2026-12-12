@@ -381,7 +381,8 @@ def test_postgres_production_composition_wires_shared_dependencies_and_shutdown(
 				uses_shared_knowledge_vector_index=service_id == "knowledge",
 			)
 			for service_id in (
-				"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
+				"commercial", "inference", "insights", "knowledge", "memory",
+				"recommendations", "scores",
 			)
 		}
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 from collections import Counter, defaultdict, deque
@@ -41,7 +42,10 @@ _OPAQUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 _EVENT_RECORD = "recommendation_evaluation_event"
 _RECOMMENDATION_RECORD = "recommendation"
 _REPORT_RECORD = "recommendation_evaluation_monthly_report"
+_FEEDBACK_REPORT_RECORD = "recommendation_feedback_monthly_report"
 _REPORT_POLICY_VERSION = "tenant_monthly_totals_v1"
+_FEEDBACK_REPORT_POLICY_VERSION = "tenant_monthly_feedback_v1"
+_LOGGER = logging.getLogger(__name__)
 
 
 def _opaque(value: Any, name: str) -> str:
@@ -211,7 +215,9 @@ class RecommendationEvaluationAnalytics:
 		):
 			raise PermissionError("Current evaluation-analytics consent is required")
 		data = {
-			"event_id": event_id, "recommendation_id": recommendation_id,
+			"event_id": event_id, "subject_ref": subject_ref,
+			"consent_ref": consent_ref,
+			"recommendation_id": recommendation_id,
 			"subject_fingerprint": hmac.new(
 				self.subject_fingerprint_key,
 				f"{principal.tenant_id}:{subject_ref}".encode("utf-8"),
@@ -306,10 +312,7 @@ class RecommendationEvaluationAnalytics:
 			principal.tenant_id, _EVENT_RECORD, include_all_owners=True,
 			limit=self.max_events,
 		)
-		filtered = [
-			item for item in rows
-			if start <= _timestamp(item["occurred_at"], "occurred_at") < end
-		]
+		filtered = self._consented_events(principal, rows, start, end)
 		cohort = {
 			item["subject_fingerprint"] for item in filtered
 			if item.get("subject_fingerprint")
@@ -363,6 +366,183 @@ class RecommendationEvaluationAnalytics:
 			raise RuntimeError("Unable to verify persisted monthly analytics release")
 		return self._load_monthly_report(persisted, query_with_id, policy, query_id)
 
+	def feedback_report(
+		self, principal: TenantPrincipal, *,
+		since: datetime | str | None = None, until: datetime | str | None = None,
+	) -> dict[str, Any]:
+		"""Release consent-scoped aggregate relevance/usefulness signals, never outcomes."""
+		authorize_tenant(principal, principal.tenant_id, EVALUATION_REPORT_READ_SCOPE)
+		current_month = _month_start(datetime.now(timezone.utc))
+		if since is None and until is None:
+			end = current_month
+			start = _previous_month_start(end)
+		elif since is None or until is None:
+			raise ValueError("since and until must specify one complete UTC calendar month")
+		else:
+			start = _timestamp(since, "since")
+			end = _timestamp(until, "until")
+			if (
+				start != _month_start(start)
+				or end != _next_month_start(start)
+				or end > current_month
+			):
+				raise ValueError("Reports are limited to complete, closed UTC calendar months")
+
+		period_id = start.strftime("%Y-%m")
+		report_id = f"monthly-feedback:{period_id}"
+		query = {
+			"period": "utc_calendar_month",
+			"since": start.isoformat(),
+			"until_exclusive": end.isoformat(),
+		}
+		policy = {
+			"version": _FEEDBACK_REPORT_POLICY_VERSION,
+			"minimum_cohort_size": self.minimum_cohort_size,
+			"maximum_events": self.max_events,
+			"released_metrics": [
+				"relevance_response_count", "relevant_rate",
+				"usefulness_response_count", "useful_rate",
+			],
+			"subgroup_breakdowns": False,
+		}
+		query_id = hashlib.sha256(json.dumps(
+			{
+				"tenant_id": principal.tenant_id,
+				"query": query,
+				"policy": policy,
+			},
+			sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+		).encode("utf-8")).hexdigest()
+		query_with_id = {**query, "query_id": query_id}
+		existing = self.repository.get(
+			principal.tenant_id, _FEEDBACK_REPORT_RECORD, report_id,
+		)
+		if existing is not None:
+			return self._load_monthly_report(existing, query_with_id, policy, query_id)
+
+		rows = self.repository.list(
+			principal.tenant_id, _EVENT_RECORD, include_all_owners=True,
+			limit=self.max_events,
+		)
+		filtered = [
+			item for item in self._consented_events(principal, rows, start, end)
+			if item.get("event_type") == "feedback_submitted"
+		]
+		latest_relevance: dict[tuple[str, str], tuple[tuple[str, str], str]] = {}
+		latest_usefulness: dict[tuple[str, str], tuple[tuple[str, str], bool]] = {}
+		for item in filtered:
+			fingerprint = item.get("subject_fingerprint")
+			recommendation_id = item.get("recommendation_id")
+			event_id = item.get("event_id")
+			if not all(isinstance(value, str) and value for value in (
+				fingerprint, recommendation_id, event_id,
+			)):
+				raise RuntimeError("Persisted feedback event is missing its aggregation keys")
+			pair = (fingerprint, recommendation_id)
+			order = (_timestamp(item["occurred_at"], "occurred_at").isoformat(), event_id)
+			current_relevance = latest_relevance.get(pair)
+			if (
+				item.get("feedback_type") in _FEEDBACK_TYPES
+				and (current_relevance is None or order > current_relevance[0])
+			):
+				latest_relevance[pair] = (order, item["feedback_type"])
+			usefulness = item.get("user_reported_usefulness")
+			current_usefulness = latest_usefulness.get(pair)
+			if (
+				isinstance(usefulness, bool)
+				and (current_usefulness is None or order > current_usefulness[0])
+			):
+				latest_usefulness[pair] = (order, usefulness)
+
+		relevance_subjects = {pair[0] for pair in latest_relevance}
+		usefulness_subjects = {pair[0] for pair in latest_usefulness}
+		too_many_events = len(rows) == self.max_events
+		suppression_reason = (
+			"event_limit_reached" if too_many_events else
+			"relevance_cohort_below_minimum"
+			if len(relevance_subjects) < self.minimum_cohort_size else
+			"usefulness_cohort_below_minimum"
+			if latest_usefulness and len(usefulness_subjects) < self.minimum_cohort_size else
+			None
+		)
+		report: dict[str, Any] = {
+			"tenant_id": principal.tenant_id,
+			"release_id": report_id,
+			"query": query_with_id,
+			"policy": policy,
+			"suppressed": suppression_reason is not None,
+		}
+		if suppression_reason is not None:
+			report["reason"] = suppression_reason
+		else:
+			relevance_count = len(latest_relevance)
+			usefulness_count = len(latest_usefulness)
+			report.update({
+				"relevance_response_count": relevance_count,
+				"relevant_rate": (
+					sum(value == "relevant" for _, value in latest_relevance.values())
+					/ relevance_count
+				),
+				"relevance_distinct_subjects": len(relevance_subjects),
+				"usefulness_response_count": usefulness_count,
+				"useful_rate": (
+					sum(value is True for _, value in latest_usefulness.values())
+					/ usefulness_count if usefulness_count else None
+				),
+				"usefulness_distinct_subjects": len(usefulness_subjects),
+			})
+
+		data = {
+			"query": query_with_id,
+			"policy": policy,
+			"query_id": query_id,
+			"report": report,
+			"report_digest": _report_digest(report),
+		}
+		try:
+			self.repository.create(
+				principal.tenant_id, _FEEDBACK_REPORT_RECORD, report_id, None, data,
+				actor_ref=principal.subject,
+			)
+		except ValueError:
+			existing = self.repository.get(
+				principal.tenant_id, _FEEDBACK_REPORT_RECORD, report_id,
+			)
+			if existing is None:
+				raise
+			return self._load_monthly_report(existing, query_with_id, policy, query_id)
+		persisted = self.repository.get(
+			principal.tenant_id, _FEEDBACK_REPORT_RECORD, report_id,
+		)
+		if persisted is None:
+			raise RuntimeError("Unable to verify persisted monthly feedback release")
+		return self._load_monthly_report(persisted, query_with_id, policy, query_id)
+
+	def _consented_events(
+		self, principal: TenantPrincipal, rows: tuple[dict[str, Any], ...],
+		start: datetime, end: datetime,
+	) -> list[dict[str, Any]]:
+		consented: list[dict[str, Any]] = []
+		for item in rows:
+			occurred_at = _timestamp(item["occurred_at"], "occurred_at")
+			if not start <= occurred_at < end:
+				continue
+			owner_ref = item.get("subject_ref")
+			consent_ref = item.get("consent_ref")
+			if not isinstance(owner_ref, str) or not isinstance(consent_ref, str):
+				raise RuntimeError("Persisted evaluation event is missing consent provenance")
+			try:
+				authorized = verify_purpose_consent(
+					self.consent_verifier, principal.tenant_id, owner_ref,
+					consent_ref, DATA_PURPOSE_EVALUATION_ANALYTICS,
+				)
+			except Exception as error:
+				_LOGGER.exception("Evaluation report consent verification failed")
+				raise RuntimeError("Evaluation analytics consent status could not be verified") from error
+			if authorized:
+				consented.append(item)
+		return consented
+
 	@staticmethod
 	def _load_monthly_report(
 		record: Mapping[str, Any], query: Mapping[str, Any],
@@ -392,7 +572,8 @@ class RecommendationEvaluationAnalytics:
 
 def _event_data(record: Mapping[str, Any]) -> dict[str, Any]:
 	fields = (
-		"event_id", "subject_fingerprint", "recommendation_id", "pillar_id",
+		"event_id", "subject_ref", "consent_ref", "subject_fingerprint",
+		"recommendation_id", "pillar_id",
 		"event_type", "occurred_at",
 		"recommendation_version", "configuration_version", "feedback_type",
 		"engagement_status", "user_reported_usefulness",

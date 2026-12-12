@@ -9,6 +9,7 @@ from .api import create_wsgi_app
 from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
 from .intelligence import RecommendationIntelligenceService
 from .postgres import PostgresRecommendationRepository
+from .resources import SupportResourceDirectory
 from .services import (
 	ContentCatalogService,
 	CopingToolsService,
@@ -40,6 +41,7 @@ def create_production_wsgi_app(
 	max_request_bytes: int = 262_144,
 	evaluation: RecommendationEvaluationAnalytics | None = None,
 	request_metrics: RequestMetrics | None = None,
+	resources: SupportResourceDirectory | None = None,
 ) -> Callable[..., list[bytes]]:
 	"""Assemble the API only when production storage and required adapters are present."""
 	if not isinstance(repository, PostgresRecommendationRepository):
@@ -71,7 +73,7 @@ def create_production_wsgi_app(
 		content, coping, professionals, groups, feedback, authenticate,
 		max_request_bytes=max_request_bytes, audit=audit, privacy=privacy,
 		intelligence=intelligence, evaluation=evaluation,
-		request_metrics=request_metrics, rate_limiter=rate_limiter,
+		request_metrics=request_metrics, rate_limiter=rate_limiter, resources=resources,
 	)
 
 

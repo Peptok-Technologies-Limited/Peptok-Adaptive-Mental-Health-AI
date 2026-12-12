@@ -4,9 +4,9 @@ import io
 import json
 import logging
 import re
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
 from http import HTTPStatus
 from typing import Any
 
@@ -16,10 +16,10 @@ from .api import Authenticator, StartResponse
 from .api_security import strict_json_loads
 from .commercial import (
 	CommercialError,
+	SubscriptionStatus,
 	authorize_plan_use,
 	pseudonymous_subject_digest,
 	required_credits,
-	SubscriptionStatus,
 )
 from .commercial_store import PostgresCommercialStore
 from .integration import TenantPrincipal

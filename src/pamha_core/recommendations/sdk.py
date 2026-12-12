@@ -92,9 +92,20 @@ class RecommendationRequestPayload(_RecommendationRequestRequired, total=False):
 	request_more: bool
 
 
+class RecommendationRankingPayload(TypedDict, total=False):
+	factor_match_score: float
+	method: str
+	reported_support_match_score: float | None
+	matched_reported_support_factors: list[str]
+	ordering_method: str
+	configuration_version: str
+	calibrated: bool
+
+
 class RecommendationResultPayload(TypedDict, total=False):
 	recommendation: dict[str, Any]
 	resource_ref: str
+	ranking: RecommendationRankingPayload
 	priority_label: str
 	explanation: dict[str, Any]
 	limitations: list[str]

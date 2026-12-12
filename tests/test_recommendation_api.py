@@ -12,6 +12,7 @@ from pamha_core.recommendations import (
 	RecommendationPrivacyService,
 	SQLiteRecommendationRepository,
 	SupportGroupsService,
+	SupportResourceDirectory,
 	create_wsgi_app,
 )
 from pamha_core.recommendations.services import (
@@ -48,7 +49,7 @@ class Consent:
 		)
 
 
-def build_app(tmp_path, max_request_bytes=262_144):
+def build_app(tmp_path, max_request_bytes=262_144, resources=None):
 	repository = SQLiteRecommendationRepository(tmp_path / "recommendations-api.sqlite")
 	consent = Consent()
 	principals = {
@@ -65,8 +66,56 @@ def build_app(tmp_path, max_request_bytes=262_144):
 		max_request_bytes=max_request_bytes,
 		audit=RecommendationAuditService(repository),
 		privacy=RecommendationPrivacyService(repository),
+		resources=resources,
 	)
 	return app, repository
+
+
+def test_practical_resource_api_returns_service_unavailable_without_directory(tmp_path):
+	app, _repository = build_app(tmp_path)
+	query = "language=en&locale=en-GB&jurisdiction=GB&region=GB-ENG"
+	status, body, _ = call(app, "/v1/recommendations/resources", query=query)
+	assert status.startswith("503")
+	assert body == {
+		"status": "unavailable", "reason": "not_configured", "items": [],
+	}
+
+
+def test_practical_resource_api_returns_no_match_and_configured_matches(tmp_path):
+	query = "language=en&locale=en-GB&jurisdiction=GB&region=GB-ENG"
+	app, _repository = build_app(tmp_path, resources=SupportResourceDirectory())
+	status, body, _ = call(app, "/v1/recommendations/resources", query=query)
+	assert status.startswith("200")
+	assert body == {
+		"status": "no_match", "reason": "no_eligible_matches", "items": [],
+	}
+
+	record = {
+		"resource_id": "api-support",
+		"title": "Configured support",
+		"description": "A configured test-only resource.",
+		"category": "housing",
+		"language": "en",
+		"locale": "en-GB",
+		"jurisdiction": "GB",
+		"region": "GB-ENG",
+		"cultural_contexts": [],
+		"source": {"name": "Test authority", "reference": "source:test"},
+		"verified_at": datetime.now(timezone.utc).isoformat(),
+		"verification_status": "verified",
+		"verification_ref": "check:test",
+		"eligibility": {"status": "eligible", "criteria": []},
+		"status": "active",
+		"resource_url": "https://example.test/support",
+	}
+	app, _repository = build_app(
+		tmp_path,
+		resources=SupportResourceDirectory([record]),
+	)
+	status, body, _ = call(app, "/v1/recommendations/resources", query=query)
+	assert status.startswith("200")
+	assert body["status"] == "available"
+	assert [item["resource_id"] for item in body["items"]] == ["api-support"]
 
 
 def call(app, path, method="GET", body=None, query="", token="valid", content_type="application/json"):

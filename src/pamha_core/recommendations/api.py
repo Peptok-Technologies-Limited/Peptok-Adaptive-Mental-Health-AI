@@ -11,16 +11,21 @@ from urllib.parse import parse_qs, unquote
 
 from ..api import _AUTHENTICATION_REJECTION_ERRORS, Authenticator, StartResponse
 from ..api_security import strict_json_loads
-from ..integration import TenantPrincipal
+from ..integration import TenantPrincipal, authorize_tenant
 from ..rate_limit import (
 	RateLimitUnavailable,
 	TenantRateLimiter,
 	check_tenant_rate_limit,
 	configure_tenant_rate_limiter,
 )
-from .evaluation import RecommendationEvaluationAnalytics, RequestMetrics
+from .evaluation import (
+	RecommendationEvaluationAnalytics,
+	RecommendationOutcomeAnalytics,
+	RequestMetrics,
+)
 from .intelligence import RecommendationIntelligenceService, RecommendationRequest
 from .models import RecommendationFeedback
+from .resources import RESOURCE_READ_SCOPE, SupportResourceDirectory
 from .services import (
 	ContentCatalogService,
 	CopingToolsService,
@@ -55,6 +60,8 @@ def create_wsgi_app(
 	privacy: RecommendationPrivacyService | None = None,
 	intelligence: RecommendationIntelligenceService | None = None,
 	evaluation: RecommendationEvaluationAnalytics | None = None,
+	outcomes: RecommendationOutcomeAnalytics | None = None,
+	resources: SupportResourceDirectory | None = None,
 	request_metrics: RequestMetrics | None = None,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
@@ -69,6 +76,10 @@ def create_wsgi_app(
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
 		started_at = time.perf_counter()
+		if path.startswith("/v1/adapt/"):
+			path = "/v1/recommendations/" + path.removeprefix("/v1/adapt/")
+		elif path == "/v1/adapt":
+			path = "/v1/recommendations"
 		tenant_id: str | None = None
 		provided_request_id = environ.get("HTTP_X_REQUEST_ID", "")
 		request_id = (
@@ -139,7 +150,7 @@ def create_wsgi_app(
 			result, status = _dispatch(
 				method, path, principal, payload, query,
 				content, coping, professionals, groups, feedback, audit, privacy, intelligence,
-				evaluation, request_metrics,
+				evaluation, outcomes, resources, request_metrics,
 			)
 			return _response(start_response_with_request_id, status, result)
 		except _RequestFailure as error:
@@ -223,7 +234,7 @@ def _route_label(path: str) -> str:
 		"generate", "refresh", "history", "preferences", "dismiss", "explain",
 		"status", "content", "coping", "professionals", "preparations", "referrals",
 		"bookings", "escalations", "groups", "memberships", "feedback", "audit",
-		"privacy", "evaluation",
+			"privacy", "evaluation", "resources",
 	}
 	return parts[0] if parts[0] in known else "recommendation_item"
 
@@ -255,6 +266,8 @@ def _dispatch(
 	audit: RecommendationAuditService | None, privacy: RecommendationPrivacyService | None,
 	intelligence: RecommendationIntelligenceService | None,
 	evaluation: RecommendationEvaluationAnalytics | None,
+	outcomes: RecommendationOutcomeAnalytics | None,
+	resources: SupportResourceDirectory | None,
 	request_metrics: RequestMetrics | None,
 ) -> tuple[dict[str, Any], HTTPStatus]:
 	tenant = principal.tenant_id
@@ -266,6 +279,7 @@ def _dispatch(
 		"generate", "refresh", "history", "preferences", "dismiss", "explain", "status",
 		"content", "coping", "professionals", "preparations", "referrals", "bookings",
 		"escalations", "groups", "memberships", "feedback", "audit", "privacy", "evaluation",
+		"resources",
 	}
 	recommendation_item_route = parts[0] not in top_level_routes and (
 		(len(parts) == 1 and method == "GET")
@@ -336,6 +350,34 @@ def _dispatch(
 		raise ValueError("Unsupported recommendation intelligence API operation")
 
 	if parts[0] == "evaluation":
+		if parts == ["evaluation", "goals"] and method == "POST":
+			if outcomes is None:
+				raise RuntimeError("Recommendation wellbeing-goal service is not configured")
+			return outcomes.create_goal(principal, body), HTTPStatus.CREATED
+		if parts == ["evaluation", "goals"] and method == "GET":
+			if outcomes is None:
+				raise RuntimeError("Recommendation wellbeing-goal service is not configured")
+			return outcomes.goal_progress(
+				principal, _value(query, "subject_ref") or "",
+				_value(query, "consent_ref") or "",
+			), HTTPStatus.OK
+		if (
+			len(parts) == 4 and parts[:2] == ["evaluation", "goals"]
+			and parts[3] == "check-ins" and method == "POST"
+		):
+			if outcomes is None:
+				raise RuntimeError("Recommendation wellbeing-goal service is not configured")
+			return outcomes.record_goal_checkin(principal, parts[2], body), HTTPStatus.ACCEPTED
+		if parts == ["evaluation", "outcomes"] and method == "POST":
+			if outcomes is None:
+				raise RuntimeError("Recommendation outcome analytics is not configured")
+			return outcomes.record_outcome(principal, body), HTTPStatus.ACCEPTED
+		if parts == ["evaluation", "outcomes", "report"] and method == "GET":
+			if outcomes is None:
+				raise RuntimeError("Recommendation outcome analytics is not configured")
+			return outcomes.report(
+				principal, _value(query, "protocol_ref") or "",
+			), HTTPStatus.OK
 		if parts == ["evaluation", "events"] and method == "POST":
 			if evaluation is None:
 				raise RuntimeError("Recommendation evaluation analytics is not configured")
@@ -344,6 +386,12 @@ def _dispatch(
 			if evaluation is None:
 				raise RuntimeError("Recommendation evaluation analytics is not configured")
 			return evaluation.report(
+				principal, since=_value(query, "since"), until=_value(query, "until"),
+			), HTTPStatus.OK
+		if parts == ["evaluation", "feedback-report"] and method == "GET":
+			if evaluation is None:
+				raise RuntimeError("Recommendation evaluation analytics is not configured")
+			return evaluation.feedback_report(
 				principal, since=_value(query, "since"), until=_value(query, "until"),
 			), HTTPStatus.OK
 		if parts == ["evaluation", "operations"] and method == "GET":
@@ -413,6 +461,22 @@ def _dispatch(
 					_bounded_api_int(_required(body, "expected_version"), "expected_version", 1, 2**31 - 1),
 				), HTTPStatus.OK
 		raise ValueError("Unsupported content API operation")
+
+	if parts == ["resources"] and method == "GET":
+		if resources is None:
+			authorize_tenant(principal, tenant, RESOURCE_READ_SCOPE)
+			return {
+				"status": "unavailable", "reason": "not_configured", "items": [],
+			}, HTTPStatus.SERVICE_UNAVAILABLE
+		return resources.search(
+			principal, tenant,
+			language=_value(query, "language") or "",
+			locale=_value(query, "locale"),
+			jurisdiction=_value(query, "jurisdiction") or "",
+			region=_value(query, "region") or "",
+			category=_value(query, "category"),
+			cultural_context=_value(query, "cultural_context"),
+		), HTTPStatus.OK
 
 	if parts[0] == "coping":
 		if len(parts) == 2 and parts[1] == "tools" and method == "GET":

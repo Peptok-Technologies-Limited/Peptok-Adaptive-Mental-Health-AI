@@ -2,9 +2,9 @@
 
 PAMHA's long-term objective is a proprietary language model, independently initialized and trained, whose foundational knowledge and learned representations are deliberately developed for mental-health understanding while retaining broad language capability. Conversation is one downstream capability, not the definition of the model or the platform. PAMHA-Core is reusable model and platform infrastructure developed and owned by Peptok Technologies Limited; it is not an end-user application or a Peptok-only feature. Peptok is the first integration and reference implementation, not PAMHA's architectural boundary.
 
-This repository currently provides training and evaluation infrastructure, a causal Transformer toolkit, auditable corpus preparation, tenant-scoped registry operations, WSGI assessment/verification/score/insight APIs, a synchronous inference reference API, a Python SDK, and versioned contracts. It does not yet demonstrate a trained PAMHA language model, a corpus that establishes mental-health understanding, or domain-specific model evaluation. PAMHA-Score and PAMHA-Insights are provisional deterministic prototypes, not clinically validated services; their definitions and limits are in [the methodology guide](docs/pamha-insights-score.md). Verification requires reviewed category mappings and authorized external providers. PAMHA-Memory, PAMHA-Safety, the platform-wide PAMHA-Adapt module, and PAMHA-Converse remain unimplemented. The separate [PAMHA Recommendations reference implementation](recommendations/README.md) includes a scoped coordinator, four local pillar service surfaces, API and SDK, but is not a deployed product and has no live Safety or Verify integrations. See [the platform architecture](docs/pamha-architecture.md) for deployment boundaries.
+This repository currently provides training and evaluation infrastructure, a causal Transformer toolkit, auditable corpus preparation, tenant-scoped registry operations, WSGI assessment/verification/score/insight APIs, a synchronous inference reference API, text/voice-transcript/base64-audio Converse provider contracts, built-in optional Whisper/pyttsx3 voice adapters, a Python SDK, and versioned contracts. It does not yet demonstrate a trained PAMHA language model, a clinically reviewed corpus, or domain-specific model evaluation. PAMHA-Score and PAMHA-Insights are provisional deterministic prototypes, not clinically validated services; their definitions and limits are in [the methodology guide](docs/pamha-insights-score.md). Verification requires reviewed category mappings and authorized external providers. PAMHA-Memory has a standalone `/v1/memory` product API backed by the governed State Model; PAMHA-Adapt has a reference surface; PAMHA-Safety and PAMHA-Converse are provider-gated integration boundaries. Converse exposes `/v1/converse/conversations` as its canonical route; `/v1/knowledge/conversations` remains a compatibility reference route. Live conversations require configured external generation, safety, consent, answer-validation, and host escalation providers. The separate [PAMHA Recommendations reference implementation](recommendations/README.md) includes a scoped coordinator, four local pillar service surfaces, API and SDK, but is not a deployed product and has no live Safety or Verify integrations. See [the platform architecture](docs/pamha-architecture.md) for deployment boundaries.
 
-The runtime [capability catalog](src/pamha_core/platform_api_catalog.json) distinguishes those unimplemented product modules from mounted service adapters and local reference routes. Missing safety, professional-verification, or host-consent providers fail closed; an API mount or catalog entry is not evidence of a live provider or product capability.
+The runtime [capability catalog](src/pamha_core/platform_api_catalog.json) distinguishes provider-gated and reference modules from mounted service adapters and local reference routes. Missing safety, professional-verification, host-consent, speech-recognition, or speech-synthesis providers fail closed; an API mount or catalog entry is not evidence of a live provider or hosted product capability.
 
 Corpus preparation uses local registered files and does not download source datasets. No external pretrained model is used.
 
@@ -50,6 +50,42 @@ python -m pip install -r requirements.txt
 ```
 
 The `corpus` extra provides Hugging Face Datasets, SentencePiece, encoding detection, HTML/PDF/DOCX extraction, and language identification. SentencePiece is mandatory for a trainable prepared dataset; byte-tokenizer fallback is not used by preparation or training.
+
+The optional `voice` extra provides the built-in local providers:
+
+```powershell
+python -m pip install -e ".[voice]"
+```
+
+Set `PAMHA_BUILTIN_VOICE=1` to enable both providers for Converse audio routes.
+The Whisper recognizer uses `PAMHA_WHISPER_MODEL` (default `base`) and optional
+`PAMHA_WHISPER_DEVICE=cpu|cuda`. The pyttsx3 synthesizer uses
+`PAMHA_VOICE_RATE` (default `175`) and `PAMHA_VOICE_VOLUME` (default `1.0`).
+Whisper models are downloaded on first use and require FFmpeg; voice providers
+remain optional and all missing-provider paths fail closed.
+
+PAMHA also includes conservative local crisis phrase screening for explicit
+self-harm, suicide, and imminent-danger language. A detected signal returns an
+escalation-required result and routes through the configured host
+escalation/handoff workflow; it does not generate ordinary chat text and does
+not claim clinical diagnosis. The detector does not replace an independently
+validated safety provider or jurisdiction-specific emergency protocol.
+
+PAMHA-Converse external generation, safety, consent, and answer validation are
+enabled by configuring all four HTTPS endpoints:
+
+```powershell
+$env:PAMHA_EXTERNAL_GENERATION_URL="https://providers.example/v1/converse/generation"
+$env:PAMHA_EXTERNAL_SAFETY_URL="https://providers.example/v1/converse/safety"
+$env:PAMHA_EXTERNAL_CONSENT_URL="https://providers.example/v1/converse/consent"
+$env:PAMHA_EXTERNAL_VALIDATION_URL="https://providers.example/v1/converse/validation"
+$env:PAMHA_EXTERNAL_PROVIDER_BEARER_TOKEN="..."
+$env:PAMHA_EXTERNAL_PROVIDER_TIMEOUT_SECONDS="10"
+```
+
+Partial external configuration fails startup. The adapters use POST contracts:
+`/generate`, `/assess`, `/lookup`, and `/validate`. Responses must use strict
+JSON shapes and opaque decision/chunk references. HTTP redirects are refused.
 
 ## Governed Workflow
 

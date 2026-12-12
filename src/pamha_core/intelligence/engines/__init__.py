@@ -16,7 +16,12 @@ from .longitudinal import LongitudinalIntelligenceEngine
 from .reasoning import ReasoningEngine
 from .recommendation import RecommendationIntelligenceEngine
 from .risk import PAMHARiskEngine, RiskIntelligenceEngine
-from .social_support import SocialSupportEngine
+from .social_support import (
+	SocialSupportContext,
+	SocialSupportContextProvider,
+	SocialSupportEngine,
+	StateModelSocialSupportContextProvider,
+)
 
 __all__ = [
 	"AssessmentIntelligenceEngine",
@@ -34,5 +39,8 @@ __all__ = [
 	"ReasoningEngine",
 	"RecommendationIntelligenceEngine",
 	"RiskIntelligenceEngine",
+	"SocialSupportContext",
+	"SocialSupportContextProvider",
 	"SocialSupportEngine",
+	"StateModelSocialSupportContextProvider",
 ]

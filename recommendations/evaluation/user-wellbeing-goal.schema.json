@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pamha.example/schemas/user-wellbeing-goal-v1.json",
+  "title": "User-defined wellbeing goal",
+  "type": "object",
+  "required": [
+    "goal_ref",
+    "subject_ref",
+    "consent_ref",
+    "title",
+    "target_value",
+    "unit"
+  ],
+  "properties": {
+    "goal_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "subject_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "consent_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[^\\u0000-\\u001F\\u007F]*\\S[^\\u0000-\\u001F\\u007F]*$"
+    },
+    "target_value": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1000000
+    },
+    "unit": {
+      "type": "string",
+      "enum": [
+        "count",
+        "cups",
+        "days",
+        "hours",
+        "km",
+        "miles",
+        "minutes",
+        "pages",
+        "repetitions",
+        "sessions",
+        "steps"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

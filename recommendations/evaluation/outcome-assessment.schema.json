@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pamha.example/schemas/recommendation-outcome-assessment-v1.json",
+  "title": "PAMHA recommendation wellbeing outcome assessment",
+  "type": "object",
+  "required": [
+    "assessment_ref",
+    "subject_ref",
+    "consent_ref",
+    "protocol_ref",
+    "episode_ref",
+    "timepoint",
+    "score",
+    "measured_at"
+  ],
+  "properties": {
+    "assessment_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "subject_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "consent_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "protocol_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "episode_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    },
+    "timepoint": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$"
+    },
+    "score": {"type": "number"},
+    "measured_at": {"type": "string", "format": "date-time"},
+    "recommendation_id": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"
+    }
+  },
+  "additionalProperties": false
+}

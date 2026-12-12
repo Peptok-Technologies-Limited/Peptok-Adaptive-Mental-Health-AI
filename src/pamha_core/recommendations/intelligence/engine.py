@@ -375,6 +375,11 @@ class RecommendationIntelligenceService:
 			"ranking": {
 				"factor_match_score": ranked.factor_match_score,
 				"method": "unweighted_factor_match_ratio_v1",
+				"reported_support_match_score": ranked.reported_support_match_score,
+				"matched_reported_support_factors": list(
+					ranked.matched_reported_support_factors,
+				),
+				"ordering_method": "reported_need_goal_match_then_factor_match_v1",
 				"configuration_version": ranked.configuration_version,
 				"calibrated": False,
 			},

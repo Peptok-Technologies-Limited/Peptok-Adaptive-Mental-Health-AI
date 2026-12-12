@@ -9,17 +9,18 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from .api import Authenticator
+from .commercial_enforcement import (
+	CommercialEnforcementMiddleware,
+	CommercialRoutePolicy,
+)
+from .commercial_store import PostgresCommercialStore
 from .data.migrate_postgres import postgres_migration_checksums
 from .data.postgres import (
 	PostgresDatabase,
 	TenantDatabaseCredentialProvider,
 )
 from .data.rate_limit import PostgresTenantRateLimiter
-from .commercial_enforcement import (
-	CommercialEnforcementMiddleware,
-	CommercialRoutePolicy,
-)
-from .commercial_store import PostgresCommercialStore
+from .employer_insights.commercial import EMPLOYER_INSIGHTS_COMMERCIAL_POLICIES
 from .idempotency import IdempotencyStore
 from .intelligence.runtime import (
 	ENGINE_IDS,
@@ -39,7 +40,8 @@ _FACTORY_PATH = re.compile(
 	r"[A-Za-z_][A-Za-z0-9_]*$",
 )
 _MOUNTED_SERVICE_IDS = frozenset({
-	"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
+	"commercial", "inference", "insights", "employer_insights", "knowledge", "memory",
+	"recommendations", "scores",
 })
 _PLATFORM_SERVICE_IDS = _MOUNTED_SERVICE_IDS | {"engines"}
 _ALLOWED_ENVIRONMENTS = frozenset({"testing", "staging", "production"})
@@ -385,6 +387,22 @@ def _validate_services(services: ProductionServices) -> None:
 		for policy in services.commercial_route_policies
 	):
 		raise TypeError("commercial_route_policies must contain CommercialRoutePolicy values")
+	for required_policy in EMPLOYER_INSIGHTS_COMMERCIAL_POLICIES:
+		matching = [
+			policy for policy in services.commercial_route_policies
+			if policy.path_prefix == required_policy.path_prefix
+		]
+		if (
+			len(matching) != 1
+			or matching[0].entitlement != required_policy.entitlement
+			or matching[0].operation != required_policy.operation
+			or matching[0].generation
+			or matching[0].longitudinal
+			or matching[0].safety_critical
+		):
+			raise RuntimeError(
+				"Production requires the approved Employer Insights commercial policies",
+			)
 	if (
 		any(policy.longitudinal for policy in services.commercial_route_policies)
 		and not callable(services.tenant_pseudonym_secret_provider)
