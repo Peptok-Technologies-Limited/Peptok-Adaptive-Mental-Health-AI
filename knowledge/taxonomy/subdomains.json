@@ -54,6 +54,17 @@
     {"id": "self_esteem_emotional_issues", "domain_id": "mental_health_issues_conditions", "name": "Self-esteem and Emotional Issues", "description": "Self-esteem, emotional, and safety-related topic taxonomy labels."},
     {"id": "sexual_health_relationship_issues", "domain_id": "mental_health_issues_conditions", "name": "Sexual Health and Relationship Issues", "description": "Sexual-health and relationship taxonomy labels, including services and support information."},
     {"id": "sleep_fatigue", "domain_id": "mental_health_issues_conditions", "name": "Sleep and Fatigue", "description": "Sleep and fatigue topic taxonomy labels."},
-    {"id": "trauma_ptsd", "domain_id": "mental_health_issues_conditions", "name": "Trauma and PTSD", "description": "Trauma and PTSD taxonomy labels, including treatment services."}
+    {"id": "trauma_ptsd", "domain_id": "mental_health_issues_conditions", "name": "Trauma and PTSD", "description": "Trauma and PTSD taxonomy labels, including treatment services."},
+    {"id": "child_adolescent_mental_health", "domain_id": "mental_health_issues_conditions", "name": "Child and Adolescent Mental Health", "description": "Child and adolescent conditions, developmental needs, and support topics."},
+    {"id": "caregiver_family_mental_health", "domain_id": "mental_health_issues_conditions", "name": "Caregiver and Family Mental Health", "description": "Caregiver wellbeing, family distress, and support for loved ones."},
+    {"id": "mens_mental_health", "domain_id": "mental_health_issues_conditions", "name": "Men's Mental Health", "description": "Men's and paternal mental-health topics, without assuming experiences are universal."},
+    {"id": "mental_health_treatment_recovery", "domain_id": "mental_health_issues_conditions", "name": "Mental Health Treatment and Recovery", "description": "Assessment, professional treatment, rehabilitation, and recovery services."},
+    {"id": "neurocognitive_disorders", "domain_id": "mental_health_issues_conditions", "name": "Neurocognitive Disorders", "description": "Neurocognitive conditions, age-related topics, and assessment services."},
+    {"id": "obsessive_compulsive_related_disorders", "domain_id": "mental_health_issues_conditions", "name": "Obsessive-Compulsive and Related Disorders", "description": "Obsessive-compulsive and related conditions and behavioural topics."},
+    {"id": "psychological_symptoms_experiences", "domain_id": "mental_health_issues_conditions", "name": "Symptoms and Psychological Experiences", "description": "Non-diagnostic psychological symptoms and lived experiences."},
+    {"id": "somatic_health_related_psychological_conditions", "domain_id": "mental_health_issues_conditions", "name": "Somatic and Health-Related Psychological Conditions", "description": "Psychological topics and conditions related to physical health experiences."},
+    {"id": "trauma_abuse_adverse_experiences", "domain_id": "mental_health_issues_conditions", "name": "Trauma, Abuse and Adverse Experiences", "description": "Trauma, abuse, and adverse experiences classified as topics or support information, not assumed diagnoses."},
+    {"id": "womens_reproductive_mental_health", "domain_id": "mental_health_issues_conditions", "name": "Women's and Reproductive Mental Health", "description": "Reproductive, perinatal, and women's mental-health topics and conditions."},
+    {"id": "suicide_prevention_crisis_support", "domain_id": "mental_health_issues_conditions", "name": "Suicide Prevention and Crisis Support", "description": "Non-procedural crisis, suicide-prevention, self-harm, and support-service taxonomy labels."}
   ]
 }

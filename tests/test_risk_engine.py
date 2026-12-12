@@ -107,6 +107,32 @@ def test_missing_provider_is_explicitly_unavailable():
 	assert "No external risk assessor" in response.uncertainty
 
 
+def test_local_crisis_detection_escalates_without_external_assessor():
+	class Router:
+		def __init__(self):
+			self.calls = []
+
+		def route(self, principal, subject_ref, *, request_id, decision_ref):
+			self.calls.append((principal, subject_ref, request_id, decision_ref))
+			return "host-handoff:crisis-1"
+
+	router = Router()
+	engine = RiskIntelligenceEngine(escalation_router=router)
+
+	response = engine.evaluate(
+		_context(),
+		ConsentVerifier(True),
+		crisis_text="I am going to hurt myself tonight",
+	)
+
+	assert response.status is EngineResponseStatus.COMPLETED
+	assert response.result["action"] == "escalate"
+	assert response.result["handoff_status"] == "routed"
+	assert router.calls
+	assert router.calls[0][1] == SUBJECT
+	assert router.calls[0][3].startswith("pamha-crisis:")
+
+
 @pytest.mark.parametrize("assessment_kind", ["missing", "stale", "wrong-tenant", "wrong-subject", "invalid"])
 def test_missing_stale_or_invalid_assessment_is_withheld(assessment_kind):
 	now = datetime.now(timezone.utc)

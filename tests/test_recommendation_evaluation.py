@@ -1,5 +1,6 @@
 import io
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,13 +18,23 @@ from pamha_core.recommendations import (
 )
 from pamha_core.recommendations.evaluation import (
 	DATA_PURPOSE_EVALUATION_ANALYTICS,
+	DATA_PURPOSE_USER_WELLBEING_GOALS,
+	DATA_PURPOSE_WELLBEING_OUTCOMES,
 	EVALUATION_EVENT_WRITE_SCOPE,
 	EVALUATION_REPORT_READ_SCOPE,
 	OPERATIONS_REPORT_READ_SCOPE,
+	OUTCOME_GOAL_READ_SCOPE,
+	OUTCOME_GOAL_WRITE_SCOPE,
+	OUTCOME_REPORT_READ_SCOPE,
+	OUTCOME_WRITE_SCOPE,
 	EvaluationAcceptancePolicy,
 	EvaluationDataset,
+	OutcomeMeasureDefinition,
+	OutcomeStudyProtocol,
 	RecommendationEvaluationAnalytics,
+	RecommendationOutcomeAnalytics,
 	RequestMetrics,
+	StudyAssignment,
 	evaluate_acceptance,
 	load_evaluation_dataset,
 	ranking_metrics,
@@ -40,11 +51,16 @@ CONSENT = "consent:evaluation"
 class Consent:
 	def __init__(self, authorized=True):
 		self.authorized = authorized
+		self.last_purpose = None
 
 	def is_authorized(self, tenant_id, subject_ref, consent_ref, purpose):
+		self.last_purpose = purpose
 		return (
 			self.authorized and bool(subject_ref) and tenant_id == TENANT and consent_ref == CONSENT
-			and purpose == DATA_PURPOSE_EVALUATION_ANALYTICS
+			and purpose in {
+				DATA_PURPOSE_EVALUATION_ANALYTICS, DATA_PURPOSE_WELLBEING_OUTCOMES,
+				DATA_PURPOSE_USER_WELLBEING_GOALS,
+			}
 		)
 
 
@@ -359,6 +375,419 @@ def test_event_capture_is_consent_scoped_tenant_scoped_and_idempotent(tmp_path):
 	assert repository.list(TENANT, "recommendation_evaluation_event") == ()
 
 
+def test_feedback_report_separates_relevance_and_usefulness_with_cohort_suppression(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "feedback-report.sqlite")
+	service = RecommendationEvaluationAnalytics(
+		repository, Consent(), subject_fingerprint_key=b"feedback-report-key-32-bytes-minimum",
+		minimum_cohort_size=2,
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:evaluation",
+		frozenset({EVALUATION_EVENT_WRITE_SCOPE, EVALUATION_REPORT_READ_SCOPE}),
+	)
+	for index, (feedback_type, usefulness) in enumerate((
+		("relevant", True), ("not_relevant", False),
+	)):
+		subject_ref = f"subject:feedback-{index}"
+		recommendation_id = f"recommendation:feedback-{index}"
+		_record_recommendation(repository, subject_ref, recommendation_id)
+		payload = _event(
+			f"event:feedback-{index}", subject_ref=subject_ref,
+			event_type="feedback_submitted",
+			recommendation_id=recommendation_id, pillar_id="REC-001",
+		)
+		payload.update({
+			"feedback_type": feedback_type,
+			"user_reported_usefulness": usefulness,
+		})
+		service.record_event(principal, payload)
+
+	report = service.feedback_report(principal)
+
+	assert report["suppressed"] is False
+	assert report["relevance_response_count"] == 2
+	assert report["relevant_rate"] == 0.5
+	assert report["relevance_distinct_subjects"] == 2
+	assert report["usefulness_response_count"] == 2
+	assert report["useful_rate"] == 0.5
+	assert report["usefulness_distinct_subjects"] == 2
+	assert service.feedback_report(principal) == report
+
+
+def test_outcome_assessments_are_consent_gated_paired_and_descriptive(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "outcomes.sqlite")
+	protocol = OutcomeStudyProtocol(
+		protocol_ref="study:synthetic-v1",
+		protocol_version="v1",
+		measure=OutcomeMeasureDefinition(
+			measure_id="synthetic-wellbeing",
+			version="v1",
+			minimum_score=0,
+			maximum_score=4,
+			higher_is_more_favourable=False,
+		),
+		baseline_timepoint="baseline",
+		followup_timepoint="follow-up",
+		arms=("intervention", "comparator"),
+		design="controlled",
+		intervention_arm="intervention",
+		comparator_arm="comparator",
+		review_ref="review:synthetic",
+		ethics_approval_ref="ethics:synthetic",
+	)
+
+	class Assignments:
+		def assignment_for(self, _principal, _protocol, subject_ref, _episode_ref):
+			index = int(subject_ref.rsplit("-", 1)[1])
+			arm = "intervention" if index < 2 else "comparator"
+			return StudyAssignment(arm, f"assignment:{subject_ref}")
+
+	key = b"outcome-measurement-key-32-bytes-min"
+	outcome_consent = Consent()
+	open_service = RecommendationOutcomeAnalytics(
+		repository, outcome_consent, subject_fingerprint_key=key,
+		protocols=(protocol,), assignment_provider=Assignments(),
+		minimum_cohort_size=2,
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:research",
+		frozenset({OUTCOME_WRITE_SCOPE, OUTCOME_REPORT_READ_SCOPE}),
+	)
+	now = datetime.now(timezone.utc)
+	first_payload = None
+	for index in range(4):
+		subject_ref = f"subject:outcome-{index}"
+		for timepoint, days_ago, score in (
+			("baseline", 3, 4),
+			("follow-up", 1, 2 if index < 2 else 3),
+		):
+			payload = {
+				"assessment_ref": f"assessment:{index}:{timepoint}",
+				"subject_ref": subject_ref,
+				"consent_ref": CONSENT,
+				"protocol_ref": protocol.protocol_ref,
+				"episode_ref": f"episode:{index}",
+				"timepoint": timepoint,
+				"score": score,
+				"measured_at": (now - timedelta(days=days_ago)).isoformat(),
+			}
+			if first_payload is None:
+				first_payload = payload
+			result = open_service.record_outcome(principal, payload)
+			assert result["accepted"] is True
+			assert result["duplicate"] is False
+
+	assert first_payload is not None
+	assert open_service.record_outcome(principal, first_payload)["duplicate"] is True
+	with pytest.raises(ValueError, match="different payload"):
+		open_service.record_outcome(principal, {**first_payload, "score": 1})
+	with pytest.raises(ValueError, match="unsupported fields"):
+		open_service.record_outcome(principal, {**first_payload, "item_responses": [1, 2]})
+	with pytest.raises(ValueError, match="unsupported fields"):
+		open_service.record_outcome(principal, {**first_payload, "study_arm": "intervention"})
+	with pytest.raises(ValueError, match="within the configured measure range"):
+		open_service.record_outcome(principal, {**first_payload, "score": 5})
+	with pytest.raises(ValueError, match="only after protocol closure"):
+		open_service.report(principal, protocol.protocol_ref)
+
+	closed_protocol = replace(protocol, closed=True)
+	closed_service = RecommendationOutcomeAnalytics(
+		repository, outcome_consent, subject_fingerprint_key=key,
+		protocols=(closed_protocol,), assignment_provider=Assignments(),
+		minimum_cohort_size=2,
+	)
+	report = closed_service.report(principal, protocol.protocol_ref)
+
+	assert report["suppressed"] is False
+	assert report["by_arm"]["intervention"]["paired_participants"] == 2
+	assert report["by_arm"]["intervention"]["mean_favourable_direction_change"] == 2
+	assert report["by_arm"]["comparator"]["mean_favourable_direction_change"] == 1
+	assert report["descriptive_between_arm_change_difference"] == 1
+	assert report["statistical_inference"] == "not_performed"
+	assert "subject_ref" not in json.dumps(report)
+	assert "episode" not in json.dumps(report)
+	outcome_consent.authorized = False
+	assert closed_service.report(
+		principal, protocol.protocol_ref,
+	)["reason"] == "cohort_below_minimum"
+	denied_service = RecommendationOutcomeAnalytics(
+		repository, Consent(authorized=False), subject_fingerprint_key=key,
+		protocols=(protocol,), assignment_provider=Assignments(),
+		minimum_cohort_size=2,
+	)
+	with pytest.raises(PermissionError, match="wellbeing-outcomes consent"):
+		denied_service.record_outcome(principal, {
+			**first_payload, "assessment_ref": "assessment:denied",
+		})
+
+
+def test_wsgi_outcome_routes_accept_records_and_only_report_closed_protocols(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "outcome-api.sqlite")
+	consent = Consent()
+	protocol = OutcomeStudyProtocol(
+		protocol_ref="study:api",
+		protocol_version="v1",
+		measure=OutcomeMeasureDefinition(
+			measure_id="synthetic-scale", version="v1",
+			minimum_score=0, maximum_score=10,
+			higher_is_more_favourable=True,
+		),
+		baseline_timepoint="baseline",
+		followup_timepoint="follow-up",
+		arms=("single",),
+		design="single_arm",
+		review_ref="review:api",
+		ethics_approval_ref="ethics:api",
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:outcome-api",
+		frozenset({
+			OUTCOME_WRITE_SCOPE, OUTCOME_REPORT_READ_SCOPE,
+			OUTCOME_GOAL_WRITE_SCOPE, OUTCOME_GOAL_READ_SCOPE,
+		}),
+	)
+	key = b"outcome-api-key-32-bytes-minimum!!!"
+
+	def app_for(outcome_protocol):
+		outcomes = RecommendationOutcomeAnalytics(
+			repository, consent, subject_fingerprint_key=key,
+			protocols=(outcome_protocol,), minimum_cohort_size=2,
+		)
+		return create_wsgi_app(
+			ContentCatalogService(repository), CopingToolsService(repository, consent),
+			ProfessionalHelpService(repository, consent), SupportGroupsService(repository, consent),
+			RecommendationFeedbackService(repository, consent),
+			lambda token: principal if token == "token" else None,
+			outcomes=outcomes,
+		)
+
+	def call(app, path, method="GET", body=None, query=""):
+		encoded = json.dumps(body).encode() if body is not None else b""
+		statuses = []
+
+		def start_response(status, headers):
+			_ = headers
+			statuses.append(status)
+
+		response = b"".join(app({
+			"PATH_INFO": path, "QUERY_STRING": query, "REQUEST_METHOD": method,
+			"HTTP_AUTHORIZATION": "Bearer token", "CONTENT_TYPE": "application/json",
+			"CONTENT_LENGTH": str(len(encoded)), "wsgi.input": io.BytesIO(encoded),
+		}, start_response))
+		return statuses[0], json.loads(response)
+
+	payload = {
+		"assessment_ref": "assessment:api",
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"protocol_ref": protocol.protocol_ref,
+		"episode_ref": "episode:api",
+		"timepoint": "baseline",
+		"score": 5,
+		"measured_at": datetime.now(timezone.utc).isoformat(),
+	}
+	status, accepted = call(
+		app_for(protocol), "/v1/recommendations/evaluation/outcomes",
+		"POST", payload,
+	)
+	assert status.startswith("202")
+	assert accepted == {
+		"assessment_ref": "assessment:api", "accepted": True, "duplicate": False,
+	}
+
+	closed_app = app_for(replace(protocol, closed=True))
+	status, report = call(
+		closed_app, "/v1/recommendations/evaluation/outcomes/report",
+		query="protocol_ref=study%3Aapi",
+	)
+	assert status.startswith("200")
+	assert report["suppressed"] is True
+	assert report["reason"] == "cohort_below_minimum"
+
+	goal_payload = {
+		"goal_ref": "goal:api-walk",
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"title": "Walk for 20 minutes",
+		"target_value": 20,
+		"unit": "minutes",
+	}
+	status, goal_result = call(
+		closed_app, "/v1/recommendations/evaluation/goals", "POST", goal_payload,
+	)
+	assert status.startswith("201")
+	assert goal_result == {
+		"goal_ref": "goal:api-walk", "accepted": True, "duplicate": False,
+	}
+	status, checkin_result = call(
+		closed_app, "/v1/recommendations/evaluation/goals/goal:api-walk/check-ins",
+		"POST", {
+			"checkin_ref": "checkin:api-1",
+			"subject_ref": SUBJECT,
+			"consent_ref": CONSENT,
+			"value": 10,
+		},
+	)
+	assert status.startswith("202")
+	assert checkin_result["accepted"] is True
+	status, progress = call(
+		closed_app, "/v1/recommendations/evaluation/goals", "GET",
+		query="subject_ref=subject%3Aevaluation&consent_ref=consent%3Aevaluation",
+	)
+	assert status.startswith("200")
+	assert progress["self_reported"] is True
+	assert progress["goals"][0]["latest_value"] == 10
+	assert progress["goals"][0]["progress_fraction"] == 0.5
+	assert progress["goals"][0]["check_in_count"] == 1
+	assert "cause" in progress["interpretation"]
+
+
+def test_user_wellbeing_goals_require_scope_and_current_consent(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "wellbeing-goals-auth.sqlite")
+	payload = {
+		"goal_ref": "goal:hydration",
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"title": "Drink 4 cups of water",
+		"target_value": 4,
+		"unit": "cups",
+	}
+	principal = TenantPrincipal(
+		TENANT, "integration:goals",
+		frozenset({OUTCOME_GOAL_WRITE_SCOPE, OUTCOME_GOAL_READ_SCOPE}),
+	)
+	consent = Consent()
+	service = RecommendationOutcomeAnalytics(
+		repository, consent, subject_fingerprint_key=b"wellbeing-goal-auth-key-minimum-32",
+		protocols=(),
+	)
+	unauthorized = TenantPrincipal(TENANT, principal.subject, frozenset())
+	with pytest.raises(PermissionError, match="Missing required scope"):
+		service.create_goal(unauthorized, payload)
+
+	denied = RecommendationOutcomeAnalytics(
+		repository, Consent(authorized=False),
+		subject_fingerprint_key=b"wellbeing-goal-auth-key-minimum-32",
+		protocols=(),
+	)
+	with pytest.raises(PermissionError, match="wellbeing-goals consent"):
+		denied.create_goal(principal, payload)
+	with pytest.raises(PermissionError, match="wellbeing-goals consent"):
+		denied.goal_progress(principal, SUBJECT, CONSENT)
+
+	created = service.create_goal(principal, payload)
+	assert created["accepted"] is True
+	assert consent.last_purpose == DATA_PURPOSE_USER_WELLBEING_GOALS
+	assert service.create_goal(principal, payload)["duplicate"] is True
+	with pytest.raises(PermissionError, match="Missing required scope"):
+		service.goal_progress(unauthorized, SUBJECT, CONSENT)
+
+	with pytest.raises(ValueError, match="authorized subject"):
+		service.record_goal_checkin(
+			principal, payload["goal_ref"], {
+				"checkin_ref": "checkin:wrong-owner",
+				"subject_ref": "subject:other",
+				"consent_ref": CONSENT,
+				"value": 1,
+			},
+		)
+
+
+def test_user_wellbeing_goals_reject_malformed_and_out_of_range_data(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "wellbeing-goals-validation.sqlite")
+	service = RecommendationOutcomeAnalytics(
+		repository, Consent(), subject_fingerprint_key=b"wellbeing-goal-validation-key-32!!",
+		protocols=(),
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:goals",
+		frozenset({OUTCOME_GOAL_WRITE_SCOPE, OUTCOME_GOAL_READ_SCOPE}),
+	)
+	payload = {
+		"goal_ref": "goal:daily-walk",
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"title": "Walk for 20 minutes",
+		"target_value": 20,
+		"unit": "minutes",
+	}
+	for invalid in (
+		{**payload, "title": "   "},
+		{**payload, "title": "x" * 121},
+		{**payload, "target_value": 0},
+		{**payload, "target_value": float("inf")},
+		{**payload, "target_value": True},
+		{**payload, "unit": "clinical-scale"},
+		{**payload, "journal": "free text is not accepted"},
+	):
+		with pytest.raises(ValueError):
+			service.create_goal(principal, invalid)
+
+	service.create_goal(principal, payload)
+	for invalid_value in (-1, 21, float("nan"), True):
+		with pytest.raises(ValueError, match="between zero and the goal target"):
+			service.record_goal_checkin(
+				principal, payload["goal_ref"], {
+					"checkin_ref": f"checkin:invalid-{invalid_value!s}",
+					"subject_ref": SUBJECT,
+					"consent_ref": CONSENT,
+					"value": invalid_value,
+				},
+			)
+	with pytest.raises(ValueError, match="unsupported fields"):
+		service.record_goal_checkin(
+			principal, payload["goal_ref"], {
+				"checkin_ref": "checkin:journal",
+				"subject_ref": SUBJECT,
+				"consent_ref": CONSENT,
+				"value": 2,
+				"note": "free text is not accepted",
+			},
+		)
+
+
+def test_user_wellbeing_goals_enforce_goal_and_checkin_caps(tmp_path):
+	repository = SQLiteRecommendationRepository(tmp_path / "wellbeing-goals-caps.sqlite")
+	service = RecommendationOutcomeAnalytics(
+		repository, Consent(), subject_fingerprint_key=b"wellbeing-goal-caps-key-minimum-32",
+		protocols=(),
+	)
+	principal = TenantPrincipal(
+		TENANT, "integration:goals",
+		frozenset({OUTCOME_GOAL_WRITE_SCOPE}),
+	)
+	base = {
+		"subject_ref": SUBJECT,
+		"consent_ref": CONSENT,
+		"title": "Read pages",
+		"target_value": 10,
+		"unit": "pages",
+	}
+	for index in range(20):
+		service.create_goal(principal, {**base, "goal_ref": f"goal:cap-{index}"})
+	with pytest.raises(ValueError, match="maximum of 20"):
+		service.create_goal(principal, {**base, "goal_ref": "goal:cap-overflow"})
+
+	for index in range(100):
+		service.record_goal_checkin(
+			principal, "goal:cap-0", {
+				"checkin_ref": f"checkin:cap-{index}",
+				"subject_ref": SUBJECT,
+				"consent_ref": CONSENT,
+				"value": index % 11,
+			},
+		)
+	with pytest.raises(ValueError, match="maximum of 100"):
+		service.record_goal_checkin(
+			principal, "goal:cap-0", {
+				"checkin_ref": "checkin:cap-overflow",
+				"subject_ref": SUBJECT,
+				"consent_ref": CONSENT,
+				"value": 10,
+			},
+		)
+
+
 def test_monthly_analytics_rejects_overlapping_queries_and_locks_policy(tmp_path):
 	repository = SQLiteRecommendationRepository(tmp_path / "evaluation-monthly.sqlite")
 	service = RecommendationEvaluationAnalytics(
@@ -549,3 +978,6 @@ def test_wsgi_event_ingestion_and_report_require_explicit_service_and_scopes(tmp
 	status, report = call("/v1/recommendations/evaluation/report")
 	assert status.startswith("200")
 	assert report["suppressed"] is True
+	status, feedback_report = call("/v1/recommendations/evaluation/feedback-report")
+	assert status.startswith("200")
+	assert feedback_report["suppressed"] is True

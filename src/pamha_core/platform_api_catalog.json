@@ -4,6 +4,46 @@
   "scope_note": "Scopes are service-level references; the exact scope required depends on the route and operation.",
   "services": [
     {
+      "service_id": "memory",
+      "name": "PAMHA-Memory API",
+      "status": "reference_available",
+      "required_services": ["memory"],
+      "route_prefixes": ["/v1/memory"],
+      "scopes": ["state:observations:write", "state:snapshot:read", "state:consent:revoke", "state:subject:erase"],
+      "description": "Standalone consent-scoped PAMHA-Memory product boundary for observations, snapshots, retractions, analysis, consent revocation, and subject erasure.",
+      "limitations": ["PAMHA-Memory reuses the longitudinal State Model for persistence and analysis; it is not a trained memory model or clinically validated capability.", "Production persistence, deletion propagation, and consent operations remain deployment requirements."]
+    },
+    {
+      "service_id": "safety",
+      "name": "PAMHA-Safety Reference API",
+      "status": "integration_boundary",
+      "required_services": ["engines"],
+      "route_prefixes": ["/v1/safety"],
+      "scopes": ["risk:assess"],
+      "description": "Alias for the fail-closed risk assessment route with local explicit-crisis screening plus optional externally issued safety decisions.",
+      "limitations": ["The local detector is phrase-based and is not a diagnosis or clinical risk score.", "Emergency contact, clinical care, and human response remain host-owned; no detection result proves human acknowledgement."]
+    },
+    {
+      "service_id": "adapt",
+      "name": "PAMHA-Adapt Reference API",
+      "status": "reference_available",
+      "required_services": ["recommendations"],
+      "route_prefixes": ["/v1/adapt"],
+      "scopes": ["recommendations:intelligence:generate", "recommendations:intelligence:history", "recommendations:intelligence:preferences:read", "recommendations:intelligence:preferences:write"],
+      "description": "Platform alias for the tested local four-pillar Recommendations adaptation coordinator.",
+      "limitations": ["Ranking is heuristic and not calibrated or clinically validated.", "Generation remains fail-closed without purpose-specific consent and a current trusted safety provider."]
+    },
+    {
+      "service_id": "converse",
+      "name": "PAMHA-Converse API",
+      "status": "integration_boundary",
+      "required_services": ["knowledge"],
+      "route_prefixes": ["/v1/converse"],
+      "scopes": ["knowledge:read", "knowledge:answer"],
+      "description": "Canonical guarded text, voice-transcript, and adapter-backed audio conversation API. The Knowledge conversation route remains a compatibility reference surface.",
+      "limitations": ["This is not a trained PAMHA conversational model.", "External generation, trusted safety assessment, host-authoritative consent verification, independent answer validation, and host escalation are required for live conversations; missing providers fail closed.", "Audio input requires a configured transcription provider and audio output requires a configured synthesis provider."]
+    },
+    {
       "service_id": "assessments",
       "name": "Assessment API",
       "status": "reference_available",
@@ -41,7 +81,7 @@
       "route_prefixes": ["/v1/knowledge/conversations"],
       "scopes": ["knowledge:read", "knowledge:answer", "knowledge:redistribute", "knowledge:admin", "knowledge:review", "knowledge:audit"],
       "description": "Stateless text conversation over caller-provided history, including voice transcripts; every request requires live host verification of purpose-specific conversation consent.",
-      "limitations": ["Audio processing is not implemented.", "A trusted safety assessor, escalation router, generator, and host consent verifier are required; missing consent or safety providers make the operation unavailable before answer generation; crisis detection is not provided."]
+      "limitations": ["Base64 audio processing requires configured host transcription and optional synthesis adapters.", "A trusted safety assessor, escalation router, generator, and host consent verifier are required; missing consent or safety providers make the operation unavailable before answer generation; local crisis phrase screening is fail-open to host/external safety assessment and is not a clinical detector."]
     },
     {
       "service_id": "emotion",
@@ -74,6 +114,24 @@
       "limitations": ["The deterministic reference engine does not analyze raw journal text or establish clinical conclusions."]
     },
     {
+      "service_id": "employer_insights",
+      "name": "Employer Insights API",
+      "status": "reference_available",
+      "required_services": ["employer_insights"],
+      "route_prefixes": ["/v1/enterprise-insights"],
+      "scopes": [
+        "enterprise_insights:observations:write",
+        "enterprise_insights:read",
+        "enterprise_insights:subjects:delete"
+      ],
+      "description": "Accepts consented, pseudonymised structured self-reports and returns only cached, qualitative employer wellbeing conclusions.",
+      "limitations": [
+        "This capability is provisional and not clinically validated; it is not diagnostic or suitable for individual employment decisions.",
+        "Every generated slice is suppressed unless it contains at least 20 distinct consenting subjects; withdrawal invalidates cached output and suppresses that period.",
+        "Programme uptake is insufficient_evidence until an approved source is configured."
+      ]
+    },
+    {
       "service_id": "knowledge",
       "name": "Knowledge API",
       "status": "reference_available",
@@ -100,6 +158,10 @@
         "recommendations:feedback:write",
         "recommendations:evaluation:events:write",
         "recommendations:evaluation:reports:read",
+        "recommendations:evaluation:outcomes:write",
+        "recommendations:evaluation:outcomes:read",
+        "recommendations:evaluation:goals:write",
+        "recommendations:evaluation:goals:read",
         "recommendations:operations:metrics:read",
         "recommendations:content:read",
         "recommendations:content:write",
@@ -121,16 +183,6 @@
       ],
       "description": "Provides scoped wellness recommendations and related content, coping, and professional-service routes.",
       "limitations": ["Recommendation generation requires a live purpose-specific consent decision and a current trusted safety decision; missing, invalid, or unavailable providers fail closed. Local reference availability does not imply a deployed product."]
-    },
-    {
-      "service_id": "safety",
-      "name": "Safety API",
-      "status": "integration_boundary",
-      "required_services": [],
-      "route_prefixes": [],
-      "scopes": [],
-      "description": "Safety integration consumes trusted externally issued assessments and can withhold or route through a host workflow.",
-      "limitations": ["No PAMHA-hosted crisis detector, emergency contact service, or standalone Safety API is implemented."]
     },
     {
       "service_id": "screening",
@@ -167,34 +219,50 @@
     {
       "capability_id": "pamha-memory",
       "name": "PAMHA-Memory",
-      "status": "not_implemented",
-      "description": "The PAMHA-Memory product module is not implemented. Longitudinal state and history APIs are separate reference services and do not provide this product capability.",
-      "reference_surfaces": ["/v1/engines/longitudinal_intelligence/*", "/v1/insights/*", "/v1/scores/history"],
+      "status": "reference_available",
+      "description": "PAMHA-Memory is available as a standalone consent-scoped state/history product API. It reuses the governed longitudinal State Model implementation but does not expose it as the product boundary.",
+      "reference_surfaces": ["/v1/memory/*"],
       "required_integrations": ["host-authoritative purpose-specific consent verifier", "tenant-isolated persistence", "retention and deletion controls"]
     },
     {
       "capability_id": "pamha-safety",
       "name": "PAMHA-Safety",
-      "status": "not_implemented",
-      "description": "The PAMHA-Safety product module is not implemented. Existing safety interfaces consume externally assessed decisions; they do not detect crisis or provide emergency response.",
-      "reference_surfaces": ["/v1/engines/risk_intelligence/assessments", "/v1/knowledge/conversations", "/v1/recommendations/*"],
+      "status": "integration_boundary",
+      "description": "PAMHA-Safety exposes explicit crisis screening and fail-closed external-assessment plus host-escalation boundaries. It does not diagnose or provide emergency response.",
+      "reference_surfaces": ["/v1/safety/assessments", "/v1/engines/risk_intelligence/assessments", "/v1/knowledge/conversations", "/v1/recommendations/*"],
       "required_integrations": ["trusted external safety assessor", "host-owned escalation router", "host-authoritative purpose-specific consent verifier"]
     },
     {
       "capability_id": "pamha-adapt",
       "name": "PAMHA-Adapt",
-      "status": "not_implemented",
-      "description": "The platform-wide PAMHA-Adapt product module is not implemented. The local Recommendations coordinator is a reference implementation, not a deployed adaptation product.",
-      "reference_surfaces": ["/v1/recommendations/*"],
+      "status": "reference_available",
+      "description": "PAMHA-Adapt is available as a local four-pillar Recommendations reference coordinator, not as a deployed or clinically calibrated adaptation product.",
+      "reference_surfaces": ["/v1/adapt/*", "/v1/recommendations/*"],
       "required_integrations": ["host-authoritative purpose-specific consent verifier", "trusted external safety provider", "configured pillar services and catalogs"]
     },
     {
       "capability_id": "pamha-converse",
       "name": "PAMHA-Converse",
-      "status": "not_implemented",
-      "description": "The PAMHA-Converse product module is not implemented. The stateless Knowledge conversation route is a guarded integration reference, not a live conversation product.",
-      "reference_surfaces": ["/v1/knowledge/conversations"],
-      "required_integrations": ["host-authoritative conversation-consent verifier", "trusted safety assessor", "response generator", "host-owned escalation router"]
+      "status": "integration_boundary",
+      "description": "PAMHA-Converse provides a canonical guarded conversation route for text, voice transcripts, and adapter-backed audio. The Knowledge conversation route is retained as a compatibility reference surface. This is not a trained PAMHA conversational model or a live hosted chat product.",
+      "reference_surfaces": ["/v1/converse/conversations", "/v1/knowledge/conversations"],
+      "required_integrations": ["external grounded response generator", "trusted external safety assessor", "host-authoritative conversation-consent verifier", "independent answer safety and grounding validator", "host-owned escalation router", "voice transcription provider for audio input", "optional voice synthesis provider for audio output"]
+    },
+    {
+      "capability_id": "pamha-employer-insights",
+      "name": "PAMHA Employer Insights",
+      "status": "reference_available",
+      "description": "A provisional tenant-scoped service that computes qualitative employer wellbeing patterns from purpose-consented self-reports. It is not clinically validated, does not diagnose, and must not be used for individual employment decisions.",
+      "reference_surfaces": [
+        "/v1/enterprise-insights",
+        "/v1/enterprise-insights/observations"
+      ],
+      "required_integrations": [
+        "host-authoritative employer_insights consent verifier",
+        "tenant-keyed HMAC-SHA-256 pseudonym generation",
+        "tenant-isolated durable encrypted PostgreSQL storage",
+        "host-provided production adapter and shared tenant rate limiter"
+      ]
     }
   ]
 }

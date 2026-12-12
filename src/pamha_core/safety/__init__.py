@@ -1,8 +1,8 @@
-"""Fail-closed PAMHA Safety decision adapter.
+"""PAMHA Safety decision, screening, and escalation adapters.
 
-This package validates decisions from a trusted, externally operated assessor.
-It does not detect crises, diagnose, recommend treatment, or contact emergency
-services.
+This package includes conservative local crisis phrase screening and validates
+decisions from trusted external assessors. It does not diagnose or contact
+emergency services; human escalation remains host-owned.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from ..recommendations.intelligence.contracts import (
 	SafetyAction,
 	SafetyDirective,
 )
+from .crisis import CrisisDetection, CrisisDetector
 
 _LOGGER = logging.getLogger(__name__)
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
@@ -177,4 +178,6 @@ __all__ = [
 	"HostSafetyEscalationRouter",
 	"SafetyAssessment",
 	"SafetyAssessmentStore",
+	"CrisisDetection",
+	"CrisisDetector",
 ]

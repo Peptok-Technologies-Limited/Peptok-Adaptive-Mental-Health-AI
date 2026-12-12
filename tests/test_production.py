@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import json
 import sys
 import types
 from io import BytesIO
 
 import pytest
 
+from pamha_core.commercial_enforcement import CommercialRoutePolicy
 from pamha_core.data.migrate_postgres import postgres_migration_checksums
 from pamha_core.data.postgres import PostgresDatabase
-from pamha_core.commercial_enforcement import CommercialRoutePolicy
+from pamha_core.employer_insights.commercial import (
+	EMPLOYER_INSIGHTS_COMMERCIAL_POLICIES,
+)
 from pamha_core.integration import TenantPrincipal
 from pamha_core.intelligence.api import EngineOperation
 from pamha_core.intelligence.contracts import EngineResponse, EngineResponseStatus
@@ -26,7 +30,8 @@ from pamha_core.production import (
 )
 
 _REQUIRED_SERVICES = {
-	"commercial", "inference", "insights", "knowledge", "recommendations", "scores",
+	"commercial", "inference", "insights", "employer_insights", "knowledge", "memory",
+	"recommendations", "scores",
 }
 
 
@@ -122,6 +127,7 @@ def _services(
 			CommercialRoutePolicy(
 				"/v1/knowledge", "knowledge", "topic_or_emotion_classification",
 			),
+			*EMPLOYER_INSIGHTS_COMMERCIAL_POLICIES,
 		),
 	)
 
@@ -197,10 +203,44 @@ def test_production_composition_checks_dependencies_and_exposes_health():
 		_request(application, "/health/live")
 
 
-def test_production_composition_rejects_missing_service_and_closes_resources():
+def test_production_composition_mounts_employer_insights_and_checks_readiness():
+	def employer_insights_app(environ, start_response):
+		start_response("200 OK", [("Content-Type", "application/json")])
+		return [b'{"status":"ready"}']
+
+	services = _services()
+	provider = services.applications["employer_insights"]
+	services.applications["employer_insights"] = ProductionServiceProvider(
+		build_application=lambda _context: employer_insights_app,
+		readiness_check=provider.readiness_check,
+		tenant_isolated=provider.tenant_isolated,
+		durable=provider.durable,
+		encrypted_at_rest=provider.encrypted_at_rest,
+	)
+	application = create_production_application(
+		settings=PlatformSettings(),
+		secrets=Secrets(),
+		environment="testing",
+		providers=_bundle(services),
+	)
+
+	readiness = json.loads(_request(application, "/health/ready")["body"])
+	capabilities = json.loads(_request(application, "/v1/capabilities")["body"])
+	employer_insights = next(
+		service for service in capabilities["services"]
+		if service["service_id"] == "employer_insights"
+	)
+
+	assert readiness["services"]["employer_insights"]["status"] == "ready"
+	assert employer_insights["mounted"] is True
+	assert employer_insights["readiness"] == "ready"
+	application.close()
+
+
+def test_production_composition_rejects_missing_memory_service_and_closes_resources():
 	resource = CloseFlag()
 	providers = _bundle(
-		_services(missing_application="knowledge", closeables=(resource,)),
+		_services(missing_application="memory", closeables=(resource,)),
 	)
 
 	with pytest.raises(RuntimeError, match="Production requires providers"):

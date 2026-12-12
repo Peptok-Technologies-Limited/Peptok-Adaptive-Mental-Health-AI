@@ -8,7 +8,7 @@ PAMHA-Adapt is represented here by a platform-neutral orchestration service that
 - `interpretation.py`: labels supplied facts by their declared provenance; it does not infer new facts.
 - `candidates.py`: reads available content, coping tools, verified professionals, and moderated groups through existing services.
 - `policy.py`: loads platform-specific enabled pillars, categories, population configuration, and output limits.
-- `ranking.py`: deterministic unweighted factor matching, stable ordering, and pillar diversity.
+- `ranking.py`: deterministic reported-need/goal prioritization, unweighted factor matching, and pillar caps.
 - `engine.py`: orchestration, Safety gating, eligibility, preferences, repeat filtering, explanations, feedback, and history.
 - `contracts.py`: request, fact, provider, policy, Safety, and preference contracts.
 - `config/`: example ranking and platform policy JSON. These are configuration examples, not a deployment policy.
@@ -21,7 +21,7 @@ Construct `RecommendationIntelligenceService` with the tenant-scoped repository,
 
 Generation requires a current affirmative Safety decision. Missing, invalid, stale, future-dated, failing, withholding, or escalation Safety responses do not produce ordinary recommendations. Optional Insights, Score, Memory, and Knowledge adapters can provide only minimized `ContextFact` values and remain optional; their failures are reported as unavailable. Professional discovery continues to require the existing verification-aware professional service.
 
-Requests may include short, normalized identifier codes only. Do not send free-text journal entries, conversation transcripts, direct identifiers, diagnoses, or raw clinical notes as context. The response exposes the uncalibrated `ranking.factor_match_score`, its method, and ranking configuration version; do not interpret it as a probability, confidence, clinical urgency, clinical effectiveness, or treatment outcome. Engagement is not clinical outcome evidence.
+Requests may include short, normalized identifier codes only. Do not send free-text journal entries, conversation transcripts, direct identifiers, diagnoses, or raw clinical notes as context. Ranking first prioritizes candidate matches to directly reported needs and goals, then orders by the existing unweighted context-factor match score; per-pillar limits still apply. The response exposes both matching signals and the ordering method. They are deterministic relevance heuristics, not measured wellbeing outcomes, probabilities, confidence, clinical urgency, clinical effectiveness, or treatment outcomes. Engagement is not clinical outcome evidence, and feedback does not automatically optimize ranking.
 
 ## Validation
 

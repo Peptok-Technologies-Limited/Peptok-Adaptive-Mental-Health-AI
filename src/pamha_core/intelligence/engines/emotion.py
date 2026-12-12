@@ -24,6 +24,7 @@ _INFERABLE_AFFECTS = frozenset({
 	"surprise", "mixed", "unclear",
 })
 _MAX_USER_REPORTED_LABELS = 20
+_MAX_USER_REPORTED_CONTEXT = 1000
 _UNCERTAINTY_DESCRIPTIONS = {
 	"not_estimated": "Uncertainty was not estimated by the configured provider.",
 	"low": "The provider marked this interpretation as lower uncertainty; it is not clinical certainty.",
@@ -58,6 +59,8 @@ class EmotionInput:
 	text: str
 	text_ref: str
 	user_reported: tuple[str, ...] = ()
+	user_reported_context: str | None = None
+	offer_follow_up: bool = False
 
 	def __post_init__(self) -> None:
 		_text(self.text, "text")
@@ -72,6 +75,14 @@ class EmotionInput:
 			_text(label, "user-reported label", maximum=200)
 		if len(set(self.user_reported)) != len(self.user_reported):
 			raise ValueError("user_reported labels must be unique")
+		if self.user_reported_context is not None:
+			_text(
+				self.user_reported_context,
+				"user-reported context",
+				maximum=_MAX_USER_REPORTED_CONTEXT,
+			)
+		if not isinstance(self.offer_follow_up, bool):
+			raise TypeError("offer_follow_up must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -172,27 +183,59 @@ class EmotionEngine:
 			}
 			for inference in result.inferences
 		]
+		user_reported_context = None
+		follow_up_prompts: list[str] = []
+		if request.user_reported_context is not None:
+			user_reported_context = {
+				"text": request.user_reported_context,
+				"source": "user_reported",
+				"evidence_refs": [request.text_ref],
+			}
+			if request.offer_follow_up:
+				follow_up_prompts = [
+					"What feels most pressing to you right now?",
+				]
 		status = (
 			EngineResponseStatus.COMPLETED
 			if model_inferred
 			else EngineResponseStatus.INSUFFICIENT_EVIDENCE
 		)
 		evidence_refs = tuple(dict.fromkeys(
-			([request.text_ref] if user_reported else [])
+			([request.text_ref] if user_reported or user_reported_context is not None else [])
 			+ [
 				reference
 				for inference in result.inferences
 				for reference in inference.evidence_refs
 			]
 		))
+		response_result: dict[str, Any] = {
+			"user_reported": user_reported,
+			"model_inferred": model_inferred,
+		}
+		if user_reported_context is not None:
+			reported_text = request.user_reported_context.rstrip()
+			reflection_ending = (
+				"" if reported_text.endswith((".", "!", "?", "…")) else "."
+			)
+			response_result.update({
+				"user_reported_context": user_reported_context,
+				"reflection": {
+					"text": (
+						f"You shared: “{reported_text}”{reflection_ending} "
+						"I may not have the full picture; please correct me if I misunderstood."
+					),
+					"source": "user_reported",
+					"uncertainty": (
+						"This reflects only what you chose to share; it is not an assessment."
+					),
+				},
+				"follow_up_prompts": follow_up_prompts,
+			})
 		return EngineResponse(
 			EMOTION_ENGINE_ID,
 			context.request_id,
 			status,
-			{
-				"user_reported": user_reported,
-				"model_inferred": model_inferred,
-			},
+			response_result,
 			evidence_refs=evidence_refs,
 			uncertainty=_UNCERTAINTY_DESCRIPTIONS[result.uncertainty_level],
 			limitations=_LIMITATIONS,
@@ -225,6 +268,12 @@ class EmotionEngine:
 				"required": ["text", "text_ref"],
 				"properties": {
 					"text": {"type": "string", "minLength": 1, "maxLength": 4000},
+					"user_reported_context": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": _MAX_USER_REPORTED_CONTEXT,
+					},
+					"offer_follow_up": {"type": "boolean"},
 					"text_ref": {
 						"type": "string",
 						"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$",
@@ -244,7 +293,7 @@ class EmotionEngine:
 		self, context: EngineRequestContext, data: Mapping[str, Any],
 	) -> EngineResponse:
 		if not isinstance(data, Mapping) or set(data).difference({
-			"text", "text_ref", "user_reported",
+			"text", "text_ref", "user_reported", "user_reported_context", "offer_follow_up",
 		}):
 			raise ValueError("Emotion data contains unsupported fields")
 		user_reported = data.get("user_reported", [])
@@ -256,5 +305,7 @@ class EmotionEngine:
 				text=data.get("text"),
 				text_ref=data.get("text_ref"),
 				user_reported=tuple(user_reported),
+				user_reported_context=data.get("user_reported_context"),
+				offer_follow_up=data.get("offer_follow_up", False),
 			),
 		)

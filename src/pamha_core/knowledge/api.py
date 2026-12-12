@@ -7,8 +7,9 @@ import logging
 import re
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Protocol
 
 from ..api import Authenticator, StartResponse
 from ..api_security import strict_json_loads
@@ -52,6 +53,49 @@ _MAX_CONVERSATION_MESSAGE_CHARACTERS = 4_000
 _MAX_CONVERSATION_CHARACTERS = 16_000
 _MAX_QUERY_CHARACTERS = 4_000
 _OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+_VOICE_MEDIA_TYPES = frozenset({
+	"audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
+	"audio/ogg", "audio/mp4", "audio/webm",
+})
+_MAX_VOICE_AUDIO_BYTES = 2_000_000
+
+
+@dataclass(frozen=True)
+class VoiceAudio:
+	media_type: str
+	content_base64: str
+
+	def __post_init__(self) -> None:
+		if self.media_type not in _VOICE_MEDIA_TYPES:
+			raise ValueError("Unsupported synthesized voice media type")
+		try:
+			content = base64.b64decode(self.content_base64, validate=True)
+		except (TypeError, binascii.Error) as exc:
+			raise ValueError("Voice audio content must be valid base64") from exc
+		if not content or len(content) > _MAX_VOICE_AUDIO_BYTES:
+			raise ValueError("Synthesized voice audio exceeds the configured size limit")
+
+
+class VoiceTranscriptionProvider(Protocol):
+	def transcribe(
+		self,
+		principal: TenantPrincipal,
+		*,
+		audio: bytes,
+		media_type: str,
+		language: str | None,
+	) -> str: ...
+
+
+class VoiceSynthesisProvider(Protocol):
+	def synthesize(
+		self,
+		principal: TenantPrincipal,
+		*,
+		text: str,
+		language: str | None,
+		voice_profile: str | None,
+	) -> VoiceAudio: ...
 
 
 def create_wsgi_app(
@@ -62,6 +106,8 @@ def create_wsgi_app(
 	escalation_router: SafetyEscalationRouter | None = None,
 	conversation_consent_verifier: PurposeConsentChecker | None = None,
 	answer_consent_verifier: PurposeConsentChecker | None = None,
+	voice_transcriber: VoiceTranscriptionProvider | None = None,
+	voice_synthesizer: VoiceSynthesisProvider | None = None,
 	max_request_bytes: int = _MAX_REQUEST_BYTES,
 	rate_limiter: TenantRateLimiter | None = None,
 ) -> Callable[..., list[bytes]]:
@@ -72,6 +118,13 @@ def create_wsgi_app(
 	"""
 	if not isinstance(max_request_bytes, int) or isinstance(max_request_bytes, bool) or max_request_bytes < 1:
 		raise ValueError("max_request_bytes must be positive")
+	if voice_transcriber is None or voice_synthesizer is None:
+		from .voice import create_builtin_voice_providers
+		builtin_transcriber, builtin_synthesizer = create_builtin_voice_providers()
+		if voice_transcriber is None:
+			voice_transcriber = builtin_transcriber
+		if voice_synthesizer is None:
+			voice_synthesizer = builtin_synthesizer
 	validate_escalation_router(escalation_router)
 	if (
 		answer_consent_verifier is not None
@@ -84,15 +137,34 @@ def create_wsgi_app(
 		if answer_consent_verifier is not None
 		else conversation_consent_verifier
 	)
+	if rag is None or consent_verifier is None:
+		from .external import create_external_converse_rag
+		external_converse = create_external_converse_rag(repository)
+		if external_converse is not None:
+			external_rag, external_consent = external_converse
+			if rag is None:
+				rag = external_rag
+			if consent_verifier is None:
+				consent_verifier = external_consent
 	if consent_verifier is not None and not callable(
 		getattr(consent_verifier, "is_authorized", None)
 	):
 		raise TypeError("answer_consent_verifier must implement is_authorized")
+	if voice_transcriber is not None and not callable(
+		getattr(voice_transcriber, "transcribe", None)
+	):
+		raise TypeError("voice_transcriber must implement transcribe")
+	if voice_synthesizer is not None and not callable(
+		getattr(voice_synthesizer, "synthesize", None)
+	):
+		raise TypeError("voice_synthesizer must implement synthesize")
 	limiter = configure_tenant_rate_limiter(rate_limiter)
 
 	def app(environ: dict[str, Any], start_response: StartResponse) -> list[bytes]:
 		path = environ.get("PATH_INFO", "")
 		method = environ.get("REQUEST_METHOD", "")
+		if path == "/v1/converse/conversations":
+			path = "/v1/knowledge/conversations"
 		request_id = _opaque_request_id(environ.get("HTTP_X_CORRELATION_ID"))
 		if path == "/v1/knowledge/health/live" and method == "GET":
 			return _response(start_response, HTTPStatus.OK, {
@@ -224,16 +296,43 @@ def create_wsgi_app(
 						"message": "A trusted host consent verifier is required.",
 					})
 				payload = _read_json(environ, max_request_bytes)
-				if not {"messages", "subject_ref", "consent_ref"}.issubset(payload) or set(payload) - {
+				input_mode = payload.get("input_mode", "text")
+				required = {"subject_ref", "consent_ref"}
+				if input_mode not in {"text", "voice_transcript", "voice"}:
+					raise ValueError("input_mode must be text, voice, or voice_transcript")
+				if input_mode in {"text", "voice_transcript"}:
+					required.add("messages")
+				elif "audio" not in payload:
+					raise ValueError("voice input requires an audio object")
+				if not required.issubset(payload) or set(payload) - {
 					"messages", "subject_ref", "consent_ref", "filters", "top_k",
-					"mode", "purpose", "input_mode",
+					"mode", "purpose", "input_mode", "audio", "voice_output",
+					"language", "voice_profile",
 				}:
 					raise ValueError("Conversation request fields are invalid")
+				if "voice_output" in payload and not isinstance(payload["voice_output"], bool):
+					raise ValueError("voice_output must be a boolean")
+				for field in ("language", "voice_profile"):
+					if field in payload and (
+						not isinstance(payload[field], str)
+						or not 1 <= len(payload[field]) <= 35
+					):
+						raise ValueError(f"{field} must be a short string")
 				subject_ref, consent_ref = _answer_references(payload)
-				query = _conversation_query(payload["messages"])
-				input_mode = payload.get("input_mode", "text")
-				if input_mode not in {"text", "voice_transcript"}:
-					raise ValueError("input_mode must be text or voice_transcript")
+				if input_mode == "voice":
+					transcript = _transcribe_conversation_audio(
+						principal,
+						payload["audio"],
+						payload.get("language"),
+						voice_transcriber,
+					)
+					history = payload.get("messages", [])
+					messages = _append_voice_message(history, transcript)
+					transcript_text = transcript
+				else:
+					messages = payload["messages"]
+					transcript_text = None
+				query = _conversation_query(messages)
 				purpose = payload.get("purpose", "internal")
 				if purpose == "third_party":
 					_require_scope(principal, "knowledge:redistribute")
@@ -249,7 +348,10 @@ def create_wsgi_app(
 				if outcome.response.status == "safety_unavailable":
 					return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
 						"error": "safety_unavailable",
-						**_serialize_conversation(outcome, request_id, input_mode),
+						**_serialize_conversation(
+							outcome, request_id, input_mode,
+							transcript=transcript_text,
+						),
 					})
 				if outcome.response.status in {"grounded", "no_reliable_knowledge"}:
 					repository.record_retrieval(
@@ -257,7 +359,45 @@ def create_wsgi_app(
 						payload.get("mode", "hybrid"), len(outcome.response.citations),
 					)
 				status = _answer_http_status(outcome)
-				body = _serialize_conversation(outcome, request_id, input_mode)
+				body = _serialize_conversation(
+					outcome, request_id, input_mode,
+					transcript=transcript_text,
+				)
+				if payload.get("voice_output", False) and body["reply"]:
+					if not isinstance(payload["voice_output"], bool):
+						raise ValueError("voice_output must be a boolean")
+					if voice_synthesizer is None:
+						return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+							"error": "voice_synthesis_unavailable",
+							"message": "A voice synthesis provider is required for voice output.",
+							**body,
+						})
+					try:
+						voice = voice_synthesizer.synthesize(
+							principal,
+							text=body["reply"],
+							language=payload.get("language"),
+							voice_profile=payload.get("voice_profile"),
+						)
+					except Exception as exc:
+						_LOGGER.error(
+							"Voice synthesis failed error_type=%s",
+							type(exc).__name__,
+						)
+						return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+							"error": "voice_synthesis_unavailable",
+							**body,
+						})
+					if not isinstance(voice, VoiceAudio):
+						return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+							"error": "voice_synthesis_unavailable",
+							**body,
+						})
+					body["output_format"] = "audio"
+					body["audio"] = {
+						"media_type": voice.media_type,
+						"content_base64": voice.content_base64,
+					}
 				if outcome.dispatch_failed:
 					body["error"] = "escalation_unavailable"
 				return _response(start_response, status, body)
@@ -269,6 +409,10 @@ def create_wsgi_app(
 		except ConsentVerificationUnavailable:
 			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
 				"error": "authorization_unavailable",
+			})
+		except _VoiceProviderUnavailable as exc:
+			return _response(start_response, HTTPStatus.SERVICE_UNAVAILABLE, {
+				"error": str(exc),
 			})
 		except PermissionError:
 			return _response(start_response, HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -327,6 +471,80 @@ def _conversation_query(messages: Any) -> str:
 	return query
 
 
+def _append_voice_message(history: Any, transcript: str) -> list[dict[str, str]]:
+	if history is None:
+		history = []
+	if not isinstance(history, list):
+		raise ValueError("messages must be an array")
+	if len(history) >= _MAX_CONVERSATION_MESSAGES:
+		raise ValueError(
+			f"messages must contain fewer than {_MAX_CONVERSATION_MESSAGES} turns"
+		)
+	if history and (
+		not isinstance(history[-1], dict)
+		or history[-1].get("role") != "assistant"
+	):
+		raise ValueError("Voice history must end with an assistant message")
+	return [*history, {"role": "user", "content": transcript}]
+
+
+def _transcribe_conversation_audio(
+	principal: TenantPrincipal,
+	audio: Any,
+	language: Any,
+	provider: VoiceTranscriptionProvider | None,
+) -> str:
+	if provider is None:
+		raise _VoiceProviderUnavailable("voice_transcription_unavailable")
+	if not isinstance(audio, dict) or set(audio) - {
+		"content_base64", "media_type", "language",
+	} or not {"content_base64", "media_type"} .issubset(audio):
+		raise ValueError("audio requires content_base64 and media_type")
+	content_base64 = audio["content_base64"]
+	media_type = audio["media_type"]
+	if not isinstance(content_base64, str) or not isinstance(media_type, str):
+		raise ValueError("audio content_base64 and media_type must be strings")
+	if media_type not in _VOICE_MEDIA_TYPES:
+		raise ValueError("Unsupported audio media_type")
+	try:
+		content = base64.b64decode(content_base64, validate=True)
+	except (TypeError, binascii.Error) as exc:
+		raise ValueError("audio content_base64 must be valid base64") from exc
+	if not content or len(content) > _MAX_VOICE_AUDIO_BYTES:
+		raise ValueError("Voice audio exceeds the configured size limit")
+	provider_language = language
+	if provider_language is None:
+		provider_language = audio.get("language")
+	if provider_language is not None and (
+		not isinstance(provider_language, str)
+		or not 1 <= len(provider_language) <= 35
+	):
+		raise ValueError("language must be a short language identifier")
+	try:
+		transcript = provider.transcribe(
+			principal,
+			audio=content,
+			media_type=media_type,
+			language=provider_language,
+		)
+	except Exception as exc:
+		_LOGGER.error(
+			"Voice transcription failed error_type=%s",
+			type(exc).__name__,
+		)
+		raise _VoiceProviderUnavailable("voice_transcription_unavailable") from exc
+	if not isinstance(transcript, str) or not transcript.strip():
+		raise _VoiceProviderUnavailable("voice_transcription_unavailable")
+	transcript = transcript.strip()
+	if len(transcript) > _MAX_CONVERSATION_MESSAGE_CHARACTERS:
+		raise ValueError("Transcribed voice message exceeds the configured character limit")
+	return transcript
+
+
+class _VoiceProviderUnavailable(Exception):
+	pass
+
+
 def _answer_references(payload: dict[str, Any]) -> tuple[str, str]:
 	subject_ref, consent_ref = payload["subject_ref"], payload["consent_ref"]
 	if (
@@ -373,6 +591,7 @@ def _serialize_conversation(
 	outcome: KnowledgeAnswerOutcome,
 	request_id: str,
 	input_mode: str,
+	transcript: str | None = None,
 ) -> dict[str, Any]:
 	body = _serialize_answer(outcome)
 	body["reply"] = body.pop("answer")
@@ -382,6 +601,8 @@ def _serialize_conversation(
 		"output_format": "text",
 		"stateless": True,
 	})
+	if transcript is not None:
+		body["transcript"] = transcript
 	return body
 
 

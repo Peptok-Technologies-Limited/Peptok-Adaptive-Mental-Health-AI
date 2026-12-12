@@ -45,3 +45,5 @@ Use stable IDs and semantic versions. Maintain an audit trail for taxonomy, sour
 ## Evaluation
 
 Measure exposure, engagement, user-reported relevance/usefulness, opt-out, and safety/eligibility failures separately. Make feedback optional, consent-governed, and retention-limited. Never describe these signals as symptom improvement, treatment effectiveness, or clinical outcomes without a separately designed and validated evaluation.
+
+The optional outcome-measurement foundation accepts protocol-configured self-reported total scores and produces descriptive paired change only. It does not choose or validate instruments, determine clinical significance, estimate causal effects, or modify ranking. Any benefit claim requires appropriately powered and independently reviewed research with suitable controls, validated measures, ethics approval, and qualified oversight.

@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sys
+import types
 from datetime import date
 from pathlib import Path
 
@@ -15,9 +17,30 @@ from test_knowledge_repository import (
 
 from pamha_core.consent import ConsentVerificationUnavailable
 from pamha_core.integration import TenantPrincipal
-from pamha_core.knowledge.api import create_wsgi_app
+from pamha_core.knowledge.api import (
+	VoiceAudio,
+	create_wsgi_app,
+)
+from pamha_core.knowledge.voice import (
+	BuiltInPyttsx3Synthesizer,
+	BuiltInWhisperTranscriber,
+	create_builtin_voice_providers,
+)
+from pamha_core.knowledge.external import (
+	ExternalAnswerValidator,
+	ExternalConsentProvider,
+	ExternalGenerationProvider,
+	ExternalProviderConfig,
+	ExternalSafetyGate,
+	create_external_converse_rag,
+)
+from pamha_core.knowledge.rag import (
+	AnswerValidation,
+	GroundedDraft,
+	SafetyAssessment,
+)
 from pamha_core.knowledge.orchestration import ANSWER_PURPOSE, HandoffReceipt
-from pamha_core.knowledge.rag import RAGResponse
+from pamha_core.knowledge.rag import KnowledgeRAG, RAGResponse
 from pamha_core.knowledge.repository import KnowledgeRepository
 from pamha_core.recommendations.rate_limit import SlidingWindowTenantRateLimiter
 
@@ -51,6 +74,7 @@ def conversation_request(messages, **fields):
 def build_app(
 	tmp_path, *, rate_limiter=None, rag=None, escalation_router=None,
 	conversation_consent_verifier=None, answer_consent_verifier=None,
+	voice_transcriber=None, voice_synthesizer=None,
 ):
 	repository = KnowledgeRepository(
 		tmp_path / "knowledge.sqlite", tmp_path / "documents", KNOWLEDGE_DIR,
@@ -87,6 +111,8 @@ def build_app(
 		escalation_router=escalation_router,
 		conversation_consent_verifier=conversation_consent_verifier,
 		answer_consent_verifier=answer_consent_verifier,
+		voice_transcriber=voice_transcriber,
+		voice_synthesizer=voice_synthesizer,
 		rate_limiter=rate_limiter,
 	)
 	return app, repository
@@ -120,7 +146,7 @@ def test_knowledge_api_auth_scope_registration_review_and_search(tmp_path):
 	assert "subdomains" in response
 	status, response, _ = call(app, "/v1/knowledge/taxonomy/mental-health-issues")
 	assert status.startswith("200")
-	assert len(response["catalogue"]["categories"]) == 15
+	assert len(response["catalogue"]["categories"]) == 26
 	assert "provenance" not in response["catalogue"]
 
 	source_data = source()
@@ -372,6 +398,362 @@ def test_conversation_api_accepts_stateless_text_and_voice_transcripts(tmp_path)
 	)
 	assert status.startswith("422")
 	assert invalid["error"] == "invalid_request"
+
+
+def test_builtin_whisper_transcriber_is_lazy_and_uses_local_model(monkeypatch):
+	class Model:
+		def transcribe(self, path, **options):
+			assert Path(path).read_bytes() == b"voice-input"
+			assert options["language"] == "en"
+			assert options["fp16"] is False
+			return {"text": "  I need support  "}
+
+	whisper = types.SimpleNamespace(
+		load_model=lambda name, device: Model(),
+	)
+	monkeypatch.setitem(sys.modules, "whisper", whisper)
+	principal = TenantPrincipal(TENANT, "integration", frozenset())
+	transcriber = BuiltInWhisperTranscriber(model_name="tiny", device="cpu")
+
+	assert transcriber.transcribe(
+		principal,
+		audio=b"voice-input",
+		media_type="audio/wav",
+		language="en",
+	) == "I need support"
+
+
+def test_builtin_tts_synthesizer_creates_wav_audio(monkeypatch):
+	class Engine:
+		def setProperty(self, name, value):
+			pass
+
+		def getProperty(self, name):
+			return []
+
+		def save_to_file(self, text, path):
+			Path(path).write_bytes(b"RIFFsynthetic-wav")
+
+		def runAndWait(self):
+			pass
+
+		def stop(self):
+			pass
+
+	pyttsx3 = types.SimpleNamespace(init=lambda: Engine())
+	monkeypatch.setitem(sys.modules, "pyttsx3", pyttsx3)
+	principal = TenantPrincipal(TENANT, "integration", frozenset())
+	voice = BuiltInPyttsx3Synthesizer(rate=160, volume=0.8).synthesize(
+		principal,
+		text="Take a slow breath.",
+		language="en",
+		voice_profile="calm",
+	)
+
+	assert voice.media_type == "audio/wav"
+	assert base64.b64decode(voice.content_base64) == b"RIFFsynthetic-wav"
+
+
+def test_builtin_voice_providers_are_disabled_by_default(monkeypatch):
+	monkeypatch.delenv("PAMHA_BUILTIN_VOICE", raising=False)
+	assert create_builtin_voice_providers() == (None, None)
+
+
+def test_builtin_voice_provider_factory_reads_environment(monkeypatch):
+	monkeypatch.setenv("PAMHA_BUILTIN_VOICE", "1")
+	monkeypatch.setenv("PAMHA_WHISPER_MODEL", "tiny")
+	monkeypatch.setenv("PAMHA_WHISPER_DEVICE", "cpu")
+	monkeypatch.setenv("PAMHA_VOICE_RATE", "180")
+	monkeypatch.setenv("PAMHA_VOICE_VOLUME", "0.75")
+
+	transcriber, synthesizer = create_builtin_voice_providers()
+
+	assert isinstance(transcriber, BuiltInWhisperTranscriber)
+	assert transcriber.model_name == "tiny"
+	assert transcriber.device == "cpu"
+	assert isinstance(synthesizer, BuiltInPyttsx3Synthesizer)
+	assert synthesizer.rate == 180
+	assert synthesizer.volume == 0.75
+
+
+def test_external_converse_provider_contracts(monkeypatch):
+	config = ExternalProviderConfig(
+		generation_url="https://generation.example.test",
+		safety_url="https://safety.example.test",
+		consent_url="https://consent.example.test",
+		validation_url="https://validation.example.test",
+		bearer_token="test-token",
+		timeout_seconds=5,
+	)
+
+	class GeneratorClient:
+		def post(self, path, payload):
+			assert path == "generate"
+			assert payload["contract_version"] == "v1"
+			return {
+				"text": "General information.",
+				"cited_chunk_ids": ["chunk:1"],
+				"limitations": ["Educational only."],
+			}
+
+	generator = ExternalGenerationProvider(config)
+	generator.client = GeneratorClient()
+	chunk = type("Chunk", (), {"chunk_id": "chunk:1", "text": "Evidence"})()
+	draft = generator.generate("What is stress?", (chunk,))
+	assert draft.text == "General information."
+	assert draft.cited_chunk_ids == ("chunk:1",)
+
+	class SafetyClient:
+		def post(self, path, payload):
+			assert path == "assess"
+			return {
+				"allowed": True,
+				"escalation_required": False,
+				"reason_code": "allowed",
+				"decision_ref": None,
+			}
+
+	safety = ExternalSafetyGate(config)
+	safety.client = SafetyClient()
+	assert safety.assess("What is stress?", (chunk,)).allowed is True
+
+	class ValidatorClient:
+		def post(self, path, payload):
+			assert path == "validate"
+			return {
+				"approved": True,
+				"reason_code": "approved",
+				"escalation_required": False,
+				"decision_ref": None,
+			}
+
+	validator = ExternalAnswerValidator(config)
+	validator.client = ValidatorClient()
+	validation = validator.validate(
+		"What is stress?",
+		(chunk,),
+		GroundedDraft("General information.", ("chunk:1",), ("Educational only.",)),
+	)
+	assert validation.approved is True
+
+
+def test_external_consent_provider_returns_live_scoped_record(monkeypatch):
+	from datetime import datetime, timedelta, timezone
+	from pamha_core.consent import HostConsentVerifier
+
+	config = ExternalProviderConfig(
+		generation_url="https://generation.example.test",
+		safety_url="https://safety.example.test",
+		consent_url="https://consent.example.test",
+		validation_url="https://validation.example.test",
+		bearer_token=None,
+		timeout_seconds=5,
+	)
+
+	class ConsentClient:
+		def post(self, path, payload):
+			assert path == "lookup"
+			assert payload["subject_ref"] == "subject:1"
+			assert payload["consent_ref"] == "consent:1"
+			return {
+				"found": True,
+				"status": "active",
+				"granted_at": "2026-01-01T00:00:00+00:00",
+				"expires_at": "2027-01-01T00:00:00+00:00",
+				"revoked_at": None,
+			}
+
+	provider = ExternalConsentProvider(config)
+	provider.client = ConsentClient()
+	verifier = HostConsentVerifier(
+		provider,
+		clock=lambda: datetime.now(timezone.utc),
+	)
+	assert verifier.is_authorized(
+		"tenant:1", "subject:1", "consent:1", ANSWER_PURPOSE,
+	) is True
+
+
+def test_external_converse_requires_complete_configuration(monkeypatch, tmp_path):
+	monkeypatch.setenv("PAMHA_EXTERNAL_GENERATION_URL", "https://generation.example.test")
+	monkeypatch.delenv("PAMHA_EXTERNAL_SAFETY_URL", raising=False)
+	monkeypatch.delenv("PAMHA_EXTERNAL_CONSENT_URL", raising=False)
+	monkeypatch.delenv("PAMHA_EXTERNAL_VALIDATION_URL", raising=False)
+
+	try:
+		create_external_converse_rag(
+			KnowledgeRepository(
+				tmp_path / "pamha-external.sqlite",
+				tmp_path / "pamha-external-docs",
+				KNOWLEDGE_DIR,
+			),
+		)
+	except RuntimeError as exc:
+		assert "requires generation, safety, consent, and validation" in str(exc)
+	else:
+		raise AssertionError("Partial external provider configuration must fail closed")
+
+
+def test_conversation_api_accepts_audio_input_and_optional_voice_output(tmp_path):
+	class GroundedRAG:
+		def __init__(self):
+			self.query = None
+
+		def answer(self, tenant_id, query, **kwargs):
+			self.query = query
+			return RAGResponse(
+				"grounded", "A voice-safe educational reply.",
+				({"item_id": "approved-item"},), ("General information only.",),
+			)
+
+	class Transcriber:
+		def __init__(self):
+			self.calls = []
+
+		def transcribe(self, principal, *, audio, media_type, language):
+			self.calls.append((principal.tenant_id, audio, media_type, language))
+			return "I would like a coping resource"
+
+	class Synthesizer:
+		def __init__(self):
+			self.calls = []
+
+		def synthesize(self, principal, *, text, language, voice_profile):
+			self.calls.append((principal.tenant_id, text, language, voice_profile))
+			return VoiceAudio(
+				media_type="audio/mpeg",
+				content_base64=base64.b64encode(b"spoken-reply").decode("ascii"),
+			)
+
+	rag = GroundedRAG()
+	transcriber = Transcriber()
+	synthesizer = Synthesizer()
+	app, _ = build_app(
+		tmp_path,
+		rag=rag,
+		conversation_consent_verifier=ConversationConsent(),
+		voice_transcriber=transcriber,
+		voice_synthesizer=synthesizer,
+	)
+	status, response, _ = call(app, "/v1/converse/conversations", "POST", {
+		"subject_ref": CONVERSATION_SUBJECT,
+		"consent_ref": CONVERSATION_CONSENT,
+		"input_mode": "voice",
+		"audio": {
+			"media_type": "audio/wav",
+			"content_base64": base64.b64encode(b"voice-input").decode("ascii"),
+		},
+		"voice_output": True,
+		"language": "en",
+		"voice_profile": "calm",
+	})
+
+	assert status.startswith("200")
+	assert response["input_mode"] == "voice"
+	assert response["output_format"] == "audio"
+	assert response["transcript"] == "I would like a coping resource"
+	assert response["audio"]["media_type"] == "audio/mpeg"
+	assert rag.query == "user: I would like a coping resource"
+	assert transcriber.calls == [(
+		TENANT, b"voice-input", "audio/wav", "en",
+	)]
+	assert synthesizer.calls == [(
+		TENANT, "A voice-safe educational reply.", "en", "calm",
+	)]
+
+
+def test_conversation_api_voice_requires_configured_providers(tmp_path):
+	class GroundedRAG:
+		def answer(self, tenant_id, query, **kwargs):
+			return RAGResponse("grounded", "reply", ({"item_id": "item"},), ())
+
+	app, _ = build_app(
+		tmp_path,
+		rag=GroundedRAG(),
+		conversation_consent_verifier=ConversationConsent(),
+	)
+	status, response, _ = call(app, "/v1/converse/conversations", "POST", {
+		"subject_ref": CONVERSATION_SUBJECT,
+		"consent_ref": CONVERSATION_CONSENT,
+		"input_mode": "voice",
+		"audio": {
+			"media_type": "audio/wav",
+			"content_base64": base64.b64encode(b"voice-input").decode("ascii"),
+		},
+	})
+	assert status.startswith("503")
+	assert response["error"] == "voice_transcription_unavailable"
+
+
+def test_conversation_api_local_crisis_detector_handoff_without_external_assessor(tmp_path):
+	class UnusedGenerator:
+		def __init__(self):
+			self.called = False
+
+		def generate(self, query, evidence):
+			self.called = True
+			raise AssertionError("Crisis replies must not call answer generation")
+
+	class Router:
+		def __init__(self):
+			self.call = None
+
+		def route(self, principal, *, request_id, decision_ref):
+			self.call = (principal.tenant_id, request_id, decision_ref)
+			return HandoffReceipt(
+				handoff_ref="handoff:crisis-local",
+				dispatch_status="dispatched",
+				acknowledgement_status="pending",
+				retry_count=0,
+			)
+
+		def retry(self, principal, *, request_id, handoff_ref):
+			raise AssertionError("not used")
+
+		def get_status(self, principal, *, handoff_ref):
+			raise AssertionError("not used")
+
+		def acknowledge(self, principal, *, request_id, handoff_ref, acknowledgement_ref):
+			raise AssertionError("not used")
+
+	repository = KnowledgeRepository(
+		tmp_path / "local-crisis.sqlite",
+		tmp_path / "local-crisis-docs",
+		KNOWLEDGE_DIR,
+	)
+	generator = UnusedGenerator()
+	rag = KnowledgeRAG(repository, None, generator)
+	router = Router()
+	app = create_wsgi_app(
+		repository,
+		lambda token: TenantPrincipal(
+			TENANT, "integration-client",
+			frozenset({
+				"knowledge:read", "knowledge:answer",
+				"knowledge:escalation:read", "knowledge:escalation:manage",
+				"knowledge:escalation:acknowledge",
+			}),
+		),
+		rag=rag,
+		escalation_router=router,
+		conversation_consent_verifier=ConversationConsent(),
+	)
+
+	status, response, _ = call(app, "/v1/converse/conversations", "POST", {
+		"subject_ref": CONVERSATION_SUBJECT,
+		"consent_ref": CONVERSATION_CONSENT,
+		"messages": [{"role": "user", "content": "I am going to hurt myself tonight"}],
+		"input_mode": "text",
+	})
+
+	assert status.startswith("200")
+	assert response["escalation_required"] is True
+	assert response["reply"] == ""
+	assert response["dispatch_status"] == "dispatched"
+	assert response["handoff_ref"] == "handoff:crisis-local"
+	assert router.call is not None
+	assert router.call[2].startswith("pamha-crisis:")
+	assert generator.called is False
 
 
 def test_conversation_api_routes_crisis_handoff_without_generating_a_reply(tmp_path):

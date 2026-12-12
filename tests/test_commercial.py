@@ -8,9 +8,10 @@ from decimal import Decimal
 import pytest
 
 from pamha_core.commercial import (
-	CommercialError,
+	EMPLOYER_INSIGHTS_OPERATION_WEIGHTS,
 	INITIAL_OPERATION_WEIGHTS,
 	INITIAL_PLANS,
+	CommercialError,
 	SubscriptionStatus,
 	authorize_plan_use,
 	credit_overage,
@@ -21,8 +22,8 @@ from pamha_core.commercial import (
 	invoice_total,
 	mau_monthly_fee,
 	operation_credits,
-	public_catalog,
 	pseudonymous_subject_digest,
+	public_catalog,
 	required_credits,
 	subscription_price,
 	token_credits,
@@ -52,7 +53,13 @@ def test_subscription_pricing_and_unpublished_catalogue():
 def test_operation_and_token_credit_rates_are_configurable():
 	assert operation_credits("wellbeing_indicator") == 1
 	assert operation_credits("complex_intelligence_synthesis") == 15
-	assert len(INITIAL_OPERATION_WEIGHTS) == 7
+	assert {
+		name: INITIAL_OPERATION_WEIGHTS[name]
+		for name in EMPLOYER_INSIGHTS_OPERATION_WEIGHTS
+	} == EMPLOYER_INSIGHTS_OPERATION_WEIGHTS
+	assert initial_pricing_catalogue()["operation_credit_weights"][
+		"employer_insights_report_read"
+	] == 3
 	assert token_credits(1, 0) == 1
 	assert token_credits(1_000, 1_000) == 5
 	assert token_credits(1_001, 251) == 4

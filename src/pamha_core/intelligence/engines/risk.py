@@ -1,4 +1,4 @@
-"""Fail-closed risk-intelligence engine backed only by an external assessor."""
+"""Fail-closed risk-intelligence engine with local crisis screening."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pamha_core.recommendations.intelligence.contracts import (
 	SafetyDirective,
 )
 from pamha_core.safety import HostSafetyEscalationRouter, PAMHASafetyProvider
+from pamha_core.safety.crisis import CrisisDetector
 
 from ..api import EngineOperation
 from ..contracts import (
@@ -33,7 +34,7 @@ RISK_PURPOSE = "risk_intelligence"
 RISK_ASSESSMENT_MAX_AGE = timedelta(seconds=300)
 _REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 RISK_LIMITATIONS = (
-	"This service exposes only externally assessed decisions and does not perform detection or diagnosis.",
+	"This service may use explicit-phrase crisis screening and externally assessed decisions; neither performs clinical diagnosis.",
 	"Escalation dispatch is host-owned; a routing receipt does not confirm human acknowledgement or response.",
 )
 
@@ -47,6 +48,7 @@ class RiskIntelligenceEngine:
 		assessment_store=None,
 		consent_verifier: EngineConsentVerifier | None = None,
 		escalation_router: HostSafetyEscalationRouter | None = None,
+		crisis_detector: CrisisDetector | None = None,
 	):
 		if safety_provider is not None and assessment_store is not None:
 			raise ValueError("Supply either safety_provider or assessment_store, not both")
@@ -60,14 +62,21 @@ class RiskIntelligenceEngine:
 			getattr(escalation_router, "route", None)
 		):
 			raise ValueError("escalation_router must implement route")
+		if crisis_detector is not None and not callable(
+			getattr(crisis_detector, "detect", None)
+		):
+			raise ValueError("crisis_detector must implement detect")
 		self.safety_provider = safety_provider
 		self.consent_verifier = consent_verifier
 		self.escalation_router = escalation_router
+		self.crisis_detector = crisis_detector or CrisisDetector()
 
 	def evaluate(
 		self,
 		context: EngineRequestContext,
 		consent_verifier=None,
+		*,
+		crisis_text: str | None = None,
 	) -> EngineResponse:
 		if not isinstance(context, EngineRequestContext):
 			raise TypeError("context must be an EngineRequestContext")
@@ -80,6 +89,21 @@ class RiskIntelligenceEngine:
 
 		if context.subject_ref is None:
 			raise RuntimeError("Risk intelligence requires a subject_ref and consent_ref")
+		if crisis_text is not None:
+			if not isinstance(crisis_text, str):
+				raise ValueError("crisis_text must be a string")
+			if len(crisis_text) > 16_000:
+				raise ValueError("crisis_text exceeds the configured character limit")
+			crisis = self.crisis_detector.detect(crisis_text)
+			if crisis.detected:
+				now = datetime.now(timezone.utc)
+				directive = SafetyDirective(
+					action=SafetyAction.ESCALATE,
+					decision_ref=crisis.decision_ref,
+					policy_version="pamha-local-crisis-detection-v1",
+					checked_at=now,
+				)
+				return self._route_escalation(context, directive)
 		if self.safety_provider is None:
 			return EngineResponse(
 				RISK_ENGINE_ID,
@@ -212,8 +236,14 @@ class RiskIntelligenceEngine:
 		self,
 		context: EngineRequestContext,
 		consent_verifier=None,
+		*,
+		crisis_text: str | None = None,
 	) -> EngineResponse:
-		return self.evaluate(context, consent_verifier)
+		return self.evaluate(
+			context,
+			consent_verifier,
+			crisis_text=crisis_text,
+		)
 
 	def operations(self) -> tuple[EngineOperation, ...]:
 		if self.consent_verifier is None:
@@ -229,7 +259,14 @@ class RiskIntelligenceEngine:
 				consent_verifier=self.consent_verifier,
 				request_data_schema={
 					"type": "object",
-					"maxProperties": 0,
+					"properties": {
+						"text": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 16000,
+						},
+					},
+					"maxProperties": 1,
 					"additionalProperties": False,
 				},
 			),
@@ -242,9 +279,9 @@ class RiskIntelligenceEngine:
 	) -> EngineResponse:
 		if not isinstance(data, Mapping):
 			raise TypeError("risk assessment data must be an object")
-		if set(data):
+		if set(data) - {"text"}:
 			raise ValueError("Risk assessment data contains unsupported fields")
-		return self.evaluate(context)
+		return self.evaluate(context, crisis_text=data.get("text"))
 
 
 PAMHARiskEngine = RiskIntelligenceEngine

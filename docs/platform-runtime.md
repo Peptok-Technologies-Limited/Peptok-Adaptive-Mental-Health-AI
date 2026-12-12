@@ -14,8 +14,8 @@ def build_application(*, settings, secrets):
     # Resolve required credentials through secrets.get_secret("NAME").
     # Configure the ten intelligence engines and their approved providers.
     # Construct one PostgresTenantRateLimiter using the shared database adapter.
-    # Build each mounted protected API via application_factories; each factory
-    # receives that same limiter as rate_limiter.
+    # Build each mounted protected API, including Memory, via
+    # application_factories; each factory receives that same limiter.
     # Return create_pamha_platform_wsgi_app(..., applications={},
     #     application_factories=..., rate_limiter=shared_limiter).
     ...
@@ -53,9 +53,11 @@ The composer creates one tenant-bound `PostgresDatabase`, one shared
 `PostgresTenantRateLimiter`, the durable `PostgresSecurityAuditSink`, and a
 `PostgresKnowledgeVectorIndex`, then passes them through the same runtime
 context to every service builder. Startup fails
-unless all ten engines, all required mounted APIs, shared durable encrypted
-idempotency storage, tenant-isolation/data-protection declarations, and
-per-service readiness checks are supplied. The Knowledge provider must declare
+unless all ten engines, all required mounted APIs (including Memory), shared
+durable encrypted idempotency storage, tenant-isolation/data-protection
+declarations, and per-service readiness checks are supplied. The Memory
+provider must use a durable, tenant-isolated, encrypted State Model repository
+and verify its consent dependencies. The Knowledge provider must declare
 that it uses the shared PostgreSQL vector index. These provider declarations
 are startup gates, not independent proof of adapter behavior. Readiness checks
 run before the application is returned and continue to back `/health/ready`.
@@ -131,7 +133,7 @@ process responsiveness. `GET /health/ready` reports configured service
 composition; deployment-provided checks must verify actual dependencies and
 providers. Mounted applications without checks are reported as `unknown`.
 The production platform composition requires inference, engines, insights,
-knowledge, recommendations, and scores; assessment operations are also
+knowledge, Memory, recommendations, and scores; assessment operations are also
 available through the configured engine application.
 `GET /metrics` exports the gateway's aggregate Prometheus metrics when a
 deployment supplies a metrics authorizer; otherwise it preserves the existing
@@ -270,10 +272,14 @@ fail closed as unavailable. All built-in subject-scoped service checks use the
 same verifier contract in hosted environments. PAMHA does not cache, issue, or
 revoke host consent.
 
-Both `/v1/knowledge/answer` and `/v1/knowledge/conversations` require the
-configured host consent verifier and `subject_ref`/`consent_ref` for the shared
-`pamha.knowledge.answer` purpose. Consent is checked before grounded answer
-processing; conversation history remains stateless.
+PAMHA-Converse exposes `/v1/converse/conversations` as its canonical route;
+`/v1/knowledge/conversations` is retained as a compatibility reference route.
+Both require the configured host consent verifier and `subject_ref`/`consent_ref`
+for the shared `pamha.knowledge.answer` purpose. The Converse path also requires
+configured external generation, trusted safety assessment, and independent
+answer validation. Consent is checked before grounded answer processing;
+conversation history remains stateless. Missing or unavailable providers fail
+closed before an ordinary reply is returned.
 
 Knowledge escalation dispatch is delegated to an injected host-owned workflow.
 Its `route` operation must be idempotent on request ID, persist provider

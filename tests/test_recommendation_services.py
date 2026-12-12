@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,6 +10,7 @@ from pamha_core.recommendations import (
 	ProfessionalHelpService,
 	SQLiteRecommendationRepository,
 	SupportGroupsService,
+	SupportResourceDirectory,
 )
 from pamha_core.recommendations.services import (
 	DATA_PURPOSE_COPING,
@@ -160,6 +162,29 @@ def content_record(content_id="content-1"):
 	}
 
 
+def practical_support_record(resource_id="support-1", **overrides):
+	record = {
+		"resource_id": resource_id,
+		"title": "Configured practical support",
+		"description": "A test-only configured support resource.",
+		"category": "housing",
+		"language": "en",
+		"locale": "en-GB",
+		"jurisdiction": "GB",
+		"region": "GB-ENG",
+		"cultural_contexts": ["community:test"],
+		"source": {"name": "Test authority", "reference": "source:test"},
+		"verified_at": NOW.isoformat(),
+		"verification_status": "verified",
+		"verification_ref": "check:test",
+		"eligibility": {"status": "eligible", "criteria": ["adults"]},
+		"status": "active",
+		"resource_url": "https://example.test/support",
+	}
+	record.update(overrides)
+	return record
+
+
 def test_content_catalogue_requires_independent_source_rights_and_editorial_gates(
 	repository, principal,
 ):
@@ -206,6 +231,77 @@ def test_content_is_tenant_isolated_and_rejects_unsafe_urls(repository, principa
 	invalid["resource_url"] = "http://example.test/"
 	with pytest.raises(ValueError, match="HTTPS"):
 		service.create(principal, TENANT, invalid)
+
+
+def test_practical_support_resources_match_language_jurisdiction_and_region(principal):
+	service = SupportResourceDirectory([
+		practical_support_record(),
+		practical_support_record(
+			"support-wrong-region", region="GB-SCT",
+		),
+		practical_support_record(
+			"support-wrong-language", language="cy", locale="cy-GB",
+		),
+	])
+	result = service.search(
+		principal, TENANT, language="en", locale="en-GB",
+		jurisdiction="GB", region="GB-ENG", cultural_context="community:test",
+	)
+	assert result["status"] == "available"
+	assert [item["resource_id"] for item in result["items"]] == ["support-1"]
+	assert service.search(
+		principal, TENANT, language="en", locale="en-GB",
+		jurisdiction="GB", region="GB-ENG", cultural_context="community:other",
+	)["items"] == []
+
+
+def test_practical_support_excludes_stale_unverified_and_ineligible_records(principal):
+	service = SupportResourceDirectory([
+		practical_support_record(),
+		practical_support_record(
+			"support-stale",
+			verified_at=(NOW - timedelta(days=91)).isoformat(),
+		),
+		practical_support_record(
+			"support-unverified", verification_status="unverified",
+		),
+		practical_support_record("support-inactive", status="inactive"),
+		practical_support_record(
+			"support-ineligible",
+			eligibility={"status": "unknown", "criteria": ["adults"]},
+		),
+	])
+	result = service.search(
+		principal, TENANT, language="en", locale="en-GB",
+		jurisdiction="GB", region="GB-ENG",
+	)
+	assert [item["resource_id"] for item in result["items"]] == ["support-1"]
+
+
+def test_practical_support_empty_configuration_is_an_explicit_no_match(principal):
+	result = SupportResourceDirectory().search(
+		principal, TENANT, language="en", locale="en-GB",
+		jurisdiction="GB", region="GB-ENG",
+	)
+	assert result == {
+		"status": "no_match",
+		"reason": "no_eligible_matches",
+		"items": [],
+	}
+
+
+def test_practical_support_directory_loads_operator_json_configuration(tmp_path, principal):
+	config_path = tmp_path / "resources.json"
+	config_path.write_text(json.dumps({
+		"max_verification_age_days": 90,
+		"resources": [practical_support_record()],
+	}), encoding="utf-8")
+	service = SupportResourceDirectory.from_json(config_path)
+	result = service.search(
+		principal, TENANT, language="en", locale="en-GB",
+		jurisdiction="GB", region="GB-ENG",
+	)
+	assert [item["resource_id"] for item in result["items"]] == ["support-1"]
 
 
 def test_coping_tools_are_consent_gated_private_editable_and_deletable(

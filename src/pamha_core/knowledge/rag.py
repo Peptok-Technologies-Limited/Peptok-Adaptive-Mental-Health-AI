@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ..safety.crisis import CrisisDetection, CrisisDetector
 from .repository import KnowledgeChunk, KnowledgeRepository
 
 if TYPE_CHECKING:
@@ -110,15 +111,21 @@ class KnowledgeRAG:
 	def __init__(
 		self, repository: KnowledgeRepository, safety_gate: SafetyGate | None,
 		generator: AnswerGenerator, answer_validator: AnswerValidator | None = None,
+		*, crisis_detector: CrisisDetector | None = None,
 	):
 		if answer_validator is not None and not callable(
 			getattr(answer_validator, "validate", None)
 		):
 			raise TypeError("answer_validator must implement validate")
+		if crisis_detector is not None and not callable(
+			getattr(crisis_detector, "detect", None)
+		):
+			raise TypeError("crisis_detector must implement detect")
 		self.repository = repository
 		self.safety_gate = safety_gate
 		self.generator = generator
 		self.answer_validator = answer_validator
+		self.crisis_detector = crisis_detector or CrisisDetector()
 
 	@staticmethod
 	def _safety_unavailable() -> RAGResponse:
@@ -132,6 +139,25 @@ class KnowledgeRAG:
 	def _assess_safety(
 		self, query: str, context: tuple[KnowledgeChunk, ...],
 	) -> SafetyAssessment | None:
+		if context == ():
+			try:
+				crisis = self.crisis_detector.detect(query)
+			except Exception as exc:
+				_LOGGER.error(
+					"Local crisis detection failed error_type=%s",
+					type(exc).__name__,
+				)
+				return None
+			if not isinstance(crisis, CrisisDetection):
+				_LOGGER.error("Local crisis detector returned an invalid result")
+				return None
+			if crisis.detected:
+				return SafetyAssessment(
+					allowed=False,
+					escalation_required=True,
+					reason_code=f"crisis_{crisis.category}",
+					decision_ref=crisis.decision_ref,
+				)
 		if self.safety_gate is None:
 			return None
 		try:

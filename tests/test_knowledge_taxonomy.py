@@ -38,8 +38,9 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 		],
 		"Addictions and Compulsive Behaviours": [
 			"Addictions Treatment", "Alcohol Addiction Treatment", "Binge Drinking",
-			"Gambling Addiction", "Pornography Addiction Treatment", "Sex Addiction",
-			"Smoking Cessation", "Substance Abuse",
+			"Gambling Addiction", "Support for Problematic Pornography Use",
+			"Compulsive Sexual Behaviour Concerns", "Smoking Cessation",
+			"Substance Use and Addictive Disorders",
 		],
 		"Anger, Impulse and Behavioural Disorders": [
 			"Anger Management", "Impulse control disorders", "Limerence",
@@ -48,11 +49,11 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 		"Anxiety and Stress-Related Conditions": [
 			"Anxiety", "Depersonalisation and Derealisation (DPDR)",
 			"Fear of Public Speaking", "Generalised Anxiety Disorder (GAD)",
-			"Health anxiety", "Panic Attacks", "Perfectionism", "Phobias",
+			"Panic Attacks", "Perfectionism", "Phobias",
 			"Social Anxiety", "Stress",
 		],
 		"Eating and Body Image Disorders": [
-			"Anorexia", "Binge Eating Disorder", "Body Dysmorphic Disorder",
+			"Anorexia Nervosa", "Binge Eating Disorder", "Body Dysmorphic Disorder",
 			"Bulimia Treatment", "Eating Disorders", "Weight Loss",
 		],
 		"Grief, Loss and Bereavement": ["Bereavement", "Grief"],
@@ -63,21 +64,20 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 			"Paranoid personality disorder", "Personality Disorders (PD)",
 		],
 		"Neurodevelopmental and Learning Disorders": [
-			"ADHD/ADD", "Autism Spectrum Disorder (ASD)", "Dyscalculia Assessment",
+			"Attention-Deficit/Hyperactivity Disorder (ADHD)",
+			"Autism Spectrum Disorder (ASD)", "Dyscalculia Assessment",
 			"Dysgraphia Assessment", "Dyslexia", "Learning difficulties",
 			"Neurobehavioral Disorders Treatment",
 		],
 		"Other Psychological Conditions": [
-			"Dementia Assessment", "Dissociation", "Selective Mutism",
+			"Dissociation", "Selective Mutism",
 			"Seasonal Affective Disorder (SAD)", "Psychosomatic Symptoms",
-			"Physical conditions treatment", "Codependency", "Depression",
+			"Codependency", "Depression",
 			"Developmental disorders", "Dissociative Identity Disorder (DID)",
-			"Distress & Crisis information", "Obsessive Compulsive Disorders",
-			"Pain Management", "Post Natal Depression (PND)",
-			"Tics And Tourette’s Syndrome",
+			"Distress & Crisis information", "Pain Management", "Tic Disorders",
 		],
 		"Psychotic and Severe Mental Health Conditions": [
-			"Paranoia, Schizophrenia and Psychosis", "Munchausen Syndrome",
+			"Psychosis", "Munchausen Syndrome",
 		],
 		"Self-esteem and Emotional Issues": [
 			"Emotional difficulties", "Jealousy", "Narcissistic Abuse", "Self Harm",
@@ -89,7 +89,10 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 			"Psychosexual Disorders", "Relationship Break up", "Relationship Issues",
 			"Sexual Abuse / Rape", "Vaginismus Treatment",
 		],
-		"Sleep and Fatigue": ["Chronic Fatigue Syndrome", "Insomnia", "Sleep Disorders"],
+		"Sleep and Fatigue": [
+			"Myalgic Encephalomyelitis/Chronic Fatigue Syndrome (ME/CFS)",
+			"Insomnia", "Sleep Disorders",
+		],
 		"Trauma and PTSD": [
 			"Post Traumatic Stress Disorder (PTSD)",
 			"Psychological Treatment for Medical Trauma",
@@ -116,18 +119,21 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 		"Insomnia Treatment",
 		"Psychological Treatment for Medical Trauma",
 		"Weight Loss",
+		"Internet Gaming Addiction",
 	]
 
-	assert len(categories) == 15
-	assert len(issues) == 83
-	assert len(labels) == 20
-	assert {
+	assert len(categories) == 26
+	assert len(labels) == 21
+	actual_titles = {
 		category["name"]: [issue["canonical_name"] for issue in category["issues"]]
 		for category in categories
-	} == expected_titles
+	}
+	assert set(expected_titles).issubset(actual_titles)
+	for category_name, titles in expected_titles.items():
+		assert set(titles).issubset(actual_titles[category_name])
 	assert [label["title"] for label in labels] == expected_listing_titles
-	assert len({issue["item_id"] for issue in issues}) == 83
-	assert len({issue["canonical_name"].casefold() for issue in issues}) == 83
+	assert len({issue["item_id"] for issue in issues}) == len(issues)
+	assert len({issue["canonical_name"].casefold() for issue in issues}) == len(issues)
 	assert {label["title"] for label in labels}.intersection(
 		issue["canonical_name"] for issue in issues
 	)
@@ -159,7 +165,7 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 			"Generalised Anxiety Disorder (GAD)",
 		],
 		"Obsessive Compulsive Disorder Treatment": [
-			"Obsessive Compulsive Disorders",
+			"Obsessive-Compulsive Disorder (OCD)",
 		],
 		"Post Traumatic Stress Disorder (PTSD) and Trauma": [
 			"Post Traumatic Stress Disorder (PTSD)",
@@ -168,9 +174,9 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 		"Stress Management": ["Stress"],
 		"Depression Treatment": ["Depression"],
 		"Bipolar Disorder Treatment": ["Bipolar Disorder"],
-		"Postnatal Depression Treatment": ["Post Natal Depression (PND)"],
+		"Postnatal Depression Treatment": ["Postpartum Depression"],
 		"Attention Deficit Disorder ADD/ADHD – Assessments and Information": [
-			"ADHD/ADD",
+			"Attention-Deficit/Hyperactivity Disorder (ADHD)",
 		],
 		"Autism Spectrum Disorder (ASD)": ["Autism Spectrum Disorder (ASD)"],
 		"Grief and loss Therapy": ["Grief", "Bereavement"],
@@ -184,7 +190,65 @@ def test_mental_health_issue_catalogue_preserves_titles_and_separates_listing_la
 			"Psychological Treatment for Medical Trauma",
 		],
 		"Weight Loss": ["Weight Loss"],
+		"Internet Gaming Addiction": ["Gaming Disorder"],
 	}
+
+
+def test_expanded_issue_catalogue_separates_conditions_topics_and_services(
+	registry: TaxonomyRegistry,
+):
+	catalogue = registry.issue_catalog
+	categories = {category["id"]: category for category in catalogue["categories"]}
+	expected_categories = {
+		"child_adolescent_mental_health",
+		"caregiver_family_mental_health",
+		"mens_mental_health",
+		"mental_health_treatment_recovery",
+		"neurocognitive_disorders",
+		"obsessive_compulsive_related_disorders",
+		"psychological_symptoms_experiences",
+		"somatic_health_related_psychological_conditions",
+		"trauma_abuse_adverse_experiences",
+		"womens_reproductive_mental_health",
+		"suicide_prevention_crisis_support",
+	}
+	assert expected_categories.issubset(categories)
+
+	issues = {
+		issue["item_id"]: (category["id"], issue)
+		for category in categories.values()
+		for issue in category["issues"]
+	}
+	expected_records = {
+		"major-depressive-disorder": ("mood_personality_disorders", "condition"),
+		"panic-disorder": ("anxiety_stress_related_conditions", "condition"),
+		"prolonged-grief-disorder": ("grief_loss_bereavement", "condition"),
+		"obsessive-compulsive-disorders": (
+			"obsessive_compulsive_related_disorders", "condition",
+		),
+		"gaming-disorder": ("addictions_compulsive_behaviours", "condition"),
+		"complex-post-traumatic-stress-disorder-c-ptsd": ("trauma_ptsd", "condition"),
+		"emotional-numbness": ("psychological_symptoms_experiences", "topic"),
+		"premenstrual-dysphoric-disorder-pmdd": (
+			"womens_reproductive_mental_health", "condition",
+		),
+		"mild-cognitive-impairment": ("neurocognitive_disorders", "condition"),
+		"suicidal-thoughts": ("suicide_prevention_crisis_support", "support_information"),
+		"cognitive-behavioural-therapy": (
+			"mental_health_treatment_recovery", "professional_service",
+		),
+	}
+	for item_id, (category_id, record_type) in expected_records.items():
+		actual_category, issue = issues[item_id]
+		assert actual_category == category_id
+		assert issue["record_type"] == record_type
+	assert issues["sex-addiction"][1]["record_type"] == "topic"
+	assert issues["compulsive-sexual-behaviour-disorder-csbd"][1]["record_type"] == "condition"
+	assert issues["pornography-addiction-treatment"][1]["canonical_name"] == (
+		"Support for Problematic Pornography Use"
+	)
+	assert "physical-conditions-treatment" not in issues
+	assert all(issue["knowledge_status"] == "taxonomy_only" for _, issue in issues.values())
 
 
 def test_issue_catalogue_records_validate_against_structured_record_schema(

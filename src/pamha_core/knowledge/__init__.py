@@ -17,6 +17,21 @@ from .repository import (
 	KnowledgeRepository,
 	KnowledgeRetrievalLimitError,
 )
+from .api import VoiceAudio, VoiceSynthesisProvider, VoiceTranscriptionProvider
+from .voice import (
+	BuiltInPyttsx3Synthesizer,
+	BuiltInWhisperTranscriber,
+	create_builtin_voice_providers,
+)
+from .external import (
+	ExternalAnswerValidator,
+	ExternalConsentProvider,
+	ExternalGenerationProvider,
+	ExternalJsonClient,
+	ExternalProviderConfig,
+	ExternalSafetyGate,
+	create_external_converse_rag,
+)
 
 __all__ = [
 	"EmbeddingProvider",
@@ -35,4 +50,17 @@ __all__ = [
 	"SafetyAssessment",
 	"SentenceTransformerProvider",
 	"TaxonomyRegistry",
+	"VoiceAudio",
+	"VoiceSynthesisProvider",
+	"VoiceTranscriptionProvider",
+	"BuiltInPyttsx3Synthesizer",
+	"BuiltInWhisperTranscriber",
+	"create_builtin_voice_providers",
+	"ExternalAnswerValidator",
+	"ExternalConsentProvider",
+	"ExternalGenerationProvider",
+	"ExternalJsonClient",
+	"ExternalProviderConfig",
+	"ExternalSafetyGate",
+	"create_external_converse_rag",
 ]

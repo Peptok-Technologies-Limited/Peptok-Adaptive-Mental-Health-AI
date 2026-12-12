@@ -5,8 +5,6 @@ import json
 import uuid
 from decimal import Decimal
 
-import pytest
-
 from pamha_core.commercial import Plan
 from pamha_core.commercial_enforcement import (
 	CommercialEnforcementMiddleware,
@@ -14,7 +12,6 @@ from pamha_core.commercial_enforcement import (
 )
 from pamha_core.commercial_store import CreditReservation, PostgresCommercialStore
 from pamha_core.integration import TenantPrincipal
-
 
 TENANT = "tenant-commercial-test"
 
@@ -32,6 +29,7 @@ class Store(PostgresCommercialStore):
 			"operation_weights": {
 				"short_descriptive_insight": 3,
 				"longitudinal_wellbeing_analysis": 10,
+				"employer_insights_report_read": 3,
 			},
 			"input_pic_per_1000": Decimal("1"),
 			"output_pic_per_1000": Decimal("4"),
@@ -135,6 +133,25 @@ def test_commercial_gateway_requires_idempotency_for_writes():
 
 	assert response["status"].startswith("422 ")
 	assert not any(call[0] == "reserve" for call in store.calls)
+
+
+def test_commercial_gateway_supports_insight_reads_without_correlation_header():
+	store = Store()
+	path = "/v1/enterprise-insights"
+	app = _middleware(
+		store,
+		policies=(CommercialRoutePolicy(
+			path, "employer_insights", "employer_insights_report_read",
+		),),
+	)
+
+	response = _request(app, path=path, method="GET")
+
+	assert response["status"].startswith("200 ")
+	reservation = store.calls[1]
+	assert reservation[2].startswith(path + ":")
+	assert reservation[4] == 3
+	assert store.calls[2][3] == 3
 
 
 def test_commercial_gateway_fails_closed_for_unconfigured_routes():

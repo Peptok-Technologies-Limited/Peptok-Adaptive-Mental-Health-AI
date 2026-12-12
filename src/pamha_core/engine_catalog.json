@@ -244,8 +244,9 @@
       ],
       "related_packages": ["pamha_core.recommendations.services"],
       "responsibilities": [
-        "Represent consented social-support needs and preferences with privacy-preserving identifiers.",
-        "Match eligible peer-support, community, and professional opportunities.",
+        "Apply an explicit Social Support Theory framework for emotional, instrumental, informational, and appraisal support.",
+        "Use opt-in, consented, provenance-filtered State Model context to refine support matching.",
+        "Match and explain eligible support-group options using deterministic structured rules.",
         "Support referral and connection workflows without exposing unnecessary relationship data."
       ],
       "current_routes": ["/v1/engines/social_support/matches"],
@@ -254,12 +255,14 @@
         "/v1/engines/social_support/resources",
         "/v1/engines/social_support/referrals"
       ],
-      "current_dependencies": ["recommendation_services"],
+      "current_dependencies": ["recommendation_services", "longitudinal_state_model"],
       "target_dependencies": ["mental_health_knowledge", "risk_intelligence"],
       "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
       "mounted_services": ["recommendations", "engines"],
       "limitations": [
-        "The service reuses current recommendation support catalogs and requires their eligibility, moderation, verification, and safety providers."
+        "Saved context is opt-in and requires separate State Model read authorization and longitudinal-state consent; only direct-report and user-preference codes are used.",
+        "Support needs are not inferred from free text, and match ordering is not a probability, clinical judgment, or measured wellbeing outcome.",
+        "The service reuses current recommendation support catalogs and requires their eligibility, moderation, verification, and safety providers; referral workflows remain integration work."
       ]
     },
     {
@@ -273,15 +276,21 @@
         "Identify appropriately aggregated organisational trends without returning individual-level mental-health data.",
         "Enforce minimum cohort thresholds, purpose restrictions, and role-based access."
       ],
-      "current_routes": ["/v1/engines/enterprise_intelligence/insights"],
+      "current_routes": [
+        "/v1/engines/enterprise_intelligence/insights",
+        "/v1/enterprise-insights",
+        "/v1/enterprise-insights/observations"
+      ],
       "related_routes": [],
       "proposed_routes": ["/v1/engines/enterprise_intelligence/programme-evaluations"],
       "current_dependencies": [],
       "target_dependencies": ["longitudinal_intelligence", "recommendation"],
       "shared_services": ["tenant_security", "consent_privacy", "audit_observability"],
-      "mounted_services": ["engines"],
+      "mounted_services": ["engines", "employer_insights"],
       "limitations": [
         "Aggregate provider must return fixed tenant-level cohorts; small cohorts are suppressed and individual records are never returned.",
+        "Employer Insights is provisional, not clinically validated, and returns qualitative results only.",
+        "Programme uptake remains insufficient_evidence until an approved data source is configured.",
         "Privacy thresholds do not alone establish differential privacy or eliminate all disclosure risk."
       ]
     }

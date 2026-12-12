@@ -29,17 +29,43 @@ Use the [intelligence documentation](../intelligence/README.md) for fact provena
 
 The API does not include tenant registration/credential issuance, consent creation/withdrawal, production usage analytics, or cursor-based pagination. The integrating operator provisions the `TenantPrincipal`, scopes, consent verifier, and tenant policy out of band. The limited reference evaluation reports are described below; do not treat liveness or `GET /status` as usage or readiness reporting.
 
+## Practical support resources
+
+`GET /resources?language=...&locale=...&jurisdiction=...&region=...&category=...&cultural_context=...` uses an optional injected `SupportResourceDirectory` and the existing `recommendations:content:read` scope. The deployment-configured catalog is defined by [practical-support-resource.schema.json](../schemas/practical-support-resource.schema.json); the starter configuration at `configs/practical_support_resources.json` deliberately contains no resources. Results require exact language, jurisdiction, and region matches (and exact locale and operator-defined cultural-context tag when provided), active status, explicit eligible status, verified status, and a verification timestamp within the configured maximum age (90 days by default). If no directory is injected, the API returns HTTP 503 with `status: "unavailable"` and `reason: "not_configured"`. A configured directory with no eligible matches returns HTTP 200 with `status: "no_match"` and an empty `items` array.
+
+This is discovery plumbing only: PAMHA supplies no local service listings and makes no claim that any resource, translation, or clinical content has been reviewed. Deployers must populate the catalog from authoritative sources, independently verify provenance, availability, eligibility and regional/language fit, and keep verification timestamps current. Eligibility criteria are catalog metadata, not an individualized eligibility determination.
+
 ## Evaluation events and reports
 
-These routes are available only when `RecommendationEvaluationAnalytics` is injected. Event writes require the `recommendations:evaluation:events:write` scope and current consent for `pamha.recommendations.evaluation_analytics`. Reports require `recommendations:evaluation:reports:read`; event records are tenant-scoped and the minimum-cohort setting suppresses small-cohort results. Reports accept only one complete, closed UTC calendar month (`since` inclusive and `until` exclusive); omitting both selects the prior month. A monthly release is persisted once with query and policy identities; it returns tenant-wide event and distinct-subject totals only, with no subgroup breakdowns. The accepted event object is defined in [event.schema.json](../evaluation/event.schema.json); unknown fields and narrative/free-text are rejected.
+These routes are available only when the corresponding evaluation service is injected. Event writes require the `recommendations:evaluation:events:write` scope and current consent for `pamha.recommendations.evaluation_analytics`. Event reports require `recommendations:evaluation:reports:read`; event records are tenant-scoped and the minimum-cohort setting suppresses small-cohort results. Reports accept only one complete, closed UTC calendar month (`since` inclusive and `until` exclusive); omitting both selects the prior month. Releases are persisted once with query and policy identities; feedback reports expose tenant-wide relevance/usefulness rates only, with no subgroup breakdowns. The accepted event object is defined in [event.schema.json](../evaluation/event.schema.json); unknown fields and narrative/free-text are rejected.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/evaluation/events` | Submit a consented, metadata-only event. Lifecycle events must reference an existing owned recommendation and its pillar; identical event IDs are idempotent. |
 | GET | `/evaluation/report?since=...&until=...` | Read the immutable monthly aggregate for the authenticated tenant; the reference implementation is capped and suppresses a report if the event cap is reached. |
+| GET | `/evaluation/feedback-report?since=...&until=...` | Read a separate immutable monthly relevance/usefulness aggregate; latest explicit response per subject/recommendation is counted, with small cohorts suppressed. |
 | GET | `/evaluation/operations` | Read in-process request metrics for the authenticated tenant; requires `recommendations:operations:metrics:read` and `RequestMetrics` injection. |
 
-This is a reference integration, not a production analytics system. Integrators submit events; generated/delivered events are not automatically captured by PAMHA-Core. Event summaries are caller-reported, metrics are not durable/tamper-proof, and SQLite is not encrypted at rest. The synthetic dataset and offline metric semantics are documented in the [evaluation reference](../evaluation/README.md). Metrics and feedback do not establish clinical effectiveness.
+Wellbeing-outcome collection is separate from the event stream and requires an injected `RecommendationOutcomeAnalytics`, the `recommendations:evaluation:outcomes:write` or `recommendations:evaluation:outcomes:read` scope, and current consent for `pamha.recommendations.wellbeing_outcomes`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/evaluation/outcomes` | Submit a total score for a configured protocol/timepoint. Only the score and metadata are accepted; item responses and narrative are rejected. |
+| GET | `/evaluation/outcomes/report?protocol_ref=...` | Read a minimum-cohort-suppressed, descriptive paired-change report after the configured protocol is closed. |
+
+Outcome protocols must be deployment-configured with an externally reviewed measure/version, score bounds and direction, protocol/ethics references, and fixed baseline/follow-up timepoints. Controlled designs additionally require a trusted assignment provider; callers cannot select an arm. The report presents descriptive within-arm change and, for controlled protocols, a descriptive between-arm difference. It performs no statistical inference and does not establish that PAMHA or a recommendation caused benefit. See [outcome-assessment.schema.json](../evaluation/outcome-assessment.schema.json) and the [evaluation reference](../evaluation/README.md).
+
+User-defined wellbeing goals require separate current consent for `pamha.recommendations.user_wellbeing_goals` and separate `recommendations:evaluation:goals:write` and `recommendations:evaluation:goals:read` scopes. Goal and check-in records are restricted to their tenant and owner and are re-authorized against current consent on every operation. A goal consists of a short label, a bounded numeric target, and a supported neutral unit; check-ins accept only a numeric self-reported value between zero and that target. Free-text notes/journals, clinical scales, autonomous ranking, and reminder delivery are not supported. Each subject is limited to 20 goals, 100 check-ins per goal, and 500 check-ins total.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/evaluation/goals` | Create an idempotent user-defined goal. |
+| POST | `/evaluation/goals/{goal_ref}/check-ins` | Record an idempotent numeric self-report for the owned goal. |
+| GET | `/evaluation/goals?subject_ref=...&consent_ref=...` | Read the subject's own bounded goal history and latest progress as descriptive self-reported data. |
+
+Payloads are defined by [user-wellbeing-goal.schema.json](../evaluation/user-wellbeing-goal.schema.json) and [user-wellbeing-goal-checkin.schema.json](../evaluation/user-wellbeing-goal-checkin.schema.json). Progress is descriptive only and does not establish cause or clinical benefit.
+
+These are reference integrations, not production analytics systems. Integrators submit events and outcomes; generated/delivered events are not automatically captured by PAMHA-Core. Event summaries are caller-reported, metrics are not durable/tamper-proof, and SQLite is not encrypted at rest. The synthetic dataset and offline metric semantics are documented in the [evaluation reference](../evaluation/README.md). Engagement, feedback, and descriptive self-reported change do not establish clinical effectiveness.
 
 ## Rate limiting and authentication responses
 
